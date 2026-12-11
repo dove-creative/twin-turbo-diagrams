@@ -1,0 +1,8 @@
+node_modules/
+out/
+dist/
+/TwinTurboDiagrams.exe
+*.log
+.obsidian/
+.DS_Store
+Thumbs.db

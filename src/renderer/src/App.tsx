@@ -1,0 +1,57 @@
+import { useEffect } from 'react';
+import { Canvas } from './canvas/Canvas';
+import { isDirty, useEditorStore, type EditorState } from './store/editorStore';
+import { getDocumentName } from './store/fileActions';
+import { PropertyPanel } from './ui/PropertyPanel';
+import { ShapePanel } from './ui/ShapePanel';
+import { TopBar } from './ui/TopBar';
+import { ZoomControls } from './ui/ZoomControls';
+import { useShortcuts } from './useShortcuts';
+
+const APP_NAME = 'Twin Turbo Diagrams';
+
+export function App() {
+    const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
+    const isPropertyPanelOpen = useEditorStore((state) => state.isPropertyPanelOpen);
+    const isPickingLink = useEditorStore((state) => state.linkPickSourceId !== null);
+
+    useShortcuts();
+    useDocumentStatusSync();
+
+    return (
+        <div className="app">
+            <TopBar />
+            <div className="workspace">
+                {isShapePanelOpen && <ShapePanel />}
+                <main className="canvas-area">
+                    <Canvas />
+                    {isPickingLink && (
+                        <div className="canvas-banner">연결할 상자를 누르세요. Esc를 누르면 취소합니다.</div>
+                    )}
+                    <ZoomControls />
+                </main>
+                {isPropertyPanelOpen && <PropertyPanel />}
+            </div>
+        </div>
+    );
+}
+
+/** Mirrors the document name and unsaved state into the window title and the main process. */
+function useDocumentStatusSync(): void {
+    useEffect(() => {
+        let lastDirty: boolean | null = null;
+
+        const sync = (state: EditorState): void => {
+            const dirty = isDirty(state);
+            document.title = `${dirty ? '● ' : ''}${getDocumentName(state.filePath)} - ${APP_NAME}`;
+
+            if (dirty !== lastDirty) {
+                lastDirty = dirty;
+                window.desktopApi.setDirty(dirty);
+            }
+        };
+
+        sync(useEditorStore.getState());
+        return useEditorStore.subscribe(sync);
+    }, []);
+}

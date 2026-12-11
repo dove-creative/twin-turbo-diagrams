@@ -1,0 +1,95 @@
+import type { ReactNode, SVGProps } from 'react';
+
+type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+
+function Icon({ size = 18, children, ...props }: IconProps & { children: ReactNode }) {
+    return (
+        <svg
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            {...props}
+        >
+            {children}
+        </svg>
+    );
+}
+
+export const PointerIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M5 3l14 8-6 1.5L10 19z" /></Icon>
+);
+
+export const HandIcon = (props: IconProps) => (
+    <Icon {...props}>
+        <path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11" />
+        <path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V11" />
+        <path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v7.5a6.5 6.5 0 0 1-6.5 6.5h-.6" />
+        <path d="M9.9 20a5 5 0 0 1-3.9-1.9L3.6 15a1.5 1.5 0 0 1 2.3-1.9L8 15" />
+    </Icon>
+);
+
+export const ArrowIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M5 19L19 5" /><path d="M10 5h9v9" /></Icon>
+);
+
+export const LineIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M5 19L19 5" /></Icon>
+);
+
+export const UndoIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></Icon>
+);
+
+export const RedoIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M15 14l5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></Icon>
+);
+
+export const LeftPanelIcon = (props: IconProps) => (
+    <Icon {...props}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></Icon>
+);
+
+export const RightPanelIcon = (props: IconProps) => (
+    <Icon {...props}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></Icon>
+);
+
+export const CloseIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M6 6l12 12M18 6L6 18" /></Icon>
+);
+
+export const PlusIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M12 5v14M5 12h14" /></Icon>
+);
+
+export const MinusIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M5 12h14" /></Icon>
+);
+
+export const FitIcon = (props: IconProps) => (
+    <Icon {...props}>
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    </Icon>
+);
+
+export const LinkIcon = (props: IconProps) => (
+    <Icon {...props}>
+        <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+        <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+    </Icon>
+);
+
+export const MemoIcon = (props: IconProps) => (
+    <Icon {...props}>
+        <path d="M5 4h10l4 4v12H5z" />
+        <path d="M9 12h6M9 16h4" />
+    </Icon>
+);
+
+export const TargetIcon = (props: IconProps) => (
+    <Icon {...props}><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" /></Icon>
+);

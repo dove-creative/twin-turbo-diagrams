@@ -1,0 +1,187 @@
+import { useEffect } from 'react';
+import { isTypingTarget } from './dom';
+import { GRID_SIZE } from './model/constants';
+import {
+    cancelLinkPick,
+    clearSelection,
+    copySelection,
+    cutSelection,
+    deleteSelection,
+    duplicateSelection,
+    fitToContent,
+    nudgeSelection,
+    pasteClipboard,
+    redo,
+    resetZoom,
+    selectAll,
+    setTool,
+    startEditing,
+    toggleStyle,
+    undo,
+    useEditorStore,
+    zoomBy,
+} from './store/editorStore';
+import { newDocument, openDocument, saveDocument } from './store/fileActions';
+
+const ZOOM_STEP = 1.2;
+
+// Letter shortcuts use `event.code`, so they also work while a Korean input mode is on.
+export function useShortcuts(): void {
+    useEffect(() => {
+        const handleKeyDown = (event: KeyboardEvent): void => {
+            const hasModifier = event.ctrlKey || event.metaKey;
+
+            // File commands work even while a text field has focus.
+            if (hasModifier && event.code === 'KeyS') {
+                event.preventDefault();
+                void saveDocument(event.shiftKey);
+                return;
+            }
+
+            if (hasModifier && event.code === 'KeyO') {
+                event.preventDefault();
+                void openDocument();
+                return;
+            }
+
+            if (hasModifier && event.code === 'KeyN') {
+                event.preventDefault();
+                void newDocument();
+                return;
+            }
+
+            const state = useEditorStore.getState();
+
+            if (isTypingTarget(event.target) || event.isComposing || state.editingNodeId !== null)
+                return;
+
+            if (hasModifier) {
+                if (!runModifierShortcut(event))
+                    return;
+            } else if (!runPlainShortcut(event)) {
+                return;
+            }
+
+            event.preventDefault();
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, []);
+}
+
+function runModifierShortcut(event: KeyboardEvent): boolean {
+    switch (event.code) {
+        case 'KeyZ':
+            if (event.shiftKey)
+                redo();
+            else
+                undo();
+
+            return true;
+        case 'KeyY':
+            redo();
+            return true;
+        case 'KeyA':
+            selectAll();
+            return true;
+        case 'KeyC':
+            copySelection();
+            return true;
+        case 'KeyX':
+            cutSelection();
+            return true;
+        case 'KeyV':
+            pasteClipboard();
+            return true;
+        case 'KeyD':
+            duplicateSelection();
+            return true;
+        case 'KeyB':
+            toggleStyle('bold');
+            return true;
+        case 'KeyU':
+            toggleStyle('underline');
+            return true;
+        case 'Equal':
+        case 'NumpadAdd':
+            zoomBy(ZOOM_STEP);
+            return true;
+        case 'Minus':
+        case 'NumpadSubtract':
+            zoomBy(1 / ZOOM_STEP);
+            return true;
+        case 'Digit0':
+        case 'Numpad0':
+            resetZoom();
+            return true;
+        case 'KeyH':
+            if (!event.shiftKey)
+                return false;
+
+            fitToContent();
+            return true;
+        default:
+            return false;
+    }
+}
+
+function runPlainShortcut(event: KeyboardEvent): boolean {
+    const { selection, linkPickSourceId } = useEditorStore.getState();
+    const step = event.shiftKey ? GRID_SIZE : 1;
+
+    switch (event.key) {
+        case 'Delete':
+        case 'Backspace':
+            deleteSelection();
+            return true;
+        case 'Escape':
+            if (linkPickSourceId !== null) {
+                cancelLinkPick();
+            } else {
+                clearSelection();
+                setTool('select');
+            }
+
+            return true;
+        case 'Enter':
+        case 'F2':
+            if (selection.nodeIds.length !== 1 || selection.lineIds.length !== 0)
+                return false;
+
+            startEditing(selection.nodeIds[0]);
+            return true;
+        case 'ArrowLeft':
+            nudgeSelection(-step, 0);
+            return true;
+        case 'ArrowRight':
+            nudgeSelection(step, 0);
+            return true;
+        case 'ArrowUp':
+            nudgeSelection(0, -step);
+            return true;
+        case 'ArrowDown':
+            nudgeSelection(0, step);
+            return true;
+    }
+
+    if (event.altKey || event.shiftKey)
+        return false;
+
+    switch (event.code) {
+        case 'KeyV':
+            setTool('select');
+            return true;
+        case 'KeyH':
+            setTool('hand');
+            return true;
+        case 'KeyA':
+            setTool('arrow');
+            return true;
+        case 'KeyL':
+            setTool('line');
+            return true;
+        default:
+            return false;
+    }
+}
