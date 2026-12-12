@@ -49,7 +49,8 @@ function useDocumentStatusSync(): void {
 
         const sync = (state: EditorState): void => {
             const dirty = isDirty(state);
-            document.title = `${dirty ? '● ' : ''}${getDocumentName(state.filePath)} - ${APP_NAME}`;
+            const name = getDocumentName(state.filePath ?? state.suggestedPath);
+            document.title = `${dirty ? '● ' : ''}${name} - ${APP_NAME}`;
 
             if (dirty !== lastDirty) {
                 lastDirty = dirty;

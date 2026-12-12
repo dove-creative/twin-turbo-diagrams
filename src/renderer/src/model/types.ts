@@ -54,7 +54,16 @@ export interface DiagramLine {
     dashed: boolean;
 }
 
+/** Optional source paper settings for interchange. They never constrain the canvas. */
+export interface DiagramPage {
+    width: number;
+    height: number;
+    scale: number;
+    visible: boolean;
+}
+
 export interface Diagram {
+    page?: DiagramPage;
     /** Nodes in stacking order. Among siblings, a later node is drawn above an earlier one. */
     nodes: DiagramNode[];
     lines: DiagramLine[];

@@ -10,7 +10,4 @@ createRoot(document.getElementById('root')!).render(
     </StrictMode>,
 );
 
-void window.desktopApi.takeLaunchFile().then((id) => {
-    if (id !== null)
-        void openDocument(id);
-});
+void openDocument('launch');

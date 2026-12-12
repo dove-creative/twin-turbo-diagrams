@@ -4,7 +4,6 @@ import { growContainers, growParentsOf, settleIntoContainers } from '../model/co
 import {
     addLine,
     addNodes,
-    buildNodeMap,
     copyFragment,
     createEmptyDiagram,
     createLine,
@@ -12,6 +11,7 @@ import {
     findTopmostNodeAt,
     getTopLevelIds,
     insertFragment,
+    measureDiagram,
     moveItems,
     removeItems,
     updateLines,
@@ -19,8 +19,7 @@ import {
     updateNodes,
     type DiagramFragment,
 } from '../model/diagram';
-import { getCenter, snapPointToGrid, snapToGrid, unionRects } from '../model/geometry';
-import { routeLine } from '../model/routing';
+import { getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
 import { measureTextNode } from '../model/textMeasure';
 import type { Diagram, DiagramLine, DiagramNode, NodeType, Point } from '../model/types';
 
@@ -57,8 +56,10 @@ export interface Viewport {
 export interface EditorState {
     diagram: Diagram;
     /** The diagram as last saved or loaded. The document is dirty while `diagram` differs from it. */
-    savedDiagram: Diagram;
+    savedDiagram: Diagram | null;
     filePath: string | null;
+    /** A proposed .ttd path for an imported, still unsaved document. */
+    suggestedPath: string | null;
     past: Diagram[];
     future: Diagram[];
     /** Diagram before an ongoing drag or field edit, which becomes one history step when it ends. */
@@ -88,6 +89,7 @@ export const useEditorStore = create<EditorState>(() => ({
     diagram: initialDiagram,
     savedDiagram: initialDiagram,
     filePath: null,
+    suggestedPath: null,
     past: [],
     future: [],
     gestureBase: null,
@@ -118,11 +120,12 @@ export function isDirty(state: EditorState): boolean {
 
 // Document
 
-export function loadDocument(diagram: Diagram, filePath: string | null): void {
+export function loadDocument(diagram: Diagram, filePath: string | null, suggestedPath: string | null = null): void {
     setState({
         diagram,
-        savedDiagram: diagram,
+        savedDiagram: suggestedPath === null ? diagram : null,
         filePath,
+        suggestedPath,
         past: [],
         future: [],
         gestureBase: null,
@@ -159,7 +162,7 @@ export function setFileNotice(notice: FileNotice | null): void {
 }
 
 export function markSaved(diagram: Diagram, filePath: string): void {
-    setState({ savedDiagram: diagram, filePath, fileNotice: null });
+    setState({ savedDiagram: diagram, filePath, suggestedPath: null, fileNotice: null });
 }
 
 // History
@@ -316,12 +319,7 @@ export function resetZoom(): void {
 
 export function fitToContent(): void {
     const { diagram, canvasSize } = getState();
-    const nodeMap = buildNodeMap(diagram);
-    const linePoints = diagram.lines.flatMap((line) => routeLine(line, nodeMap));
-    const bounds = unionRects([
-        ...diagram.nodes,
-        ...linePoints.map((point) => ({ x: point.x, y: point.y, width: 0, height: 0 })),
-    ]);
+    const { bounds } = measureDiagram(diagram);
 
     if (bounds === null || canvasSize.width === 0 || canvasSize.height === 0) {
         setState({ viewport: { x: 40, y: 40, zoom: 1 } });
@@ -653,7 +651,7 @@ export function completeLinkPick(targetId: string): void {
 }
 
 export async function openNodeLink(nodeId: string): Promise<void> {
-    const { diagram, filePath } = getState();
+    const { diagram, filePath, suggestedPath } = getState();
     const link = diagram.nodes.find((node) => node.id === nodeId)?.link.trim() ?? '';
 
     if (link === '')
@@ -670,7 +668,7 @@ export async function openNodeLink(nodeId: string): Promise<void> {
         return;
     }
 
-    const error = await window.desktopApi.openLink(link, filePath);
+    const error = await window.desktopApi.openLink(link, filePath ?? suggestedPath);
 
     if (error !== null)
         await window.desktopApi.showError(`링크를 열 수 없습니다.\n${error}`);

@@ -1,13 +1,15 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron';
 import {
     IpcChannel,
     type OpenedFile,
+    type OpenFileSource,
     type SaveRequest,
     type SaveResult,
     type UnsavedChoice,
 } from '../shared/desktopApi';
+import { FILE_EXTENSION, hasDiagramExtension } from '../shared/diagramFile';
 import { DocumentFile } from './documentFile';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
 
@@ -17,9 +19,9 @@ if (taskbarProgram !== null)
     app.setAppUserModelId(APP_ID);
 
 const FILE_FILTERS = [
-    { name: 'Twin Turbo Diagram', extensions: ['json'] },
-    { name: 'All Files', extensions: ['*'] },
+    { name: 'Twin Turbo Diagram', extensions: [FILE_EXTENSION.slice(1)] },
 ];
+const DRAWIO_FILTERS = [{ name: 'draw.io', extensions: ['drawio'] }];
 
 // Schemes handed to the operating system. Other schemes can launch arbitrary handlers, so they are refused.
 const EXTERNAL_LINK_PATTERN = /^(https?:|mailto:|obsidian:)/i;
@@ -59,7 +61,7 @@ function createMainWindow(): BrowserWindow {
             appId: APP_ID,
             appIconPath: taskbarProgram,
             relaunchCommand: `"${taskbarProgram}"`,
-            relaunchDisplayName: 'Twin Turbo Diagrams',
+            relaunchDisplayName: app.getName(),
         });
     }
 
@@ -109,22 +111,52 @@ function registerIpcHandlers(): void {
         return window;
     };
 
-    let launchId = getLaunchFileId();
+    const args = process.argv.slice(process.defaultApp ? 2 : 1);
+    const launchPath = args.find((arg) => !arg.startsWith('-') && hasDiagramExtension(arg));
     let pendingFile: OpenedFile | null = null;
-
-    ipcMain.handle(IpcChannel.TakeLaunchFile, () => {
-        const id = launchId;
-        launchId = null;
-        return id;
-    });
 
     ipcMain.handle(IpcChannel.GetRecentFiles, () => getRecentFiles());
     ipcMain.handle(IpcChannel.RemoveRecentFile, (_, id: string | null) => removeRecentFile(id));
 
-    ipcMain.handle(IpcChannel.OpenFile, async (event, recentId?: string): Promise<OpenedFile | null> => {
-        let path: string;
+    // Interchange files never become the watched document or a recent Twin Turbo document.
+    ipcMain.handle(IpcChannel.ImportDrawioFile, async (event): Promise<OpenedFile | null> => {
+        const result = await dialog.showOpenDialog(getWindow(event), {
+            title: 'draw.io 파일 가져오기',
+            properties: ['openFile'],
+            filters: DRAWIO_FILTERS,
+        });
+        const path = result.filePaths[0];
 
-        if (recentId === undefined) {
+        if (result.canceled || !path)
+            return null;
+
+        if (extname(path).toLowerCase() !== '.drawio')
+            throw new Error('.drawio 파일을 선택해 주세요.');
+
+        return { path, content: await readFile(path, 'utf8') };
+    });
+
+    ipcMain.handle(IpcChannel.ExportDrawioFile, async (event, content: string, suggestedPath: string) => {
+        const result = await dialog.showSaveDialog(getWindow(event), {
+            title: 'draw.io 형식으로 내보내기',
+            defaultPath: suggestedPath,
+            filters: DRAWIO_FILTERS,
+        });
+
+        if (result.canceled || !result.filePath)
+            return;
+
+        if (extname(result.filePath).toLowerCase() !== '.drawio')
+            throw new Error('파일 이름에 .drawio 확장자를 붙여 주세요.');
+
+        await writeFile(result.filePath, content, 'utf8');
+    });
+
+    ipcMain.handle(IpcChannel.OpenFile, async (event, source: OpenFileSource): Promise<OpenedFile | null> => {
+        let path: string;
+        let recentId: string | null = null;
+
+        if (source === 'dialog') {
             const result = await dialog.showOpenDialog(getWindow(event), {
                 properties: ['openFile'],
                 filters: FILE_FILTERS,
@@ -134,7 +166,14 @@ function registerIpcHandlers(): void {
                 return null;
 
             path = result.filePaths[0];
+        } else if (source === 'launch' && launchPath !== undefined) {
+            path = resolve(launchPath);
         } else {
+            recentId = source === 'launch' ? getLaunchFileId(args) : source.recentId;
+
+            if (recentId === null)
+                return null;
+
             const file = getRecentFiles().find((entry) => entry.id === recentId);
 
             if (!file)
@@ -143,12 +182,15 @@ function registerIpcHandlers(): void {
             path = file.path;
         }
 
+        if (!hasDiagramExtension(path))
+            throw new Error(`${FILE_EXTENSION} 파일을 선택해 주세요.`);
+
         try {
             const content = await readFile(path, 'utf8');
             pendingFile = { path, content };
             return { path, content };
         } catch (error) {
-            if (recentId !== undefined && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+            if (recentId !== null && (error as NodeJS.ErrnoException).code === 'ENOENT') {
                 removeRecentFile(recentId);
                 throw new Error(`파일을 찾을 수 없어 최근 파일 목록에서 지웠습니다.\n${path}`);
             }
@@ -183,6 +225,9 @@ function registerIpcHandlers(): void {
 
             path = result.filePath;
         }
+
+        if (!hasDiagramExtension(path))
+            throw new Error(`파일 이름에 ${FILE_EXTENSION} 확장자를 붙여 주세요.`);
 
         const result = await documentFile.write(path, request.content, request.overwrite);
 

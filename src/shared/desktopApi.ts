@@ -1,5 +1,8 @@
 // Contract between the main process, the preload bridge and the renderer.
 
+/** Only the main process resolves a launch argument or recent file ID to a path. */
+export type OpenFileSource = 'dialog' | 'launch' | { recentId: string };
+
 export interface OpenedFile {
     path: string;
     content: string;
@@ -30,9 +33,10 @@ export type SaveResult =
 export type UnsavedChoice = 'save' | 'discard' | 'cancel';
 
 export interface DesktopApi {
-    openFile(recentId?: string): Promise<OpenedFile | null>;
+    openFile(source: OpenFileSource): Promise<OpenedFile | null>;
+    importDrawioFile(): Promise<OpenedFile | null>;
+    exportDrawioFile(content: string, suggestedPath: string): Promise<void>;
     confirmOpened(path: string): void;
-    takeLaunchFile(): Promise<string | null>;
     getRecentFiles(): Promise<RecentFile[]>;
     /** A null id clears the history. Files on disk are never deleted. */
     removeRecentFile(id: string | null): Promise<RecentFile[]>;
@@ -57,8 +61,9 @@ export interface DesktopApi {
 
 export const IpcChannel = {
     OpenFile: 'file:open',
+    ImportDrawioFile: 'file:import-drawio',
+    ExportDrawioFile: 'file:export-drawio',
     ConfirmOpened: 'file:opened',
-    TakeLaunchFile: 'file:take-launch',
     GetRecentFiles: 'recent:list',
     RemoveRecentFile: 'recent:remove',
     SaveFile: 'file:save',

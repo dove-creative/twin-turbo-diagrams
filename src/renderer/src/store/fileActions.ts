@@ -1,20 +1,23 @@
+import type { OpenFileSource } from '../../../shared/desktopApi';
+import { FILE_EXTENSION, hasDiagramExtension } from '../../../shared/diagramFile';
 import { isTypingTarget } from '../dom';
 import { createEmptyDiagram } from '../model/diagram';
-import { FILE_EXTENSION, parseDiagram, serializeDiagram } from '../model/fileFormat';
+import { exportDrawio } from '../model/drawio/exportDrawio';
+import { readDrawioPages, type DrawioPage } from '../model/drawio/xml';
+import { parseDiagram, serializeDiagram } from '../model/fileFormat';
+import type { Diagram } from '../model/types';
 import { isDirty, loadDocument, markSaved, setFileNotice, useEditorStore } from './editorStore';
 
 export const UNTITLED_DOCUMENT_NAME = '제목 없는 다이어그램';
 
-let isSaving = false;
+let pendingSave: Promise<boolean> | null = null;
 
 export function getDocumentName(filePath: string | null): string {
     if (filePath === null)
         return UNTITLED_DOCUMENT_NAME;
 
     const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
-    return fileName.toLowerCase().endsWith(FILE_EXTENSION)
-        ? fileName.slice(0, -FILE_EXTENSION.length)
-        : fileName.replace(/\.json$/i, '');
+    return hasDiagramExtension(fileName) ? fileName.slice(0, -FILE_EXTENSION.length) : fileName;
 }
 
 export async function newDocument(): Promise<void> {
@@ -25,12 +28,12 @@ export async function newDocument(): Promise<void> {
     window.desktopApi.closeFile();
 }
 
-export async function openDocument(recentId?: string): Promise<void> {
+export async function openDocument(source: OpenFileSource = 'dialog'): Promise<void> {
     if (!(await settleUnsavedChanges()))
         return;
 
     try {
-        const opened = await window.desktopApi.openFile(recentId);
+        const opened = await window.desktopApi.openFile(source);
 
         if (opened !== null) {
             loadDocument(parseDiagram(opened.content), opened.path);
@@ -38,6 +41,45 @@ export async function openDocument(recentId?: string): Promise<void> {
         }
     } catch (error) {
         await reportError('파일을 열 수 없습니다.', error);
+    }
+}
+
+export interface DrawioSource {
+    path: string;
+    pages: DrawioPage[];
+}
+
+export async function chooseDrawioFile(): Promise<DrawioSource | null> {
+    commitActiveField();
+
+    try {
+        const file = await window.desktopApi.importDrawioFile();
+        return file && { path: file.path, pages: readDrawioPages(file.content) };
+    } catch (error) {
+        await reportError('draw.io 파일을 가져올 수 없습니다.', error);
+        return null;
+    }
+}
+
+export async function importDrawioDocument(diagram: Diagram, sourcePath: string): Promise<boolean> {
+    if (!(await settleUnsavedChanges()))
+        return false;
+
+    loadDocument(diagram, null, sourcePath.replace(/\.drawio$/i, FILE_EXTENSION));
+    window.desktopApi.closeFile();
+    return true;
+}
+
+export async function exportDrawioDocument(): Promise<void> {
+    commitActiveField();
+    const { diagram, filePath, suggestedPath } = useEditorStore.getState();
+    const name = getDocumentName(filePath ?? suggestedPath);
+    const destination = filePath ? filePath.slice(0, -FILE_EXTENSION.length) : name + (suggestedPath ? ' 사본' : '');
+
+    try {
+        await window.desktopApi.exportDrawioFile(exportDrawio(diagram, name), destination + '.drawio');
+    } catch (error) {
+        await reportError('draw.io 파일을 내보낼 수 없습니다.', error);
     }
 }
 
@@ -59,7 +101,7 @@ export function overwriteDocument(): Promise<boolean> {
 }
 
 export function isSaveInProgress(): boolean {
-    return isSaving;
+    return pendingSave !== null;
 }
 
 /**
@@ -68,6 +110,9 @@ export function isSaveInProgress(): boolean {
  */
 export async function settleUnsavedChanges(): Promise<boolean> {
     commitActiveField();
+
+    while (pendingSave)
+        await pendingSave;
 
     const state = useEditorStore.getState();
 
@@ -96,19 +141,25 @@ interface WriteOptions {
     isAuto: boolean;
 }
 
-async function writeDocument({ asNewFile, overwrite, isAuto }: WriteOptions): Promise<boolean> {
-    const { diagram, filePath } = useEditorStore.getState();
+async function writeDocument(options: WriteOptions): Promise<boolean> {
+    while (pendingSave)
+        await pendingSave;
+
+    pendingSave = saveSnapshot(options).finally(() => { pendingSave = null; });
+    return pendingSave;
+}
+
+async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Promise<boolean> {
+    const { diagram, filePath, suggestedPath } = useEditorStore.getState();
 
     if (isAuto && filePath === null)
         return false;
-
-    isSaving = true;
 
     try {
         const result = await window.desktopApi.saveFile({
             path: asNewFile ? null : filePath,
             content: serializeDiagram(diagram),
-            suggestedPath: filePath ?? `${UNTITLED_DOCUMENT_NAME}${FILE_EXTENSION}`,
+            suggestedPath: filePath ?? suggestedPath ?? `${UNTITLED_DOCUMENT_NAME}${FILE_EXTENSION}`,
             overwrite,
         });
 
@@ -131,8 +182,6 @@ async function writeDocument({ asNewFile, overwrite, isAuto }: WriteOptions): Pr
             await reportError('파일을 저장할 수 없습니다.', error);
 
         return false;
-    } finally {
-        isSaving = false;
     }
 }
 

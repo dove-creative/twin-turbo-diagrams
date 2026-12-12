@@ -6,6 +6,7 @@ import { buildChildrenMap, buildNodeMap } from '../src/renderer/src/model/diagra
 import { parseDiagram } from '../src/renderer/src/model/fileFormat';
 import { getBottom, getCenter, getRight } from '../src/renderer/src/model/geometry';
 import type { Diagram, DiagramNode } from '../src/renderer/src/model/types';
+import { FILE_EXTENSION } from '../src/shared/diagramFile';
 
 const HELP = [
     'class  도서 대출 클래스 다이어그램 읽기',
@@ -17,7 +18,7 @@ const HELP = [
 const INDENT = '    ';
 
 function readSample(name: 'class' | 'ttc'): { file: string; diagram: Diagram } {
-    const file = join('samples', `${name}.ttd.json`);
+    const file = join('samples', `${name}${FILE_EXTENSION}`);
     return { file, diagram: parseDiagram(readFileSync(file, 'utf8')) };
 }
 

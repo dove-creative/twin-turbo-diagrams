@@ -12,7 +12,16 @@ import {
     type FileNotice,
     type Tool,
 } from '../store/editorStore';
-import { getDocumentName, newDocument, openDocument, saveDocument } from '../store/fileActions';
+import {
+    chooseDrawioFile,
+    exportDrawioDocument,
+    getDocumentName,
+    newDocument,
+    openDocument,
+    saveDocument,
+    type DrawioSource,
+} from '../store/fileActions';
+import { DrawioImportDialog } from './DrawioImportDialog';
 import { IconButton } from './IconButton';
 import { RecentFilesMenu } from './RecentFilesMenu';
 import {
@@ -56,7 +65,9 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
 ];
 
 export function TopBar() {
+    const [source, setSource] = useState<DrawioSource | null>(null);
     const filePath = useEditorStore((state) => state.filePath);
+    const suggestedPath = useEditorStore((state) => state.suggestedPath);
     const hasChanges = useEditorStore(isDirty);
     const canUndo = useEditorStore((state) => state.past.length > 0);
     const canRedo = useEditorStore((state) => state.future.length > 0);
@@ -66,16 +77,22 @@ export function TopBar() {
 
     const fileNotice = useEditorStore((state) => state.fileNotice?.kind ?? null);
     const status = getStatus(filePath, hasChanges, fileNotice);
+    const fileItems: MenuItems = [
+        ...FILE_MENU_ITEMS,
+        null,
+        { label: 'draw.io 파일 가져오기...', action: async () => setSource(await chooseDrawioFile()) },
+        { label: 'draw.io 형식으로 내보내기...', action: exportDrawioDocument },
+    ];
 
     return (
         <header className="top-bar">
             <div className="top-bar-start">
                 <nav className="menu-bar">
-                    <MenuButton label="파일" items={FILE_MENU_ITEMS} showRecentFiles />
+                    <MenuButton label="파일" items={fileItems} showRecentFiles />
                     <MenuButton label="도움말" items={HELP_MENU_ITEMS} />
                 </nav>
                 <div className="document-title">
-                    <div className="document-name">{getDocumentName(filePath)}</div>
+                    <div className="document-name">{getDocumentName(filePath ?? suggestedPath)}</div>
                     <div className="document-status">{status}</div>
                 </div>
                 <div className="toolbar-separator" />
@@ -101,6 +118,7 @@ export function TopBar() {
                     <RightPanelIcon />
                 </IconButton>
             </div>
+            {source && <DrawioImportDialog source={source} onClose={() => setSource(null)} />}
         </header>
     );
 }

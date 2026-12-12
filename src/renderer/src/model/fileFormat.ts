@@ -8,7 +8,6 @@ import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, NodeType }
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
 export const FILE_VERSION = 2;
-export const FILE_EXTENSION = '.ttd.json';
 
 interface FileNode {
     id: string;
@@ -43,6 +42,7 @@ interface FileLine {
 interface DiagramFile {
     format: typeof FILE_FORMAT;
     version: number;
+    page?: Diagram['page'];
     nodes: FileNode[];
     lines: FileLine[];
 }
@@ -109,6 +109,7 @@ export function serializeDiagram(diagram: Diagram): string {
     const file: DiagramFile = {
         format: FILE_FORMAT,
         version: FILE_VERSION,
+        page: diagram.page,
         nodes: (childrenMap.get(null) ?? []).map(toFileNode),
         lines: diagram.lines.map(toFileLine),
     };
@@ -201,7 +202,18 @@ export function parseDiagram(text: string): Diagram {
         });
     }
 
-    return { nodes, lines };
+    const diagram: Diagram = { nodes, lines };
+
+    if (isRecord(file.page)) {
+        const width = readNumber(file.page.width);
+        const height = readNumber(file.page.height);
+        const scale = readNumber(file.page.scale, 1);
+
+        if (width > 0 && height > 0 && scale > 0)
+            diagram.page = { width, height, scale, visible: file.page.visible !== false };
+    }
+
+    return diagram;
 }
 
 function round(value: number): number {

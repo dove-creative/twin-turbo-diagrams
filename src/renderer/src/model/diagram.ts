@@ -1,5 +1,5 @@
 import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, DEFAULT_NODE_SIZES, DEFAULT_NODE_TEXTS } from './constants';
-import { containsPoint } from './geometry';
+import { containsPoint, unionRects } from './geometry';
 import { routeLine } from './routing';
 import type { Diagram, DiagramLine, DiagramNode, LineMarker, NodeType, Point } from './types';
 
@@ -65,6 +65,18 @@ export function createLine(start: DiagramLine['start'], end: DiagramLine['end'],
 
 export function buildNodeMap(diagram: Diagram): Map<string, DiagramNode> {
     return new Map(diagram.nodes.map((node) => [node.id, node]));
+}
+
+/** Use the same routed extent for fitting the viewport and creating a draw.io page. */
+export function measureDiagram(diagram: Diagram) {
+    const nodes = buildNodeMap(diagram);
+    const routes = diagram.lines.map((line) => routeLine(line, nodes));
+    const bounds = unionRects([
+        ...diagram.nodes,
+        ...routes.flat().map((point) => ({ ...point, width: 0, height: 0 })),
+    ]);
+
+    return { nodes, routes, bounds };
 }
 
 export function buildChildrenMap(diagram: Diagram): Map<string | null, DiagramNode[]> {
@@ -204,6 +216,7 @@ export function moveItems(diagram: Diagram, nodeIds: string[], lineIds: string[]
     };
 
     return {
+        ...diagram,
         nodes: diagram.nodes.map((node) => {
             return movedNodeIds.has(node.id) ? { ...node, x: node.x + dx, y: node.y + dy } : node;
         }),
@@ -245,6 +258,7 @@ export function removeItems(diagram: Diagram, nodeIds: string[], lineIds: string
     };
 
     return {
+        ...diagram,
         nodes: diagram.nodes.filter((node) => !removedNodeIds.has(node.id)),
         lines: diagram.lines.filter((line) => !removedLineIds.has(line.id) && !isAttachedToRemoved(line)),
     };
@@ -322,7 +336,7 @@ export function insertFragment(diagram: Diagram, fragment: DiagramFragment, offs
 
     const nodeIdSet = new Set(nodes.map((node) => node.id));
     return {
-        diagram: { nodes: [...diagram.nodes, ...nodes], lines: [...diagram.lines, ...lines] },
+        diagram: { ...diagram, nodes: [...diagram.nodes, ...nodes], lines: [...diagram.lines, ...lines] },
         nodeIds: nodes.filter((node) => node.parentId === null || !nodeIdSet.has(node.parentId)).map((node) => node.id),
         lineIds: lines.map((line) => line.id),
     };

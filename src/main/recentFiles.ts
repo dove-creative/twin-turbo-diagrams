@@ -3,14 +3,12 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { app, type JumpListItem } from 'electron';
 import type { RecentFile } from '../shared/desktopApi';
+import { hasDiagramExtension } from '../shared/diagramFile';
 
 const MAX_RECENT_FILES = 10;
 const LAUNCH_ARGUMENT = '--ttd-recent=';
 
-// The portable launcher extracts the inner executable to a temporary directory.
-export const taskbarProgram = process.platform === 'win32' && app.isPackaged
-    ? process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
-    : null;
+export const taskbarProgram = process.platform === 'win32' && app.isPackaged ? process.execPath : null;
 
 function recentFile(path: string): RecentFile {
     const key = process.platform === 'win32' ? normalize(path).toLowerCase() : normalize(path);
@@ -24,7 +22,8 @@ function readHistory(): RecentFile[] {
 
         if (Array.isArray(paths)) {
             return paths
-                .filter((item): item is string => typeof item === 'string' && isAbsolute(item))
+                .filter((item): item is string => typeof item === 'string' && isAbsolute(item)
+                    && hasDiagramExtension(item))
                 .slice(0, MAX_RECENT_FILES)
                 .map(recentFile);
         }
@@ -43,7 +42,7 @@ function publishJumpList(files: RecentFile[]): void {
         return;
 
     try {
-        // A launcher task avoids taking over the system-wide .json association.
+        // Keep the same IDs in the Jump List and the editor's recent files menu.
         const items = files.map(({ id, path }): JumpListItem => {
             const name = basename(path);
             const duplicate = files.some((other) => other.id !== id && basename(other.path) === name);
@@ -116,7 +115,7 @@ export function removeRecentFile(id: string | null): RecentFile[] {
     return storeHistory(id === null ? [] : files.filter((file) => file.id !== id));
 }
 
-export function getLaunchFileId(): string | null {
-    const argument = process.argv.find((arg) => arg.startsWith(LAUNCH_ARGUMENT));
+export function getLaunchFileId(args: string[]): string | null {
+    const argument = args.find((arg) => arg.startsWith(LAUNCH_ARGUMENT));
     return argument?.slice(LAUNCH_ARGUMENT.length) ?? null;
 }

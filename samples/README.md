@@ -4,11 +4,11 @@
 
 ## 편집기에서 열기
 
-[편집기 실행 방법](../README.md)에 따라 앱을 열고 `Ctrl+O`로 아래 파일 중 하나를 선택한다. 편집기는 연 파일을 고칠 때마다 자동으로 저장하므로, 원본을 유지하려면 고치기 전에 `Ctrl+Shift+S`로 사본을 저장하고 사본에서 작업한다.
+[편집기를 설치](../README.md)한 뒤 탐색기에서 아래 파일 중 하나를 두 번 클릭한다. 실행 중인 편집기에서는 `Ctrl+O`로 파일을 선택한다. 편집기는 연 파일을 고칠 때마다 자동으로 저장하므로, 원본을 유지하려면 고치기 전에 `Ctrl+Shift+S`로 사본을 저장하고 사본에서 작업한다.
 
 ### 클래스 다이어그램
 
-[class.ttd.json](class.ttd.json)에서 초록색 `Loan`부터 두 실선을 따라가면 대출 한 건에 연결된 회원과 소장본을 찾을 수 있다.
+[class.ttd](class.ttd)에서 초록색 `Loan`부터 두 실선을 따라가면 대출 한 건에 연결된 회원과 소장본을 찾을 수 있다.
 
 <img src="../docs/images/class.png" alt="Member와 BookCopy를 연결하는 Loan, LibraryItem을 상속하는 BookCopy 클래스" width="900">
 
@@ -20,7 +20,7 @@
 
 ### Twin Turbo Composition
 
-[ttc.ttd.json](ttc.ttd.json)은 가로선으로 두 Rack 구획을 나눈다. 위쪽 Loan Desk는 대출을 처리하는 하위 구획이고, 아래쪽 Library Core는 회원과 자료를 정의한 상위 구획이다. Loan Desk의 Unit은 Library Core의 Unit을 사용할 수 있지만, 반대 방향으로는 사용하지 않는다.
+[ttc.ttd](ttc.ttd)는 가로선으로 두 Rack 구획을 나눈다. 위쪽 Loan Desk는 대출을 처리하는 하위 구획이고, 아래쪽 Library Core는 회원과 자료를 정의한 상위 구획이다. Loan Desk의 Unit은 Library Core의 Unit을 사용할 수 있지만, 반대 방향으로는 사용하지 않는다.
 
 <img src="../docs/images/preview.png" alt="가로선 위 Loan Desk 구획의 LoanRequest, Checkout, Loan과 가로선 아래 Library Core 구획의 Member, LibraryItem, BookCopy, LoanPolicy, ItemStatus, IRenewable" width="900">
 

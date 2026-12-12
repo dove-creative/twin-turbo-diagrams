@@ -20,7 +20,7 @@
 ## 파일 형식
 
 - Markdown과 프로젝트에서 문법·스키마·의미 규칙을 정의한 구조화 문서는 해당 규칙에 따라 수정할 수 있다. 익숙하지 않은 형식은 규격을 먼저 확인한다. 사람이 직접 관리하는 `.drawio`, `.ai` 등의 범용 문서 파일은 수정하지 않는다.
-- `.ttd.json`을 다룰 때는 `docs/파일 형식.md`를 먼저 확인한다. 편집기는 상자의 포함관계, 좌표와 선의 연결을 기록한다. Rack과 TTC의 의미를 해석할 때는 `guidelines/blackthunder-conventions/conventions`의 `03.1. Rack.md`와 `03.2. Twin Turbo Composition (TTC).md`를 참고한다.
+- `.ttd`를 다룰 때는 `docs/파일 형식.md`를 먼저 확인한다. 편집기는 상자의 포함관계, 좌표와 선의 연결을 기록한다. Rack과 TTC의 의미를 해석할 때는 `guidelines/blackthunder-conventions/conventions`의 `03.1. Rack.md`와 `03.2. Twin Turbo Composition (TTC).md`를 참고한다.
 - 새로 작성하거나 수정하는 텍스트 파일의 줄 끝은 `LF`로 유지한다.
 - 일부 코드 파일은 UTF-8이 아닐 수 있다. `apply_patch`가 `invalid utf-8 sequence`로 실패하면 PowerShell이나 .NET에서 기존 인코딩으로 읽은 뒤 필요한 범위만 UTF-8로 저장한다.
 
@@ -33,6 +33,7 @@
     - 여러 모듈에 걸친 변경, 공개 API 변경, 빌드 설정·의존성 변경, 릴리스·패키징 작업은 전체 테스트를 실행한다.
 
 - 저장소 루트에서 타입 검사는 `npm run typecheck`로, 앱 빌드는 `npm run build`로 실행한다. 자동 테스트가 없는 동작은 관련 예제나 편집 화면에서 확인하고 확인 범위를 밝힌다.
+- Windows x64 설치 파일은 `npm run package`로 만든다. 저장소 루트의 `TwinTurboDiagrams-Setup.exe`가 배포용 설치 파일이다.
 - 저장 형식을 변경할 때는 `docs/파일 형식.md`와 `samples`의 예제가 현재 읽기·쓰기 동작과 일치하는지 확인한다.
 - 실행 시간이 길거나 외부 서비스·장비가 필요한 테스트는 먼저 사용자에게 확인한다.
 

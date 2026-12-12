@@ -9,8 +9,9 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "test": "tsc -p tests && vite build tests --base ./ --outDir ../dist/tests --emptyOutDir && electron tests/run.cjs",
     "sample": "tsc -p samples && node dist/samples/index.js",
-    "package": "electron-vite build && electron-builder --win && node -e \"require('node:fs').copyFileSync('dist/TwinTurboDiagrams.exe', 'TwinTurboDiagrams.exe')\"",
+    "package": "npm run build && electron-builder --win && node -e \"require('node:fs').copyFileSync('dist/TwinTurboDiagrams-Setup.exe', 'TwinTurboDiagrams-Setup.exe')\"",
     "typecheck": "tsc --noEmit --composite false -p tsconfig.node.json && tsc --noEmit --composite false -p tsconfig.web.json && tsc --noEmit -p samples"
   },
   "build": {
@@ -26,16 +27,25 @@
     "npmRebuild": false,
     "win": {
       "icon": "resources/icon.png",
+      "fileAssociations": [
+        {
+          "ext": "ttd",
+          "name": "TwinTurboDiagrams.Document",
+          "description": "Twin Turbo Diagram"
+        }
+      ],
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": ["x64"]
         }
       ]
     },
-    "portable": {
-      "artifactName": "TwinTurboDiagrams.exe",
-      "unpackDirName": true
+    "nsis": {
+      "artifactName": "TwinTurboDiagrams-Setup.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "include": "resources/installer.nsh"
     }
   },
   "devDependencies": {

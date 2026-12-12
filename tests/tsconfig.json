@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.web.json",
+  "compilerOptions": {
+    "composite": false
+  },
+  "include": ["*.ts", "../src/renderer/src/*.d.ts"]
+}

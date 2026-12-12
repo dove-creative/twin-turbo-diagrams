@@ -50,7 +50,7 @@ export function RecentFilesMenu({ onClose }: { onClose: () => void }) {
                                 title={path}
                                 onClick={() => {
                                     onClose();
-                                    void openDocument(id);
+                                    void openDocument({ recentId: id });
                                 }}
                             >
                                 <span className="recent-name">{name}</span>

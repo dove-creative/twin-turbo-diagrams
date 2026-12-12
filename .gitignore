@@ -1,7 +1,7 @@
 node_modules/
 out/
 dist/
-/TwinTurboDiagrams.exe
+/TwinTurboDiagrams-Setup.exe
 *.log
 .obsidian/
 .DS_Store
