@@ -1,6 +1,7 @@
-import { TITLE_HEIGHT } from '../model/constants';
+import { LINE_SIDES, TITLE_HEIGHT } from '../model/constants';
 import { getBottom, getCenter, getRight } from '../model/geometry';
-import type { DiagramNode, Point, Rect } from '../model/types';
+import { getSideAnchor, SIDE_DIRECTIONS } from '../model/routing';
+import type { DiagramNode, LineSide, Point, Rect } from '../model/types';
 import type { Viewport } from '../store/editorStore';
 
 // Screen-space helpers shared by hit testing and the overlay.
@@ -50,16 +51,16 @@ export function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
     ];
 }
 
-/** Screen positions of the four handles that start a new arrow from a node, outside the middle of each side. */
-export function getConnectionHandlePoints(node: DiagramNode, viewport: Viewport): Point[] {
-    const rect = toScreenRect(node, viewport);
-    const center = getCenter(rect);
-    return [
-        { x: center.x, y: rect.y - CONNECTION_HANDLE_OFFSET },
-        { x: getRight(rect) + CONNECTION_HANDLE_OFFSET, y: center.y },
-        { x: center.x, y: getBottom(rect) + CONNECTION_HANDLE_OFFSET },
-        { x: rect.x - CONNECTION_HANDLE_OFFSET, y: center.y },
-    ];
+/** Screen positions of the four handles that start a new arrow from a node, just outside each side's anchor. */
+export function getConnectionHandlePoints(node: DiagramNode, viewport: Viewport): [LineSide, Point][] {
+    return LINE_SIDES.map((side) => {
+        const anchor = toScreen(getSideAnchor(node, side), viewport);
+        const direction = SIDE_DIRECTIONS[side];
+        return [side, {
+            x: anchor.x + direction.x * CONNECTION_HANDLE_OFFSET,
+            y: anchor.y + direction.y * CONNECTION_HANDLE_OFFSET,
+        }];
+    });
 }
 
 export function getDividerX(node: DiagramNode): number | null {

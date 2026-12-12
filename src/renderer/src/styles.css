@@ -944,6 +944,16 @@ kbd {
   stroke-width: 2;
 }
 
+.overlay-anchor {
+  fill: #ffffff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.overlay-anchor.is-active {
+  fill: var(--accent);
+}
+
 .overlay-link-target {
   fill: rgba(22, 163, 74, 0.06);
   stroke: #16a34a;

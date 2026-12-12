@@ -1,4 +1,4 @@
-import type { LineMarker, NodeType } from './types';
+import type { LineMarker, LineSide, NodeType } from './types';
 
 export const GRID_SIZE = 10;
 export const TITLE_HEIGHT = 30;
@@ -68,6 +68,8 @@ export const LINE_MARKER_LABELS: Record<LineMarker, string> = {
     circle: '채운 원',
     'hollow-circle': '빈 원',
 };
+
+export const LINE_SIDES: readonly LineSide[] = ['top', 'right', 'bottom', 'left'];
 
 export const DEFAULT_MARKER_SIZE = 100;
 export const MARKER_SIZES: readonly number[] = [50, 75, 100, 125, 150, 200, 300];

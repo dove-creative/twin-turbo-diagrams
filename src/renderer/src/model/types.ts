@@ -35,12 +35,16 @@ export type LineMarker =
     | 'circle'
     | 'hollow-circle';
 
+export type LineSide = 'top' | 'right' | 'bottom' | 'left';
+
 export interface LineEnd {
     /** Attached node, or `null` for a free end. */
     nodeId: string | null;
     /** Position of a free end. */
     x: number;
     y: number;
+    /** Side of the attached node that the end stays on. Without it, the route picks the side. */
+    side?: LineSide;
 }
 
 export interface DiagramLine {

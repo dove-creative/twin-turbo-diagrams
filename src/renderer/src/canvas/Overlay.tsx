@@ -1,5 +1,6 @@
-import { TITLE_HEIGHT } from '../model/constants';
-import type { DiagramNode, Point, Rect } from '../model/types';
+import { LINE_SIDES, TITLE_HEIGHT } from '../model/constants';
+import { getSideAnchor } from '../model/routing';
+import type { DiagramNode, LineSide, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 import {
     getConnectionHandlePoints,
@@ -14,9 +15,13 @@ export interface OverlayState {
     marquee: Rect | null;
     /** Container that receives a drop, or node that a dragged line end attaches to. */
     highlightId: string | null;
+    /** Shows the side anchors of the highlighted node while a line end is dragged. */
+    showsAnchors: boolean;
+    /** Side that the dragged line end stays on, or `null` for an automatic side. */
+    anchorSide: LineSide | null;
 }
 
-export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null };
+export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null, showsAnchors: false, anchorSide: null };
 
 interface OverlayProps {
     nodeMap: ReadonlyMap<string, DiagramNode>;
@@ -105,11 +110,17 @@ export function Overlay(props: OverlayProps) {
 
             {highlighted !== null && renderRect(highlighted, 'overlay-highlight')}
 
+            {highlighted !== null && overlay.showsAnchors && LINE_SIDES.map((side) => {
+                const point = toScreen(getSideAnchor(highlighted, side), viewport);
+                const className = side === overlay.anchorSide ? 'overlay-anchor is-active' : 'overlay-anchor';
+                return <circle key={side} className={className} cx={point.x} cy={point.y} r={5} />;
+            })}
+
             {props.isPickingLink && hoveredNode !== null && renderRect(hoveredNode, 'overlay-link-target')}
 
             {props.showConnectionHandles && hoveredNode !== null && getConnectionHandlePoints(hoveredNode, viewport)
-                .map((point, index) => (
-                    <circle key={index} className="overlay-connection-handle" cx={point.x} cy={point.y} r={5} />
+                .map(([side, point]) => (
+                    <circle key={side} className="overlay-connection-handle" cx={point.x} cy={point.y} r={5} />
                 ))}
 
             {overlay.marquee !== null && renderRect(overlay.marquee, 'overlay-marquee')}

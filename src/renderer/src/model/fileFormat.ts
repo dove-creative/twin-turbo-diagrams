@@ -1,7 +1,7 @@
-import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, LINE_MARKERS, TRANSPARENT_FILL } from './constants';
+import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, LINE_MARKERS, LINE_SIDES, TRANSPARENT_FILL } from './constants';
 import { buildChildrenMap, buildNodeMap } from './diagram';
 import { routeLine } from './routing';
-import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, NodeType } from './types';
+import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, LineSide, NodeType } from './types';
 
 // Saved file format. It is written for people and agents to read, so containment is a nested tree,
 // every coordinate is absolute, and each line records the route that the editor draws.
@@ -31,7 +31,9 @@ interface FileNode {
 interface FileLine {
     id: string;
     from?: string;
+    fromSide?: LineSide;
     to?: string;
+    toSide?: LineSide;
     startMarker: LineMarker;
     endMarker: LineMarker;
     markerSize?: number;
@@ -98,7 +100,9 @@ export function serializeDiagram(diagram: Diagram): string {
     const toFileLine = (line: DiagramLine): FileLine => ({
         id: line.id,
         ...(line.start.nodeId === null ? {} : { from: line.start.nodeId }),
+        ...(line.start.nodeId === null || !line.start.side ? {} : { fromSide: line.start.side }),
         ...(line.end.nodeId === null ? {} : { to: line.end.nodeId }),
+        ...(line.end.nodeId === null || !line.end.side ? {} : { toSide: line.end.side }),
         startMarker: line.startMarker,
         endMarker: line.endMarker,
         ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
@@ -184,16 +188,22 @@ export function parseDiagram(text: string): Diagram {
         const first = points[0] ?? [0, 0];
         const last = points[points.length - 1] ?? first;
 
-        const readEnd = (nodeId: unknown, point: [number, number]): LineEnd => {
-            return typeof nodeId === 'string' && nodeIds.has(nodeId)
-                ? { nodeId, x: point[0], y: point[1] }
-                : { nodeId: null, x: point[0], y: point[1] };
+        const readEnd = (nodeId: unknown, side: unknown, point: [number, number]): LineEnd => {
+            if (typeof nodeId !== 'string' || !nodeIds.has(nodeId))
+                return { nodeId: null, x: point[0], y: point[1] };
+
+            const end: LineEnd = { nodeId, x: point[0], y: point[1] };
+
+            if (LINE_SIDES.includes(side as LineSide))
+                end.side = side as LineSide;
+
+            return end;
         };
 
         lines.push({
             id: value.id,
-            start: readEnd(value.from, first),
-            end: readEnd(value.to, last),
+            start: readEnd(value.from, value.fromSide, first),
+            end: readEnd(value.to, value.toSide, last),
             startMarker: readMarker(value.startMarker, 'none'),
             // Version 1 files have a single arrowhead flag for the end of the line.
             endMarker: readMarker(value.endMarker, value.arrowhead === false ? 'none' : 'arrow'),

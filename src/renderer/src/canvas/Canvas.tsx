@@ -35,8 +35,9 @@ import {
     snapToGrid,
     unionRects,
 } from '../model/geometry';
-import { routeLine } from '../model/routing';
-import type { Diagram, DiagramNode, LineEnd, LineMarker, Point, Rect } from '../model/types';
+import { LINE_SIDES } from '../model/constants';
+import { getSideAnchor, routeLine } from '../model/routing';
+import type { Diagram, DiagramNode, LineEnd, LineMarker, LineSide, Point, Rect } from '../model/types';
 import { isTypingTarget } from '../dom';
 import {
     beginGesture,
@@ -86,6 +87,8 @@ const DRAG_THRESHOLD = 3;
 const HANDLE_HIT_DISTANCE = 6;
 const LINE_END_HIT_DISTANCE = 7;
 const CONNECTION_HIT_DISTANCE = 8;
+/** Screen distance within which a dragged line end stays on a side's anchor. */
+const ANCHOR_HIT_DISTANCE = 10;
 const LINE_HIT_DISTANCE = 5;
 const DIVIDER_HIT_DISTANCE = 4;
 const MIN_LINE_LENGTH = 6;
@@ -142,6 +145,12 @@ type Gesture =
     | { kind: 'divider'; nodeId: string; baseDiagram: Diagram; baseNode: DiagramNode }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
     | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean };
+
+/** Node that a line end attaches to, and the side it stays on, or `null` for an automatic side. */
+interface Attachment {
+    node: DiagramNode;
+    side: LineSide | null;
+}
 
 type HandleHit =
     | { kind: 'resize'; node: DiagramNode; handle: ResizeHandle }
@@ -234,7 +243,7 @@ export function Canvas() {
         return null;
     };
 
-    const hitTestConnectionHandle = (state: EditorState, screen: Point): DiagramNode | null => {
+    const hitTestConnectionHandle = (state: EditorState, screen: Point): Attachment | null => {
         const node = hoveredNodeIdRef.current === null
             ? undefined
             : state.diagram.nodes.find((candidate) => candidate.id === hoveredNodeIdRef.current);
@@ -242,9 +251,39 @@ export function Canvas() {
         if (node === undefined)
             return null;
 
-        const isHit = getConnectionHandlePoints(node, state.viewport)
-            .some((point) => Math.hypot(point.x - screen.x, point.y - screen.y) <= CONNECTION_HIT_DISTANCE);
-        return isHit ? node : null;
+        const hit = getConnectionHandlePoints(node, state.viewport)
+            .find(([, point]) => Math.hypot(point.x - screen.x, point.y - screen.y) <= CONNECTION_HIT_DISTANCE);
+        return hit === undefined ? null : { node, side: hit[0] };
+    };
+
+    /** A point near a side's anchor fixes the end on that side. Elsewhere on a node, the route picks the side. */
+    const hitTestAttachment = (
+        state: EditorState,
+        screen: Point,
+        world: Point,
+        excludedIds: ReadonlySet<string>,
+    ): Attachment | null => {
+        let nearest: Attachment | null = null;
+        let nearestDistance = ANCHOR_HIT_DISTANCE;
+
+        // Later nodes are drawn above earlier ones, so they win a tie.
+        for (const node of getRenderOrder(state.diagram)) {
+            if (excludedIds.has(node.id))
+                continue;
+
+            for (const side of LINE_SIDES) {
+                const anchor = toScreen(getSideAnchor(node, side), state.viewport);
+                const distance = Math.hypot(anchor.x - screen.x, anchor.y - screen.y);
+
+                if (distance <= nearestDistance) {
+                    nearest = { node, side };
+                    nearestDistance = distance;
+                }
+            }
+        }
+
+        const node = nearest === null ? findTopmostNodeAt(state.diagram, world, { excludedIds }) : null;
+        return nearest ?? (node === null ? null : { node, side: null });
     };
 
     const hitTestLine = (state: EditorState, world: Point): string | null => {
@@ -271,14 +310,14 @@ export function Canvas() {
 
     const startNewLine = (
         event: ReactPointerEvent<HTMLDivElement>,
-        startNode: DiagramNode | null,
+        start: Attachment | null,
         world: Point,
         endMarker: LineMarker,
     ): void => {
         const { diagram: current } = useEditorStore.getState();
-        const point = startNode === null ? snapPointToGrid(world) : world;
+        const point = start === null ? snapPointToGrid(world) : world;
         const line = createLine(
-            { nodeId: startNode?.id ?? null, x: point.x, y: point.y },
+            { nodeId: start?.node.id ?? null, x: point.x, y: point.y, ...(start?.side ? { side: start.side } : {}) },
             { nodeId: null, x: point.x, y: point.y },
             endMarker,
         );
@@ -363,7 +402,7 @@ export function Canvas() {
 
         if (state.tool === 'arrow' || state.tool === 'line') {
             const endMarker = state.tool === 'arrow' ? 'arrow' : 'none';
-            startNewLine(event, findTopmostNodeAt(state.diagram, world), world, endMarker);
+            startNewLine(event, hitTestAttachment(state, screen, world, new Set()), world, endMarker);
             return;
         }
 
@@ -398,10 +437,10 @@ export function Canvas() {
             return;
         }
 
-        const connectionNode = hitTestConnectionHandle(state, screen);
+        const connection = hitTestConnectionHandle(state, screen);
 
-        if (connectionNode !== null) {
-            startNewLine(event, connectionNode, world, 'arrow');
+        if (connection !== null) {
+            startNewLine(event, connection, world, 'arrow');
             return;
         }
 
@@ -601,11 +640,15 @@ export function Canvas() {
                 const excludedIds = otherEnd.nodeId === null
                     ? new Set<string>()
                     : new Set([otherEnd.nodeId, ...getAncestorIds(state.diagram, otherEnd.nodeId)]);
-                const target = event.altKey ? null : findTopmostNodeAt(state.diagram, world, { excludedIds });
+                const screen = toLocal(event.clientX, event.clientY);
+                const target = event.altKey ? null : hitTestAttachment(state, screen, world, excludedIds);
                 let end: LineEnd;
 
                 if (target !== null) {
-                    end = { nodeId: target.id, x: world.x, y: world.y };
+                    end = { nodeId: target.node.id, x: world.x, y: world.y };
+
+                    if (target.side !== null)
+                        end.side = target.side;
                 } else {
                     let point = event.altKey ? world : snapPointToGrid(world);
 
@@ -622,7 +665,12 @@ export function Canvas() {
                 }
 
                 updateGesture(updateLine(state.diagram, line.id, gesture.which === 'end' ? { end } : { start: end }));
-                setOverlay({ ...EMPTY_OVERLAY, highlightId: target?.id ?? null });
+                setOverlay({
+                    ...EMPTY_OVERLAY,
+                    highlightId: target?.node.id ?? null,
+                    showsAnchors: true,
+                    anchorSide: target?.side ?? null,
+                });
                 break;
             }
         }

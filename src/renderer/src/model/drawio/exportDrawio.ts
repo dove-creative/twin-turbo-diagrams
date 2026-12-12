@@ -118,7 +118,8 @@ export function exportDrawio(diagram: Diagram, name: string): string {
         const style = 'rounded=0;strokeColor=#111111;edgeStyle=none;' + (line.dashed ? 'dashed=1;' : '')
             + markerStyle('start', line.startMarker, line.markerSize)
             + markerStyle('end', line.endMarker, line.markerSize)
-            + anchorStyle('exit', start, first) + anchorStyle('entry', end, last);
+            + anchorStyle('exit', start, first, line.start.side !== undefined)
+            + anchorStyle('entry', end, last, line.end.side !== undefined);
         const edge = append(root, 'mxCell', {
             id: line.id, parent: layer, edge: 1, source: start?.id, target: end?.id, style,
         });
@@ -162,11 +163,15 @@ function markerStyle(side: 'start' | 'end', marker: LineMarker, size: number): s
     return `${side}Arrow=${ARROWS[marker]};${side}Fill=${fill};${side}Size=${size / 10};`;
 }
 
-function anchorStyle(side: 'entry' | 'exit', node: DiagramNode | undefined, point: Point): string {
+/**
+ * A connection point on the outline keeps a fixed side in draw.io as well. Turning the perimeter off marks an
+ * automatic end, so draw.io draws the editor's route exactly and the end stays automatic when imported again.
+ */
+function anchorStyle(prefix: 'entry' | 'exit', node: DiagramNode | undefined, point: Point, isFixed: boolean): string {
     if (!node || !node.width || !node.height)
         return '';
 
     const x = (point.x - node.x) / node.width;
     const y = (point.y - node.y) / node.height;
-    return `${side}X=${x};${side}Y=${y};${side}Perimeter=0;`;
+    return `${prefix}X=${x};${prefix}Y=${y};` + (isFixed ? '' : `${prefix}Perimeter=0;`);
 }

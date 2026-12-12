@@ -1,7 +1,7 @@
 import { FONT_SIZE, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
-import { routeLine } from '../routing';
-import type { Diagram, DiagramNode, LineMarker, Point } from '../types';
+import { getSideAnchor, routeLine } from '../routing';
+import type { Diagram, DiagramNode, LineEnd, LineMarker, LineSide, Point } from '../types';
 import { getTitleShift, isTitledBox, readCells, readLabel, resolveCells, type Cell, type Report } from './cells';
 import { restoreTtc } from './restoreTtc';
 import { A4, numberAttribute } from './xml';
@@ -65,12 +65,15 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
             continue;
         }
 
-        const endPoint = (key: 'source' | 'target') => {
+        const endPoint = (key: 'source' | 'target'): LineEnd | null => {
             const id = item.cell.getAttribute(key);
             const point = item.geometry?.querySelector(`mxPoint[as="${key}Point"]`) ?? null;
+            const node = id === null ? undefined : nodes.get(id);
 
-            if (id && nodes.has(id))
-                return { nodeId: id, x: 0, y: 0 };
+            if (node) {
+                const side = readSide(item.style, key === 'source' ? 'exit' : 'entry', node, report);
+                return side ? { nodeId: node.id, x: 0, y: 0, side } : { nodeId: node.id, x: 0, y: 0 };
+            }
 
             if (!point)
                 return null;
@@ -178,6 +181,41 @@ function readNode(
 function hasCustomStroke(style: Cell['style']): boolean {
     return (style.strokeWidth !== undefined && Number(style.strokeWidth) !== 1)
         || (style.strokeColor !== undefined && !['default', '#111111', '#000000', 'none'].includes(style.strokeColor));
+}
+
+/** draw.io fixes an end that has a connection point. A point on a side keeps the end on that side. */
+function readSide(style: Cell['style'], prefix: 'exit' | 'entry', node: DiagramNode, report: Report) {
+    const xText = style[`${prefix}X`];
+    const yText = style[`${prefix}Y`];
+    const x = Number(xText);
+    const y = Number(yText);
+
+    if (xText === undefined || yText === undefined || style[`${prefix}Perimeter`] === '0'
+        || !Number.isFinite(x) || !Number.isFinite(y))
+        return undefined;
+
+    // Distance from each side and position along it, both relative to the box size.
+    const sides: [LineSide, number, number][] = [
+        ['top', y, x],
+        ['right', 1 - x, y],
+        ['bottom', 1 - y, x],
+        ['left', x, y],
+    ];
+    const side = sides.find(([, distance, along]) => {
+        return Math.abs(distance) < 0.000001 && along > 0.000001 && along < 0.999999;
+    })?.[0];
+
+    if (!side) {
+        report('변 위에 있지 않은 연결점을 자동 연결로 바꿉니다.');
+        return undefined;
+    }
+
+    const anchor = getSideAnchor(node, side);
+
+    if (Math.abs(node.x + x * node.width - anchor.x) > 0.01 || Math.abs(node.y + y * node.height - anchor.y) > 0.01)
+        report('변 위의 연결점을 변의 가운데로 옮깁니다.');
+
+    return side;
 }
 
 function readPoint(point: Element, base: Point): Point {
