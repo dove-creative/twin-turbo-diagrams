@@ -3,14 +3,15 @@
   "productName": "Twin Turbo Diagrams",
   "version": "0.1.0",
   "private": true,
-  "description": "Desktop diagram editor for Rack and Twin Turbo Composition diagrams",
+  "description": "Twin Turbo Diagrams",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "sample": "tsc -p samples && node dist/samples/index.js",
     "package": "electron-vite build && electron-builder --win && node -e \"require('node:fs').copyFileSync('dist/TwinTurboDiagrams.exe', 'TwinTurboDiagrams.exe')\"",
-    "typecheck": "tsc --noEmit --composite false -p tsconfig.node.json && tsc --noEmit --composite false -p tsconfig.web.json"
+    "typecheck": "tsc --noEmit --composite false -p tsconfig.node.json && tsc --noEmit --composite false -p tsconfig.web.json && tsc --noEmit -p samples"
   },
   "build": {
     "appId": "com.dove-creative.twin-turbo-diagrams",
@@ -19,10 +20,12 @@
       "output": "dist"
     },
     "files": [
-      "out/**/*"
+      "out/**/*",
+      "resources/icon.png"
     ],
     "npmRebuild": false,
     "win": {
+      "icon": "resources/icon.png",
       "target": [
         {
           "target": "portable",
@@ -31,7 +34,8 @@
       ]
     },
     "portable": {
-      "artifactName": "TwinTurboDiagrams.exe"
+      "artifactName": "TwinTurboDiagrams.exe",
+      "unpackDirName": true
     }
   },
   "devDependencies": {

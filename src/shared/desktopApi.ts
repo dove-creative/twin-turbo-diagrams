@@ -5,18 +5,50 @@ export interface OpenedFile {
     content: string;
 }
 
+export interface RecentFile {
+    id: string;
+    path: string;
+}
+
 export interface SaveRequest {
     /** Target path. `null` asks the user for a path. */
     path: string | null;
     content: string;
     /** Default path or file name shown in the save dialog. */
     suggestedPath: string;
+    /** Writes even when another program changed the file since the editor last read or wrote it. */
+    overwrite: boolean;
 }
 
+export type SaveResult =
+    | { status: 'saved'; path: string }
+    | { status: 'canceled' }
+    /** Another program changed the file since the editor last read or wrote it. `content` is the file's text. */
+    | { status: 'conflict'; content: string };
+
+/** Answer to the question of what to do with unsaved changes. */
+export type UnsavedChoice = 'save' | 'discard' | 'cancel';
+
 export interface DesktopApi {
-    openFile(): Promise<OpenedFile | null>;
-    saveFile(request: SaveRequest): Promise<string | null>;
-    confirmDiscard(): Promise<boolean>;
+    openFile(recentId?: string): Promise<OpenedFile | null>;
+    confirmOpened(path: string): void;
+    takeLaunchFile(): Promise<string | null>;
+    getRecentFiles(): Promise<RecentFile[]>;
+    /** A null id clears the history. Files on disk are never deleted. */
+    removeRecentFile(id: string | null): Promise<RecentFile[]>;
+    saveFile(request: SaveRequest): Promise<SaveResult>;
+    /** Stops following the open file, as for a new document. */
+    closeFile(): void;
+    /** Tells that the editor now shows the file's text after another program changed it. */
+    acceptFileChange(content: string): void;
+    /** Calls the listener when another program changes the open file. Returns a function that stops listening. */
+    onFileChanged(listener: (file: OpenedFile) => void): () => void;
+    /** `isConflict` tells that another program also changed the file. */
+    askUnsavedChanges(isConflict: boolean): Promise<UnsavedChoice>;
+    /** Calls the listener when the window is about to close with unsaved changes. */
+    onCloseRequested(listener: () => void): () => void;
+    /** Closes the window once the renderer has dealt with unsaved changes. */
+    closeWindow(): void;
     showError(message: string): Promise<void>;
     /** Opens a URL or a file path. Resolves to an error message, or `null` on success. */
     openLink(link: string, documentPath: string | null): Promise<string | null>;
@@ -25,8 +57,17 @@ export interface DesktopApi {
 
 export const IpcChannel = {
     OpenFile: 'file:open',
+    ConfirmOpened: 'file:opened',
+    TakeLaunchFile: 'file:take-launch',
+    GetRecentFiles: 'recent:list',
+    RemoveRecentFile: 'recent:remove',
     SaveFile: 'file:save',
-    ConfirmDiscard: 'app:confirm-discard',
+    CloseFile: 'file:close',
+    AcceptFileChange: 'file:accept-change',
+    FileChanged: 'file:changed',
+    AskUnsavedChanges: 'app:ask-unsaved',
+    CloseRequested: 'app:close-requested',
+    CloseWindow: 'app:close-window',
     ShowError: 'app:show-error',
     OpenLink: 'shell:open-link',
     SetDirty: 'app:set-dirty',

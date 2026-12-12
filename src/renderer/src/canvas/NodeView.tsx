@@ -1,6 +1,6 @@
 import { memo, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
-import { TITLE_HEIGHT } from '../model/constants';
+import { TITLE_HEIGHT, TRANSPARENT_FILL } from '../model/constants';
 import type { DiagramNode } from '../model/types';
 import { LinkIcon, MemoIcon } from '../ui/icons';
 
@@ -9,8 +9,31 @@ interface NodeViewProps {
     isEditing: boolean;
 }
 
+function toCssColor(fill: string): string {
+    return fill === TRANSPARENT_FILL ? 'transparent' : fill;
+}
+
+/** A titled box paints its title row and its body separately, measured from the outer edge of its border. */
+function getBackground(node: DiagramNode): CSSProperties {
+    if (node.type !== 'titled-box')
+        return { background: toCssColor(node.fill) };
+
+    const title = toCssColor(node.titleFill);
+    const body = toCssColor(node.fill);
+    return {
+        background: `linear-gradient(to bottom, ${title} ${TITLE_HEIGHT}px, ${body} ${TITLE_HEIGHT}px)`,
+        backgroundOrigin: 'border-box',
+    };
+}
+
 export const NodeView = memo(function NodeView({ node, isEditing }: NodeViewProps) {
-    const style: CSSProperties = { left: node.x, top: node.y, width: node.width, height: node.height };
+    const style: CSSProperties = {
+        left: node.x,
+        top: node.y,
+        width: node.width,
+        height: node.height,
+        ...getBackground(node),
+    };
     const label = (
         <span
             className={joinClassNames(

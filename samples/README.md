@@ -1,0 +1,93 @@
+# 도서 대출 다이어그램 예제
+
+두 예제는 회원이 책 한 권을 빌리는 도서 대출을 다룬다. 클래스 다이어그램은 대출에 연결되는 객체를, TTC 예제는 같은 대상을 Rack 구획과 Twin Turbo Composition (TTC) 규칙으로 나누어 대출이 처리되는 순서와 의존 방향을 보여준다.
+
+## 편집기에서 열기
+
+[편집기 실행 방법](../README.md)에 따라 앱을 열고 `Ctrl+O`로 아래 파일 중 하나를 선택한다. 편집기는 연 파일을 고칠 때마다 자동으로 저장하므로, 원본을 유지하려면 고치기 전에 `Ctrl+Shift+S`로 사본을 저장하고 사본에서 작업한다.
+
+### 클래스 다이어그램
+
+[class.ttd.json](class.ttd.json)에서 초록색 `Loan`부터 두 실선을 따라가면 대출 한 건에 연결된 회원과 소장본을 찾을 수 있다.
+
+<img src="../docs/images/class.png" alt="Member와 BookCopy를 연결하는 Loan, LibraryItem을 상속하는 BookCopy 클래스" width="900">
+
+- 각 클래스는 위에서부터 이름, 속성, 연산 순으로 읽는다. `-`는 비공개, `+`는 공개를 뜻한다.
+- 대출 한 건에는 회원 한 명과 소장본 한 권이 연결된다. 회원과 소장본에는 각각 대출 이력이 없거나 여러 건 있을 수 있다. 선 양 끝의 `1`과 `0..*`가 이 다중성을 나타낸다.
+- 빈 삼각형이 가리키는 `LibraryItem`은 `BookCopy`의 부모 클래스이다.
+
+클래스를 옮기면 다른 클래스와의 연결선은 자동으로 조정된다. 속성과 연산을 나누는 가로선과 다중성 텍스트는 독립된 요소이므로 함께 선택해 옮긴다.
+
+### Twin Turbo Composition
+
+[ttc.ttd.json](ttc.ttd.json)은 가로선으로 두 Rack 구획을 나눈다. 위쪽 Loan Desk는 대출을 처리하는 하위 구획이고, 아래쪽 Library Core는 회원과 자료를 정의한 상위 구획이다. Loan Desk의 Unit은 Library Core의 Unit을 사용할 수 있지만, 반대 방향으로는 사용하지 않는다.
+
+<img src="../docs/images/preview.png" alt="가로선 위 Loan Desk 구획의 LoanRequest, Checkout, Loan과 가로선 아래 Library Core 구획의 Member, LibraryItem, BookCopy, LoanPolicy, ItemStatus, IRenewable" width="900">
+
+예제는 [TTC 컨벤션](../guidelines/blackthunder-conventions/conventions/03.2.%20Twin%20Turbo%20Composition%20%28TTC%29.md)의 표현을 다음 위치에서 보여준다.
+
+| 표현 | 예제의 위치 |
+| --- | --- |
+| Unit과 Component | `LoanRequest`의 왼쪽에 속성 `Member`, `BookCopy`가, 오른쪽에 동작 `Checkout`이 있다. |
+| 이름으로 가리키기 | `LoanRequest`의 `Member`, `BookCopy`는 화살표 없이 Library Core의 같은 이름을 가진 Unit을 가리킨다. |
+| 구체화 | 아래 방향 화살표가 `Checkout` 동작을 `Checkout` Unit으로, `Status` 속성을 `ItemStatus` Unit으로 구체화한다. |
+| 선후·의존관계 | `Checkout` Unit 안에서 `Check Member`, `Check Book Copy`, `Create Loan`이 오른쪽 화살표로 이어진다. |
+| 화살표로 잇는 상속 | `LibraryItem`에서 `BookCopy`로 향하는 오른쪽 화살표는 `BookCopy`가 `LibraryItem`을 상속한다는 뜻이다. |
+| 붙여 배치하는 상속 | `Loan` 바로 위에 붙인 `IRenewable`은 `Loan`이 `IRenewable`을 구현한다는 뜻이다. |
+| 점선으로 다시 표시하기 | Loan Desk의 점선 `IRenewable`은 Library Core에 정의한 `IRenewable`을 다시 표시한 것이다. |
+| 굵은 이름과 밑줄 | 캡슐화된 객체인 `LoanRequest`, `Loan`, `Member` 등은 이름을 굵게 표시하고, 정적 규칙인 `LoanPolicy`에는 밑줄을 긋는다. |
+| 본문에 직접 나열한 값 | `ItemStatus` 본문에 `Available`, `On Loan`, `Reserved`, `Lost`를 직접 적는다. |
+
+- `Ctrl`을 누른 채 `Checkout`이나 `Status`를 클릭하면 내부 링크를 따라 구체화한 Unit으로 이동한다.
+- 각 Unit과 Component를 선택하면 속성 패널에서 메모를 읽을 수 있다. 예를 들어 `Check Member`의 메모는 `LoanPolicy`의 `Max Loans`를 사용한다고 설명한다.
+- 제목 영역의 색은 구획을 구분하기 쉽게 칠한 것으로, 컨벤션의 의미는 없다. 점선 `IRenewable`은 원래 구획인 Library Core의 색을 따른다.
+
+## 콘솔에서 읽기
+
+Node.js 22.12 이상과 npm이 필요하다. 저장소 루트에서 `npm ci`로 의존성을 설치한 뒤 다음 명령으로 대화형 프롬프트를 연다.
+
+```powershell
+npm run sample
+```
+
+| 명령 | 동작 |
+| --- | --- |
+| `class` | 클래스의 속성, 연산과 클래스 간 연결을 출력한다. |
+| `ttc` | Rack 구획별 Unit의 속성, 동작, 값과 구체화, 선후·의존관계, 상속을 출력한다. |
+| `help` | 명령 목록을 표시한다. |
+| `exit` | `sample>` 프롬프트를 종료한다. |
+
+한 번만 실행하려면 저장소 루트에서 명령을 인자로 전달한다.
+
+```powershell
+npm run sample -- class
+npm run sample -- ttc
+```
+
+## 출력
+
+콘솔 예제는 편집기와 같은 코드로 두 파일을 읽는다. 빌드 결과는 `dist/`에 생성되며, 콘솔 명령은 예제 파일을 수정하거나 별도 결과 파일을 만들지 않는다.
+
+`class` 명령은 상자의 포함관계를 들여쓰기로, 상자 사이의 연결을 선 모양과 함께 출력한다. 독립된 가로선이나 다중성 텍스트의 위치는 편집기에서 확인한다.
+
+`ttc` 명령은 에이전트가 파일을 해석하는 방식을 보여준다. 파일에는 모양과 위치만 기록되므로 다음 기준으로 의미를 읽는다.
+
+- **Rack 구획:** 상자 밖의 수평선으로 구획을 나누고, 각 구획의 맨 위 텍스트를 구획 이름으로 쓴다.
+- **속성과 동작:** 제목 상자의 `dividerX`보다 왼쪽에 있는 Component는 속성, 오른쪽은 동작이다.
+- **관계:** 최상위 Unit으로 향하는 아래 방향 화살표는 구체화, 같은 Unit 안의 오른쪽 화살표는 선후·의존관계, 최상위 Unit 사이의 오른쪽 화살표는 상속이다.
+- **붙여 배치와 점선:** 간격 없이 바로 위에 붙은 Unit은 상속의 기반이고, 점선 Unit은 같은 이름의 정의를 다시 표시한 것이다.
+
+출력의 `/`는 상자 경로를 나타낸다. 예를 들어 `LoanRequest / Checkout ↓ Checkout`은 `LoanRequest` 안의 `Checkout` 동작을 별도의 `Checkout` Unit으로 구체화했다는 뜻이다.
+
+```text
+[1] Loan Desk (사용하는 구획: Library Core)
+    LoanRequest (굵게)
+        속성: Member (굵게), BookCopy (굵게)
+        동작: Checkout
+    IRenewable (점선, Library Core의 정의를 다시 표시)
+    ...
+
+구체화
+    LoanRequest / Checkout ↓ Checkout
+    LibraryItem / Status ↓ ItemStatus
+```

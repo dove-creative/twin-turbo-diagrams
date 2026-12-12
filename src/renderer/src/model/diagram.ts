@@ -1,7 +1,7 @@
-import { DEFAULT_NODE_SIZES, DEFAULT_NODE_TEXTS } from './constants';
+import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, DEFAULT_NODE_SIZES, DEFAULT_NODE_TEXTS } from './constants';
 import { containsPoint } from './geometry';
 import { routeLine } from './routing';
-import type { Diagram, DiagramLine, DiagramNode, NodeType, Point } from './types';
+import type { Diagram, DiagramLine, DiagramNode, LineMarker, NodeType, Point } from './types';
 
 // Pure operations on the diagram. Every function returns a new diagram and leaves its input untouched.
 
@@ -42,13 +42,23 @@ export function createNode(type: NodeType, position: Point, parentId: string | n
         underline: false,
         dashed: false,
         dividerOffset: null,
+        fill: DEFAULT_NODE_FILLS[type],
+        titleFill: DEFAULT_NODE_FILLS[type],
         memo: '',
         link: '',
     };
 }
 
-export function createLine(start: DiagramLine['start'], end: DiagramLine['end'], arrowhead: boolean): DiagramLine {
-    return { id: createId(), start, end, arrowhead, dashed: false };
+export function createLine(start: DiagramLine['start'], end: DiagramLine['end'], endMarker: LineMarker): DiagramLine {
+    return {
+        id: createId(),
+        start,
+        end,
+        startMarker: 'none',
+        endMarker,
+        markerSize: DEFAULT_MARKER_SIZE,
+        dashed: false,
+    };
 }
 
 // Queries

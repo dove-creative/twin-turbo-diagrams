@@ -4,12 +4,17 @@ import { GRID_SIZE } from './model/constants';
 import {
     cancelLinkPick,
     clearSelection,
+    closeHelp,
     copySelection,
     cutSelection,
     deleteSelection,
     duplicateSelection,
     fitToContent,
+    getPointerOrViewportCenter,
+    insertPaletteItem,
     nudgeSelection,
+    openHelp,
+    PALETTE_ITEMS,
     pasteClipboard,
     redo,
     resetZoom,
@@ -51,6 +56,22 @@ export function useShortcuts(): void {
             }
 
             const state = useEditorStore.getState();
+
+            // The help dialog takes the keyboard until it closes.
+            if (state.helpTopic !== null) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    closeHelp();
+                }
+
+                return;
+            }
+
+            if (event.key === 'F1') {
+                event.preventDefault();
+                openHelp('usage');
+                return;
+            }
 
             if (isTypingTarget(event.target) || event.isComposing || state.editingNodeId !== null)
                 return;
@@ -167,6 +188,15 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
 
     if (event.altKey || event.shiftKey)
         return false;
+
+    // Number keys add shape panel items under the pointer.
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+    const item = digit === null ? undefined : PALETTE_ITEMS[Number(digit[1]) - 1];
+
+    if (item !== undefined) {
+        insertPaletteItem(item, getPointerOrViewportCenter());
+        return true;
+    }
 
     switch (event.code) {
         case 'KeyV':

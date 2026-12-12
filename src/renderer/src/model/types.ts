@@ -17,9 +17,23 @@ export interface DiagramNode {
     dashed: boolean;
     /** Distance of the body's vertical divider from the left edge. Titled boxes only. */
     dividerOffset: number | null;
+    /** Background color as `#rrggbb`, or `none` for a transparent background. A titled box uses it for its body. */
+    fill: string;
+    /** Background of a titled box's title row, in the same form as `fill`. */
+    titleFill: string;
     memo: string;
     link: string;
 }
+
+export type LineMarker =
+    | 'none'
+    | 'arrow'
+    | 'triangle'
+    | 'hollow-triangle'
+    | 'diamond'
+    | 'hollow-diamond'
+    | 'circle'
+    | 'hollow-circle';
 
 export interface LineEnd {
     /** Attached node, or `null` for a free end. */
@@ -33,7 +47,10 @@ export interface DiagramLine {
     id: string;
     start: LineEnd;
     end: LineEnd;
-    arrowhead: boolean;
+    startMarker: LineMarker;
+    endMarker: LineMarker;
+    /** Size of both end markers, in percent of the default size. */
+    markerSize: number;
     dashed: boolean;
 }
 

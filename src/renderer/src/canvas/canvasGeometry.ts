@@ -1,6 +1,5 @@
 import { TITLE_HEIGHT } from '../model/constants';
-import { getBottom, getCenter, getRight, snapToGrid } from '../model/geometry';
-import { getConnectionAnchors } from '../model/routing';
+import { getBottom, getCenter, getRight } from '../model/geometry';
 import type { DiagramNode, Point, Rect } from '../model/types';
 import type { Viewport } from '../store/editorStore';
 
@@ -10,7 +9,6 @@ export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 /** Screen distance, in pixels, from a node side to its connection handle. */
 export const CONNECTION_HANDLE_OFFSET = 16;
-export const SNAP_DISTANCE = 6;
 
 export const RESIZE_CURSORS: Record<ResizeHandle, string> = {
     nw: 'nwse-resize',
@@ -52,14 +50,15 @@ export function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
     ];
 }
 
-/** Screen positions of the four handles that start a new arrow from a node. */
+/** Screen positions of the four handles that start a new arrow from a node, outside the middle of each side. */
 export function getConnectionHandlePoints(node: DiagramNode, viewport: Viewport): Point[] {
-    const [top, right, bottom, left] = getConnectionAnchors(node).map((point) => toScreen(point, viewport));
+    const rect = toScreenRect(node, viewport);
+    const center = getCenter(rect);
     return [
-        { x: top.x, y: top.y - CONNECTION_HANDLE_OFFSET },
-        { x: right.x + CONNECTION_HANDLE_OFFSET, y: right.y },
-        { x: bottom.x, y: bottom.y + CONNECTION_HANDLE_OFFSET },
-        { x: left.x - CONNECTION_HANDLE_OFFSET, y: left.y },
+        { x: center.x, y: rect.y - CONNECTION_HANDLE_OFFSET },
+        { x: getRight(rect) + CONNECTION_HANDLE_OFFSET, y: center.y },
+        { x: center.x, y: getBottom(rect) + CONNECTION_HANDLE_OFFSET },
+        { x: rect.x - CONNECTION_HANDLE_OFFSET, y: center.y },
     ];
 }
 
@@ -67,38 +66,4 @@ export function getDividerX(node: DiagramNode): number | null {
     return node.type === 'titled-box' && node.dividerOffset !== null && node.height > TITLE_HEIGHT
         ? node.x + node.dividerOffset
         : null;
-}
-
-export interface SnapTargets {
-    xs: number[];
-    ys: number[];
-}
-
-export function collectSnapTargets(rects: Rect[]): SnapTargets {
-    return {
-        xs: rects.flatMap((rect) => [rect.x, rect.x + rect.width / 2, getRight(rect)]),
-        ys: rects.flatMap((rect) => [rect.y, rect.y + rect.height / 2, getBottom(rect)]),
-    };
-}
-
-/**
- * Snaps the closest candidate to a target within the threshold, which draws a guide.
- * Without a close target, the first candidate snaps to the grid.
- */
-export function snapAxis(candidates: number[], targets: number[], threshold: number): {
-    delta: number;
-    guide: number | null;
-} {
-    let best: { delta: number; guide: number } | null = null;
-
-    for (const candidate of candidates) {
-        for (const target of targets) {
-            const delta = target - candidate;
-
-            if (Math.abs(delta) <= threshold && (best === null || Math.abs(delta) < Math.abs(best.delta)))
-                best = { delta, guide: target };
-        }
-    }
-
-    return best ?? { delta: snapToGrid(candidates[0]) - candidates[0], guide: null };
 }

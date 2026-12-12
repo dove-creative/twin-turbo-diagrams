@@ -9,6 +9,7 @@ import {
     type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { GRID_SIZE, MIN_NODE_SIZE, TITLE_HEIGHT } from '../model/constants';
+import { growContainers, settleIntoContainers } from '../model/containment';
 import {
     addLine,
     buildNodeMap,
@@ -35,7 +36,7 @@ import {
     unionRects,
 } from '../model/geometry';
 import { routeLine } from '../model/routing';
-import type { Diagram, DiagramNode, LineEnd, NodeType, Point, Rect } from '../model/types';
+import type { Diagram, DiagramNode, LineEnd, LineMarker, Point, Rect } from '../model/types';
 import { isTypingTarget } from '../dom';
 import {
     beginGesture,
@@ -46,8 +47,10 @@ import {
     createTextAndEdit,
     EMPTY_SELECTION,
     endGesture,
-    insertNode,
+    insertPaletteItem,
     openNodeLink,
+    PALETTE_ITEMS,
+    setCanvasPointer,
     setCanvasSize,
     setSelection,
     setTool,
@@ -57,21 +60,18 @@ import {
     useEditorStore,
     zoomAt,
     type EditorState,
+    type PaletteItem,
     type Selection,
     type Viewport,
 } from '../store/editorStore';
 import {
-    collectSnapTargets,
     CONNECTION_HANDLE_OFFSET,
     getConnectionHandlePoints,
     getDividerX,
     getResizeHandlePoints,
     RESIZE_CURSORS,
-    snapAxis,
-    SNAP_DISTANCE,
     toScreen,
     type ResizeHandle,
-    type SnapTargets,
 } from './canvasGeometry';
 import { LinesLayer } from './LinesLayer';
 import { NodeView } from './NodeView';
@@ -79,8 +79,9 @@ import { EMPTY_OVERLAY, Overlay, type OverlayState } from './Overlay';
 import { TextEditor } from './TextEditor';
 
 export const NODE_DRAG_TYPE = 'application/x-twin-turbo-node';
+/** Set alongside the item type when a line is dragged, because the type cannot be read until the drop. */
+export const LINE_DRAG_TYPE = 'application/x-twin-turbo-line';
 
-const NODE_TYPES: readonly NodeType[] = ['titled-box', 'box', 'text'];
 const DRAG_THRESHOLD = 3;
 const HANDLE_HIT_DISTANCE = 6;
 const LINE_END_HIT_DISTANCE = 7;
@@ -88,6 +89,23 @@ const CONNECTION_HIT_DISTANCE = 8;
 const LINE_HIT_DISTANCE = 5;
 const DIVIDER_HIT_DISTANCE = 4;
 const MIN_LINE_LENGTH = 6;
+
+/**
+ * Container that each moved node gets when it is dropped on the target. Without Ctrl, a contained node stays in its
+ * container unless it is dropped on a container inside that container.
+ */
+function getDropParentIds(
+    diagram: Diagram,
+    baseParentIds: (string | null)[],
+    targetId: string | null,
+    isDetaching: boolean,
+): (string | null)[] {
+    const targetAncestorIds = targetId === null ? new Set<string>() : getAncestorIds(diagram, targetId);
+    return baseParentIds.map((parentId) => {
+        const isInsideParent = parentId === null || targetId === parentId || targetAncestorIds.has(parentId);
+        return isDetaching || isInsideParent ? targetId : parentId;
+    });
+}
 
 type Gesture =
     | { kind: 'pan'; startClient: Point; startViewport: Viewport }
@@ -100,13 +118,19 @@ type Gesture =
         lineIds: string[];
         movingIds: Set<string>;
         baseBounds: Rect | null;
-        snapTargets: SnapTargets;
         hasMoved: boolean;
         clickedNodeId: string | null;
         clickedLineId: string | null;
         wasSelected: boolean;
-        dropTargetId: string | null;
-        keepsParents: boolean;
+        /** Container of each moved node before the move. */
+        baseParentIds: (string | null)[];
+        /** Container that each moved node gets if it is dropped now. */
+        dropParentIds: (string | null)[];
+        /**
+         * Ctrl frees contained nodes, so that they can leave their containers or cross a divider.
+         * A Ctrl click without a drag opens a link instead.
+         */
+        isDetaching: boolean;
     }
     | {
         kind: 'resize';
@@ -114,7 +138,6 @@ type Gesture =
         handle: ResizeHandle;
         baseDiagram: Diagram;
         baseNode: DiagramNode;
-        snapTargets: SnapTargets;
     }
     | { kind: 'divider'; nodeId: string; baseDiagram: Diagram; baseNode: DiagramNode }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
@@ -250,14 +273,14 @@ export function Canvas() {
         event: ReactPointerEvent<HTMLDivElement>,
         startNode: DiagramNode | null,
         world: Point,
-        hasArrowhead: boolean,
+        endMarker: LineMarker,
     ): void => {
         const { diagram: current } = useEditorStore.getState();
         const point = startNode === null ? snapPointToGrid(world) : world;
         const line = createLine(
             { nodeId: startNode?.id ?? null, x: point.x, y: point.y },
             { nodeId: null, x: point.x, y: point.y },
-            hasArrowhead,
+            endMarker,
         );
 
         beginGesture();
@@ -276,6 +299,8 @@ export function Canvas() {
         const nodeIds = getTopLevelIds(current, nextSelection.nodeIds);
         const movingIds = collectWithDescendants(current, nodeIds);
         const movingNodes = current.nodes.filter((node) => nodeIds.includes(node.id));
+        const nodeMap = buildNodeMap(current);
+        const baseParentIds = nodeIds.map((id) => nodeMap.get(id)?.parentId ?? null);
 
         setSelection(nextSelection);
         beginGesture();
@@ -288,13 +313,13 @@ export function Canvas() {
             lineIds: nextSelection.lineIds,
             movingIds,
             baseBounds: unionRects(movingNodes),
-            snapTargets: collectSnapTargets(current.nodes.filter((node) => !movingIds.has(node.id))),
             hasMoved: false,
             clickedNodeId: clicked.nodeId,
             clickedLineId: clicked.lineId,
             wasSelected: clicked.wasSelected,
-            dropTargetId: null,
-            keepsParents: false,
+            baseParentIds,
+            dropParentIds: baseParentIds,
+            isDetaching: false,
         });
     };
 
@@ -337,7 +362,8 @@ export function Canvas() {
         }
 
         if (state.tool === 'arrow' || state.tool === 'line') {
-            startNewLine(event, findTopmostNodeAt(state.diagram, world), world, state.tool === 'arrow');
+            const endMarker = state.tool === 'arrow' ? 'arrow' : 'none';
+            startNewLine(event, findTopmostNodeAt(state.diagram, world), world, endMarker);
             return;
         }
 
@@ -351,7 +377,6 @@ export function Canvas() {
                 handle: handleHit.handle,
                 baseDiagram: state.diagram,
                 baseNode: handleHit.node,
-                snapTargets: collectSnapTargets(state.diagram.nodes.filter((node) => node.id !== handleHit.node.id)),
             });
             return;
         }
@@ -376,7 +401,7 @@ export function Canvas() {
         const connectionNode = hitTestConnectionHandle(state, screen);
 
         if (connectionNode !== null) {
-            startNewLine(event, connectionNode, world, true);
+            startNewLine(event, connectionNode, world, 'arrow');
             return;
         }
 
@@ -416,13 +441,12 @@ export function Canvas() {
         const gesture = gestureRef.current;
         const state = useEditorStore.getState();
         const world = toWorld(event.clientX, event.clientY);
+        setCanvasPointer(toLocal(event.clientX, event.clientY));
 
         if (gesture === null) {
             updateHover(state, toLocal(event.clientX, event.clientY), world);
             return;
         }
-
-        const threshold = SNAP_DISTANCE / state.viewport.zoom;
 
         switch (gesture.kind) {
             case 'pan': {
@@ -444,90 +468,68 @@ export function Canvas() {
                     return;
 
                 gesture.hasMoved = true;
-                gesture.keepsParents = event.altKey;
+                gesture.isDetaching = event.ctrlKey || event.metaKey;
 
                 let dx = world.x - gesture.startWorld.x;
                 let dy = world.y - gesture.startWorld.y;
-                const guideXs: number[] = [];
-                const guideYs: number[] = [];
 
-                if (!event.altKey && gesture.baseBounds !== null) {
+                // The top left corner of the moved nodes snaps to the grid.
+                if (gesture.baseBounds !== null) {
                     const bounds = gesture.baseBounds;
-                    const snapX = snapAxis(
-                        [bounds.x + dx, bounds.x + bounds.width / 2 + dx, bounds.x + bounds.width + dx],
-                        gesture.snapTargets.xs,
-                        threshold,
-                    );
-                    const snapY = snapAxis(
-                        [bounds.y + dy, bounds.y + bounds.height / 2 + dy, bounds.y + bounds.height + dy],
-                        gesture.snapTargets.ys,
-                        threshold,
-                    );
-                    dx += snapX.delta;
-                    dy += snapY.delta;
-
-                    if (snapX.guide !== null)
-                        guideXs.push(snapX.guide);
-
-                    if (snapY.guide !== null)
-                        guideYs.push(snapY.guide);
-                } else if (!event.altKey) {
+                    dx = snapToGrid(bounds.x + dx) - bounds.x;
+                    dy = snapToGrid(bounds.y + dy) - bounds.y;
+                } else {
                     dx = snapToGrid(dx);
                     dy = snapToGrid(dy);
                 }
 
-                const next = moveItems(gesture.baseDiagram, gesture.nodeIds, gesture.lineIds, dx, dy);
-                updateGesture(next);
-
-                const dropTarget = gesture.nodeIds.length === 0 || event.altKey
+                let next = moveItems(gesture.baseDiagram, gesture.nodeIds, gesture.lineIds, dx, dy);
+                const dropTarget = gesture.nodeIds.length === 0
                     ? null
                     : findTopmostNodeAt(next, world, { excludedIds: gesture.movingIds, containersOnly: true });
-                gesture.dropTargetId = dropTarget?.id ?? null;
+                gesture.dropParentIds = getDropParentIds(
+                    gesture.baseDiagram,
+                    gesture.baseParentIds,
+                    dropTarget?.id ?? null,
+                    gesture.isDetaching,
+                );
 
-                const currentParentIds = new Set(gesture.nodeIds.map((id) => {
-                    return gesture.baseDiagram.nodes.find((node) => node.id === id)?.parentId ?? null;
-                }));
-                const changesParent = currentParentIds.size !== 1 || !currentParentIds.has(gesture.dropTargetId);
-                setOverlay({
-                    guideXs,
-                    guideYs,
-                    marquee: null,
-                    highlightId: changesParent ? gesture.dropTargetId : null,
+                // A node that keeps its container pushes the container's edges and divider out as it moves.
+                if (!gesture.isDetaching) {
+                    const keptParentIds = gesture.baseParentIds.filter((parentId, index) => {
+                        return parentId === gesture.dropParentIds[index];
+                    });
+                    next = growContainers(next, keptParentIds, gesture.baseDiagram);
+                }
+
+                updateGesture(next);
+
+                const changesParent = gesture.dropParentIds.some((parentId, index) => {
+                    return parentId !== gesture.baseParentIds[index];
                 });
+                setOverlay({ ...EMPTY_OVERLAY, highlightId: changesParent ? dropTarget?.id ?? null : null });
                 break;
             }
 
             case 'resize': {
                 const base = gesture.baseNode;
-                const snapEdge = (value: number, targets: number[], guides: number[]): number => {
-                    if (event.altKey)
-                        return value;
-
-                    const snap = snapAxis([value], targets, threshold);
-
-                    if (snap.guide !== null)
-                        guides.push(snap.guide);
-
-                    return value + snap.delta;
-                };
-                const guideXs: number[] = [];
-                const guideYs: number[] = [];
+                const snapEdge = (value: number): number => event.altKey ? value : snapToGrid(value);
                 let left = base.x;
                 let top = base.y;
                 let right = base.x + base.width;
                 let bottom = base.y + base.height;
 
                 if (gesture.handle.includes('w'))
-                    left = snapEdge(world.x, gesture.snapTargets.xs, guideXs);
+                    left = snapEdge(world.x);
 
                 if (gesture.handle.includes('e'))
-                    right = snapEdge(world.x, gesture.snapTargets.xs, guideXs);
+                    right = snapEdge(world.x);
 
                 if (gesture.handle.includes('n'))
-                    top = snapEdge(world.y, gesture.snapTargets.ys, guideYs);
+                    top = snapEdge(world.y);
 
                 if (gesture.handle.includes('s'))
-                    bottom = snapEdge(world.y, gesture.snapTargets.ys, guideYs);
+                    bottom = snapEdge(world.y);
 
                 const minHeight = base.type === 'titled-box' ? TITLE_HEIGHT : MIN_NODE_SIZE;
 
@@ -550,14 +552,15 @@ export function Canvas() {
                     ? null
                     : Math.min(width - GRID_SIZE, Math.max(GRID_SIZE, base.x + base.dividerOffset - left));
 
-                updateGesture(updateNode(gesture.baseDiagram, gesture.nodeId, {
+                // The node cannot shrink past its children, and its containers grow to hold it.
+                const resized = updateNode(gesture.baseDiagram, gesture.nodeId, {
                     x: left,
                     y: top,
                     width,
                     height: bottom - top,
                     dividerOffset,
-                }));
-                setOverlay({ ...EMPTY_OVERLAY, guideXs, guideYs });
+                });
+                updateGesture(growContainers(resized, [gesture.nodeId], gesture.baseDiagram));
                 break;
             }
 
@@ -565,7 +568,10 @@ export function Canvas() {
                 const base = gesture.baseNode;
                 const x = event.altKey ? world.x : snapToGrid(world.x);
                 const dividerOffset = Math.min(base.width - GRID_SIZE, Math.max(GRID_SIZE, x - base.x));
-                updateGesture(updateNode(gesture.baseDiagram, gesture.nodeId, { dividerOffset }));
+
+                // The divider stops short of the children on either side.
+                const moved = updateNode(gesture.baseDiagram, gesture.nodeId, { dividerOffset });
+                updateGesture(growContainers(moved, [gesture.nodeId], gesture.baseDiagram));
                 break;
             }
 
@@ -645,8 +651,20 @@ export function Canvas() {
                     return;
                 }
 
-                if (!gesture.keepsParents && gesture.nodeIds.length > 0)
-                    updateGesture(reparentNodes(state.diagram, gesture.nodeIds, gesture.dropTargetId));
+                if (gesture.nodeIds.length > 0) {
+                    let next = state.diagram;
+
+                    for (const parentId of new Set(gesture.dropParentIds)) {
+                        const ids = gesture.nodeIds.filter((_, index) => gesture.dropParentIds[index] === parentId);
+                        next = reparentNodes(next, ids, parentId);
+                    }
+
+                    // A node that enters a container, or that was freed with Ctrl, settles inside its container.
+                    const settlingIds = gesture.nodeIds.filter((_, index) => {
+                        return gesture.isDetaching || gesture.dropParentIds[index] !== gesture.baseParentIds[index];
+                    });
+                    updateGesture(settleIntoContainers(next, settlingIds));
+                }
 
                 endGesture();
                 return;
@@ -809,8 +827,11 @@ export function Canvas() {
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
 
+        // A line has no container, so dragging one highlights nothing.
         const world = toWorld(event.clientX, event.clientY);
-        const container = findTopmostNodeAt(useEditorStore.getState().diagram, world, { containersOnly: true });
+        const container = event.dataTransfer.types.includes(LINE_DRAG_TYPE)
+            ? null
+            : findTopmostNodeAt(useEditorStore.getState().diagram, world, { containersOnly: true });
         const highlightId = container?.id ?? null;
 
         if (highlightId !== overlay.highlightId)
@@ -818,17 +839,14 @@ export function Canvas() {
     };
 
     const handleDrop = (event: DragEvent<HTMLDivElement>): void => {
-        const type = event.dataTransfer.getData(NODE_DRAG_TYPE) as NodeType;
+        const item = event.dataTransfer.getData(NODE_DRAG_TYPE) as PaletteItem;
         setOverlay(EMPTY_OVERLAY);
 
-        if (!NODE_TYPES.includes(type))
+        if (!PALETTE_ITEMS.includes(item))
             return;
 
         event.preventDefault();
-
-        const world = toWorld(event.clientX, event.clientY);
-        const container = findTopmostNodeAt(useEditorStore.getState().diagram, world, { containersOnly: true });
-        insertNode(type, world, container?.id ?? null);
+        insertPaletteItem(item, toWorld(event.clientX, event.clientY));
         containerRef.current?.focus();
     };
 
@@ -840,21 +858,17 @@ export function Canvas() {
 
             const { viewport: current } = useEditorStore.getState();
 
-            if (event.ctrlKey || event.metaKey) {
-                const bounds = container.getBoundingClientRect();
-                zoomAt(
-                    { x: event.clientX - bounds.left, y: event.clientY - bounds.top },
-                    current.zoom * Math.exp(-event.deltaY * 0.002),
-                );
+            // Shift+wheel scrolls sideways; any other wheel zooms around the pointer.
+            if (event.shiftKey) {
+                setViewport({ ...current, x: current.x - (event.deltaX === 0 ? event.deltaY : event.deltaX) });
                 return;
             }
 
-            const isHorizontal = event.shiftKey && event.deltaX === 0;
-            setViewport({
-                ...current,
-                x: current.x - (isHorizontal ? event.deltaY : event.deltaX),
-                y: current.y - (isHorizontal ? 0 : event.deltaY),
-            });
+            const bounds = container.getBoundingClientRect();
+            zoomAt(
+                { x: event.clientX - bounds.left, y: event.clientY - bounds.top },
+                current.zoom * Math.exp(-event.deltaY * 0.002),
+            );
         };
 
         const handleKeyDown = (event: KeyboardEvent): void => {
@@ -903,6 +917,8 @@ export function Canvas() {
             onPointerUp={finishGesture}
             onPointerCancel={finishGesture}
             onPointerLeave={() => {
+                setCanvasPointer(null);
+
                 if (gestureRef.current === null && hoveredNodeIdRef.current !== null) {
                     hoveredNodeIdRef.current = null;
                     setHoveredNodeId(null);

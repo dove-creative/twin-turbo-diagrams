@@ -1,0 +1,107 @@
+import { parseDiagram } from '../model/fileFormat';
+import type { OpenedFile } from '../../../shared/desktopApi';
+import { isDirty, reloadDiagram, setFileNotice, useEditorStore, type EditorState } from './editorStore';
+import { autoSaveDocument, getErrorMessage, isSaveInProgress, settleUnsavedChanges } from './fileActions';
+
+// Keeps the editor and its file in step, as an editor with auto save does: changes are saved a moment after the last
+// edit, and changes that another program makes to the file show up at once.
+
+const AUTO_SAVE_DELAY_MS = 1000;
+
+/** Starts auto save, reloading on changes on disk, and saving before the window closes. Returns a stop function. */
+export function startFileSync(): () => void {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const schedule = (): void => {
+        if (timer !== null)
+            clearTimeout(timer);
+
+        timer = canAutoSave(useEditorStore.getState()) ? setTimeout(runAutoSave, AUTO_SAVE_DELAY_MS) : null;
+    };
+
+    const runAutoSave = (): void => {
+        timer = null;
+
+        // A save in progress changes the state when it ends, which schedules the next one.
+        if (!isSaveInProgress() && canAutoSave(useEditorStore.getState()))
+            void autoSaveDocument();
+    };
+
+    const unsubscribe = useEditorStore.subscribe((state, previous) => {
+        // A new edit tries again after a failed save.
+        if (state.diagram !== previous.diagram && state.fileNotice?.kind === 'save-failed') {
+            setFileNotice(null);
+            return;
+        }
+
+        const isRelevant = state.diagram !== previous.diagram
+            || state.savedDiagram !== previous.savedDiagram
+            || state.gestureBase !== previous.gestureBase
+            || state.editingNodeId !== previous.editingNodeId
+            || state.filePath !== previous.filePath
+            || state.fileNotice !== previous.fileNotice;
+
+        if (isRelevant)
+            schedule();
+    });
+    const stopFileChanges = window.desktopApi.onFileChanged(handleFileChanged);
+    const stopCloseRequests = window.desktopApi.onCloseRequested(() => void closeWindow());
+
+    return () => {
+        unsubscribe();
+        stopFileChanges();
+        stopCloseRequests();
+
+        if (timer !== null)
+            clearTimeout(timer);
+    };
+}
+
+/** Shows the file's text after another program changed it. Resolves to whether the editor could read it. */
+export function reloadFromDisk(content: string): boolean {
+    let diagram;
+
+    try {
+        diagram = parseDiagram(content);
+    } catch (error) {
+        setFileNotice({ kind: 'unreadable', message: getErrorMessage(error) });
+        return false;
+    }
+
+    reloadDiagram(diagram);
+    window.desktopApi.acceptFileChange(content);
+    return true;
+}
+
+function canAutoSave(state: EditorState): boolean {
+    const notice = state.fileNotice?.kind;
+    return state.filePath !== null
+        && isDirty(state)
+        && state.gestureBase === null
+        && state.editingNodeId === null
+        && notice !== 'conflict'
+        && notice !== 'save-failed';
+}
+
+function handleFileChanged({ path, content }: OpenedFile): void {
+    const state = useEditorStore.getState();
+
+    if (state.filePath !== path)
+        return;
+
+    // Unsaved work in the editor is never replaced without asking.
+    const hasOwnWork = isDirty(state)
+        || state.gestureBase !== null
+        || state.editingNodeId !== null
+        || isSaveInProgress();
+
+    if (hasOwnWork)
+        setFileNotice({ kind: 'conflict', content });
+    else
+        reloadFromDisk(content);
+}
+
+async function closeWindow(): Promise<void> {
+    if (await settleUnsavedChanges())
+        window.desktopApi.closeWindow();
+}

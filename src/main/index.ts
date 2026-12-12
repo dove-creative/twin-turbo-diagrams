@@ -1,7 +1,20 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron';
-import { IpcChannel, type OpenedFile, type SaveRequest } from '../shared/desktopApi';
+import {
+    IpcChannel,
+    type OpenedFile,
+    type SaveRequest,
+    type SaveResult,
+    type UnsavedChoice,
+} from '../shared/desktopApi';
+import { DocumentFile } from './documentFile';
+import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
+
+const APP_ID = 'com.dove-creative.twin-turbo-diagrams';
+
+if (taskbarProgram !== null)
+    app.setAppUserModelId(APP_ID);
 
 const FILE_FILTERS = [
     { name: 'Twin Turbo Diagram', extensions: ['json'] },
@@ -15,7 +28,15 @@ const BLOCKED_EXTENSIONS = new Set([
     '.exe', '.com', '.bat', '.cmd', '.ps1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.msi', '.scr', '.lnk', '.hta',
 ]);
 
+let mainWindow: BrowserWindow | null = null;
 let isDocumentDirty = false;
+/** Set once the renderer has saved or given up unsaved changes, so that the window may close. */
+let isCloseAllowed = false;
+
+const documentFile = new DocumentFile((path, content) => {
+    if (mainWindow !== null && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IpcChannel.FileChanged, { path, content } satisfies OpenedFile);
+});
 
 function createMainWindow(): BrowserWindow {
     const window = new BrowserWindow({
@@ -23,6 +44,7 @@ function createMainWindow(): BrowserWindow {
         height: 900,
         minWidth: 900,
         minHeight: 560,
+        icon: join(app.getAppPath(), 'resources/icon.png'),
         show: false,
         backgroundColor: '#f3f4f6',
         webPreferences: {
@@ -32,22 +54,28 @@ function createMainWindow(): BrowserWindow {
         },
     });
 
+    if (taskbarProgram !== null) {
+        window.setAppDetails({
+            appId: APP_ID,
+            appIconPath: taskbarProgram,
+            relaunchCommand: `"${taskbarProgram}"`,
+            relaunchDisplayName: 'Twin Turbo Diagrams',
+        });
+    }
+
     window.once('ready-to-show', () => window.show());
+
+    // The renderer saves unsaved changes, or asks about them, and then closes the window itself.
     window.on('close', (event) => {
-        if (!isDocumentDirty)
+        if (!isDocumentDirty || isCloseAllowed || window.webContents.isCrashed())
             return;
 
-        const choice = dialog.showMessageBoxSync(window, {
-            type: 'warning',
-            buttons: ['저장하지 않고 닫기', '취소'],
-            defaultId: 1,
-            cancelId: 1,
-            message: '저장하지 않은 변경 사항이 있습니다.',
-            detail: '닫으면 마지막으로 저장한 뒤의 변경 사항이 사라집니다.',
-        });
-
-        if (choice !== 0)
-            event.preventDefault();
+        event.preventDefault();
+        window.webContents.send(IpcChannel.CloseRequested);
+    });
+    window.on('closed', () => {
+        documentFile.dispose();
+        mainWindow = null;
     });
 
     // Links never navigate the editor window itself.
@@ -81,20 +109,67 @@ function registerIpcHandlers(): void {
         return window;
     };
 
-    ipcMain.handle(IpcChannel.OpenFile, async (event): Promise<OpenedFile | null> => {
-        const result = await dialog.showOpenDialog(getWindow(event), {
-            properties: ['openFile'],
-            filters: FILE_FILTERS,
-        });
+    let launchId = getLaunchFileId();
+    let pendingFile: OpenedFile | null = null;
 
-        if (result.canceled || result.filePaths.length === 0)
-            return null;
-
-        const path = result.filePaths[0];
-        return { path, content: await readFile(path, 'utf8') };
+    ipcMain.handle(IpcChannel.TakeLaunchFile, () => {
+        const id = launchId;
+        launchId = null;
+        return id;
     });
 
-    ipcMain.handle(IpcChannel.SaveFile, async (event, request: SaveRequest): Promise<string | null> => {
+    ipcMain.handle(IpcChannel.GetRecentFiles, () => getRecentFiles());
+    ipcMain.handle(IpcChannel.RemoveRecentFile, (_, id: string | null) => removeRecentFile(id));
+
+    ipcMain.handle(IpcChannel.OpenFile, async (event, recentId?: string): Promise<OpenedFile | null> => {
+        let path: string;
+
+        if (recentId === undefined) {
+            const result = await dialog.showOpenDialog(getWindow(event), {
+                properties: ['openFile'],
+                filters: FILE_FILTERS,
+            });
+
+            if (result.canceled || result.filePaths.length === 0)
+                return null;
+
+            path = result.filePaths[0];
+        } else {
+            const file = getRecentFiles().find((entry) => entry.id === recentId);
+
+            if (!file)
+                throw new Error('최근 파일 목록에 없는 항목입니다. 파일 메뉴에서 다시 열어 주세요.');
+
+            path = file.path;
+        }
+
+        try {
+            const content = await readFile(path, 'utf8');
+            pendingFile = { path, content };
+            return { path, content };
+        } catch (error) {
+            if (recentId !== undefined && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+                removeRecentFile(recentId);
+                throw new Error(`파일을 찾을 수 없어 최근 파일 목록에서 지웠습니다.\n${path}`);
+            }
+
+            throw error;
+        }
+    });
+
+    // Only remember and follow files that the renderer successfully parsed.
+    ipcMain.on(IpcChannel.ConfirmOpened, (_, path: string) => {
+        if (pendingFile !== null && pendingFile.path === path) {
+            documentFile.follow(path, pendingFile.content);
+            pendingFile = null;
+            rememberFile(path);
+        }
+    });
+
+    ipcMain.on(IpcChannel.CloseFile, () => documentFile.follow(null, null));
+    ipcMain.on(IpcChannel.AcceptFileChange, (_, content: string) => documentFile.acceptChange(content));
+
+    ipcMain.handle(IpcChannel.SaveFile, async (event, request: SaveRequest): Promise<SaveResult> => {
         let path = request.path;
 
         if (path === null) {
@@ -104,26 +179,38 @@ function registerIpcHandlers(): void {
             });
 
             if (result.canceled || !result.filePath)
-                return null;
+                return { status: 'canceled' };
 
             path = result.filePath;
         }
 
-        await writeFile(path, request.content, 'utf8');
-        return path;
+        const result = await documentFile.write(path, request.content, request.overwrite);
+
+        if (result.status === 'conflict')
+            return result;
+
+        rememberFile(path);
+        return { status: 'saved', path };
     });
 
-    ipcMain.handle(IpcChannel.ConfirmDiscard, async (event): Promise<boolean> => {
+    ipcMain.handle(IpcChannel.AskUnsavedChanges, async (event, isConflict: boolean): Promise<UnsavedChoice> => {
         const result = await dialog.showMessageBox(getWindow(event), {
             type: 'warning',
-            buttons: ['저장하지 않고 계속', '취소'],
-            defaultId: 1,
-            cancelId: 1,
-            message: '저장하지 않은 변경 사항이 있습니다.',
-            detail: '계속하면 마지막으로 저장한 뒤의 변경 사항이 사라집니다.',
+            buttons: [isConflict ? '내 변경으로 덮어쓰기' : '저장', '저장하지 않음', '취소'],
+            defaultId: 0,
+            cancelId: 2,
+            message: isConflict
+                ? '다른 프로그램이 파일을 바꿨고, 저장하지 않은 변경 사항이 있습니다.'
+                : '저장하지 않은 변경 사항이 있습니다.',
+            detail: '저장하지 않으면 마지막으로 저장한 뒤의 변경 사항이 사라집니다.',
         });
 
-        return result.response === 0;
+        return (['save', 'discard', 'cancel'] as const)[result.response] ?? 'cancel';
+    });
+
+    ipcMain.on(IpcChannel.CloseWindow, (event) => {
+        isCloseAllowed = true;
+        BrowserWindow.fromWebContents(event.sender)?.close();
     });
 
     ipcMain.handle(IpcChannel.ShowError, async (event, message: string): Promise<void> => {
@@ -160,8 +247,9 @@ function registerIpcHandlers(): void {
 
 void app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    getRecentFiles(true);
     registerIpcHandlers();
-    createMainWindow();
+    mainWindow = createMainWindow();
 });
 
 app.on('window-all-closed', () => app.quit());

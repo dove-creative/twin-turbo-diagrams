@@ -1,17 +1,22 @@
 import { create } from 'zustand';
-import { DEFAULT_NODE_SIZES, GRID_SIZE, MAX_ZOOM, MIN_ZOOM } from '../model/constants';
+import { DEFAULT_LINE_LENGTH, DEFAULT_NODE_SIZES, GRID_SIZE, MAX_ZOOM, MIN_ZOOM } from '../model/constants';
+import { growContainers, growParentsOf, settleIntoContainers } from '../model/containment';
 import {
+    addLine,
     addNodes,
     buildNodeMap,
     copyFragment,
     createEmptyDiagram,
+    createLine,
     createNode,
+    findTopmostNodeAt,
     getTopLevelIds,
     insertFragment,
     moveItems,
     removeItems,
     updateLines,
     updateNode,
+    updateNodes,
     type DiagramFragment,
 } from '../model/diagram';
 import { getCenter, snapPointToGrid, snapToGrid, unionRects } from '../model/geometry';
@@ -21,6 +26,21 @@ import type { Diagram, DiagramLine, DiagramNode, NodeType, Point } from '../mode
 
 export type Tool = 'select' | 'hand' | 'arrow' | 'line';
 export type ToggleStyle = 'bold' | 'underline' | 'dashed';
+export type HelpTopic = 'usage' | 'shortcuts';
+
+/** Problem with keeping the editor and its file in step, shown above the canvas. */
+export type FileNotice =
+    /** Another program changed the file while the editor had unsaved changes. `content` is the file's text. */
+    | { kind: 'conflict'; content: string }
+    /** Another program left the file in a state that the editor cannot read. */
+    | { kind: 'unreadable'; message: string }
+    | { kind: 'save-failed'; message: string };
+
+/** Items of the shape panel. Every item but the line creates a node. */
+export type PaletteItem = NodeType | 'line';
+
+/** Shape panel items in order. The number keys from 1 add them. */
+export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'text', 'line'];
 
 export interface Selection {
     nodeIds: string[];
@@ -54,6 +74,9 @@ export interface EditorState {
     linkPickSourceId: string | null;
     isShapePanelOpen: boolean;
     isPropertyPanelOpen: boolean;
+    /** Topic of the open help dialog. */
+    helpTopic: HelpTopic | null;
+    fileNotice: FileNotice | null;
 }
 
 export const EMPTY_SELECTION: Selection = { nodeIds: [], lineIds: [] };
@@ -77,6 +100,8 @@ export const useEditorStore = create<EditorState>(() => ({
     linkPickSourceId: null,
     isShapePanelOpen: true,
     isPropertyPanelOpen: true,
+    helpTopic: null,
+    fileNotice: null,
 }));
 
 const getState = useEditorStore.getState;
@@ -84,6 +109,8 @@ const setState = useEditorStore.setState;
 
 let clipboard: DiagramFragment | null = null;
 let pasteCount = 0;
+/** Pointer position in pixels from the canvas's top left corner, or `null` while the pointer is elsewhere. */
+let canvasPointer: Point | null = null;
 
 export function isDirty(state: EditorState): boolean {
     return state.diagram !== state.savedDiagram;
@@ -104,12 +131,35 @@ export function loadDocument(diagram: Diagram, filePath: string | null): void {
         editingNodeId: null,
         pendingTextNodeId: null,
         linkPickSourceId: null,
+        fileNotice: null,
     });
     fitToContent();
 }
 
+/**
+ * Shows the file's content after another program changed it. The view stays where it is, and the change is one
+ * history step, so that undo brings back what the editor showed before.
+ */
+export function reloadDiagram(next: Diagram): void {
+    const { diagram, past, linkPickSourceId } = getState();
+    const hasLinkSource = next.nodes.some((node) => node.id === linkPickSourceId);
+    setState({
+        diagram: next,
+        savedDiagram: next,
+        past: [...past, diagram].slice(-HISTORY_LIMIT),
+        future: [],
+        linkPickSourceId: hasLinkSource ? linkPickSourceId : null,
+        fileNotice: null,
+    });
+    pruneSelection();
+}
+
+export function setFileNotice(notice: FileNotice | null): void {
+    setState({ fileNotice: notice });
+}
+
 export function markSaved(diagram: Diagram, filePath: string): void {
-    setState({ savedDiagram: diagram, filePath });
+    setState({ savedDiagram: diagram, filePath, fileNotice: null });
 }
 
 // History
@@ -228,6 +278,14 @@ export function togglePropertyPanel(): void {
     setState({ isPropertyPanelOpen: !getState().isPropertyPanelOpen });
 }
 
+export function openHelp(topic: HelpTopic): void {
+    setState({ helpTopic: topic });
+}
+
+export function closeHelp(): void {
+    setState({ helpTopic: null });
+}
+
 // Viewport
 
 export function setViewport(viewport: Viewport): void {
@@ -296,6 +354,19 @@ export function getViewportCenter(): Point {
     };
 }
 
+export function setCanvasPointer(point: Point | null): void {
+    canvasPointer = point;
+}
+
+/** Canvas point under the pointer while the pointer is over the canvas, and the center of the view otherwise. */
+export function getPointerOrViewportCenter(): Point {
+    if (canvasPointer === null)
+        return getViewportCenter();
+
+    const { viewport } = getState();
+    return { x: (canvasPointer.x - viewport.x) / viewport.zoom, y: (canvasPointer.y - viewport.y) / viewport.zoom };
+}
+
 export function focusNode(nodeId: string): void {
     const { diagram, canvasSize, viewport } = getState();
     const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
@@ -330,12 +401,23 @@ export function insertNode(type: NodeType, center: Point, parentId: string | nul
     }
 
     const node: DiagramNode = { ...createNode(type, position, parentId), ...size };
-    commitDiagram(addNodes(diagram, [node]));
+    commitDiagram(settleIntoContainers(addNodes(diagram, [node]), [node.id]));
     setState({ selection: { nodeIds: [node.id], lineIds: [] } });
     return node.id;
 }
 
 /** Adds an empty text node and opens its editor. The node and its text become one history step. */
+/** Adds a shape panel item centered on a point. A node goes into the topmost container at that point. */
+export function insertPaletteItem(item: PaletteItem, center: Point): void {
+    if (item === 'line') {
+        insertLine(center);
+        return;
+    }
+
+    const container = findTopmostNodeAt(getState().diagram, center, { containersOnly: true });
+    insertNode(item, center, container?.id ?? null);
+}
+
 export function createTextAndEdit(point: Point, parentId: string | null): void {
     const { diagram } = getState();
     const size = measureTextNode('', false);
@@ -380,14 +462,17 @@ export function commitNodeText(nodeId: string, text: string): void {
 
     const patch: Partial<DiagramNode> = node.type === 'text' ? { text, ...measureTextNode(text, node.bold) } : { text };
 
+    // Longer text widens a text node, which its container must still hold.
+    const next = growParentsOf(updateNode(diagram, nodeId, patch), [nodeId], diagram);
+
     if (isPending) {
-        updateGesture(updateNode(diagram, nodeId, patch));
+        updateGesture(next);
         endGesture();
         return;
     }
 
     if (text !== node.text)
-        commitDiagram(updateNode(diagram, nodeId, patch));
+        commitDiagram(next);
 }
 
 export function updateNodeProperties(nodeId: string, patch: Partial<DiagramNode>): void {
@@ -398,13 +483,29 @@ export function updateLineProperties(lineIds: string[], patch: Partial<DiagramLi
     commitDiagram(updateLines(getState().diagram, lineIds, patch));
 }
 
+export type FillPatch = Partial<Pick<DiagramNode, 'fill' | 'titleFill'>>;
+
+export function setNodeFill(nodeIds: string[], patch: FillPatch): void {
+    commitDiagram(updateNodes(getState().diagram, nodeIds, patch));
+}
+
+/** Shows a fill while a color picker is open. The picker's first change starts one history step. */
+export function previewNodeFill(nodeIds: string[], patch: FillPatch): void {
+    if (getState().gestureBase === null)
+        beginGesture();
+
+    updateGesture(updateNodes(getState().diagram, nodeIds, patch));
+}
+
 export function setDivider(nodeId: string, isEnabled: boolean): void {
     const node = getState().diagram.nodes.find((candidate) => candidate.id === nodeId);
 
     if (node === undefined || node.type !== 'titled-box')
         return;
 
-    updateNodeProperties(nodeId, { dividerOffset: isEnabled ? snapToGrid(node.width / 2) : null });
+    // A new divider moves aside from the children that it would cut through.
+    const dividerOffset = isEnabled ? snapToGrid(node.width / 2) : null;
+    commitDiagram(growContainers(updateNode(getState().diagram, nodeId, { dividerOffset }), [nodeId]));
 }
 
 export function setStyle(style: ToggleStyle, isEnabled: boolean): void {
@@ -427,7 +528,8 @@ export function setStyle(style: ToggleStyle, isEnabled: boolean): void {
     if (style === 'dashed')
         next = updateLines(next, selection.lineIds, { dashed: isEnabled });
 
-    commitDiagram(next);
+    // Bold text is wider, so containers of text nodes may need to grow.
+    commitDiagram(growParentsOf(next, selection.nodeIds, diagram));
 }
 
 export function toggleStyle(style: ToggleStyle): void {
@@ -441,6 +543,35 @@ export function toggleStyle(style: ToggleStyle): void {
 
     if (values.length > 0)
         setStyle(style, !values.every(Boolean));
+}
+
+// Lines
+
+/** Adds a horizontal line centered on a point, such as a section boundary. */
+export function insertLine(center: Point): string {
+    const { diagram } = getState();
+    let start = snapPointToGrid({ x: center.x - DEFAULT_LINE_LENGTH / 2, y: center.y });
+
+    // Keep repeated inserts from landing exactly on top of each other.
+    for (let attempt = 0; attempt < 50; attempt++) {
+        const isTaken = diagram.lines.some((line) => {
+            return line.start.nodeId === null && line.start.x === start.x && line.start.y === start.y;
+        });
+
+        if (!isTaken)
+            break;
+
+        start = { x: start.x, y: start.y + GRID_SIZE * 2 };
+    }
+
+    const line = createLine(
+        { nodeId: null, x: start.x, y: start.y },
+        { nodeId: null, x: start.x + DEFAULT_LINE_LENGTH, y: start.y },
+        'none',
+    );
+    commitDiagram(addLine(diagram, line));
+    setState({ selection: { nodeIds: [], lineIds: [line.id] } });
+    return line.id;
 }
 
 // Selection editing
@@ -478,7 +609,7 @@ export function pasteClipboard(): void {
 
     const offset = GRID_SIZE * 2 * pasteCount;
     const result = insertFragment(getState().diagram, clipboard, { x: offset, y: offset });
-    commitDiagram(result.diagram);
+    commitDiagram(growParentsOf(result.diagram, result.nodeIds));
     setSelection({ nodeIds: result.nodeIds, lineIds: result.lineIds });
 }
 
@@ -490,14 +621,14 @@ export function duplicateSelection(): void {
 
     const fragment = copyFragment(diagram, selection.nodeIds, selection.lineIds);
     const result = insertFragment(diagram, fragment, { x: GRID_SIZE * 2, y: GRID_SIZE * 2 });
-    commitDiagram(result.diagram);
+    commitDiagram(growParentsOf(result.diagram, result.nodeIds));
     setSelection({ nodeIds: result.nodeIds, lineIds: result.lineIds });
 }
 
 export function nudgeSelection(dx: number, dy: number): void {
     const { diagram, selection } = getState();
     const nodeIds = getTopLevelIds(diagram, selection.nodeIds);
-    commitDiagram(moveItems(diagram, nodeIds, selection.lineIds, dx, dy));
+    commitDiagram(growParentsOf(moveItems(diagram, nodeIds, selection.lineIds, dx, dy), nodeIds, diagram));
 }
 
 // Links

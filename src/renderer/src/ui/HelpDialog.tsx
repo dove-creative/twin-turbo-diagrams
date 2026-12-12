@@ -1,0 +1,140 @@
+import type { ReactNode } from 'react';
+import { closeHelp, useEditorStore, type HelpTopic } from '../store/editorStore';
+import { IconButton } from './IconButton';
+import { CloseIcon } from './icons';
+
+const HELP_TITLES: Record<HelpTopic, string> = {
+    usage: '사용법',
+    shortcuts: '단축키',
+};
+
+const SHORTCUT_GROUPS: { title: string; rows: [string, ReactNode][] }[] = [
+    {
+        title: '도형과 도구',
+        rows: [
+            ['상자, 제목 상자, 텍스트, 선 추가', <><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></>],
+            ['선택 도구', <kbd>V</kbd>],
+            ['화면 이동 도구', <kbd>H</kbd>],
+            ['화살표 도구', <kbd>A</kbd>],
+            ['선 도구', <kbd>L</kbd>],
+        ],
+    },
+    {
+        title: '편집',
+        rows: [
+            ['실행 취소', <kbd>Ctrl+Z</kbd>],
+            ['다시 실행', <><kbd>Ctrl+Y</kbd> <kbd>Ctrl+Shift+Z</kbd></>],
+            ['모두 선택', <kbd>Ctrl+A</kbd>],
+            ['복사, 잘라내기, 붙여넣기', <><kbd>Ctrl+C</kbd> <kbd>Ctrl+X</kbd> <kbd>Ctrl+V</kbd></>],
+            ['복제', <kbd>Ctrl+D</kbd>],
+            ['삭제', <><kbd>Delete</kbd> <kbd>Backspace</kbd></>],
+            ['글자 고치기', <><kbd>Enter</kbd> <kbd>F2</kbd></>],
+            ['굵게, 밑줄', <><kbd>Ctrl+B</kbd> <kbd>Ctrl+U</kbd></>],
+            ['1픽셀씩 옮기기, 1칸씩 옮기기', <><kbd>방향키</kbd> <kbd>Shift+방향키</kbd></>],
+            ['선택 해제', <kbd>Esc</kbd>],
+        ],
+    },
+    {
+        title: '마우스',
+        rows: [
+            ['부모 밖이나 구분선 너머로 옮기기', <kbd>Ctrl+끌기</kbd>],
+            ['링크 열기', <kbd>Ctrl+누르기</kbd>],
+            ['선택에 더하거나 빼기', <kbd>Shift+누르기</kbd>],
+            ['격자에 맞추지 않고 크기 바꾸기, 선 끝 옮기기', <kbd>Alt+끌기</kbd>],
+            ['수평·수직 선', <kbd>Shift+끌기</kbd>],
+            ['확대·축소', <kbd>휠</kbd>],
+            ['가로로 화면 이동', <kbd>Shift+휠</kbd>],
+            ['화면 이동', <><kbd>Space+끌기</kbd> <kbd>휠 버튼 끌기</kbd></>],
+        ],
+    },
+    {
+        title: '파일과 화면',
+        rows: [
+            ['새로 만들기, 열기', <><kbd>Ctrl+N</kbd> <kbd>Ctrl+O</kbd></>],
+            ['저장, 다른 이름으로 저장', <><kbd>Ctrl+S</kbd> <kbd>Ctrl+Shift+S</kbd></>],
+            ['확대, 축소, 100%', <><kbd>Ctrl+=</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd></>],
+            ['전체 보기', <kbd>Ctrl+Shift+H</kbd>],
+            ['도움말', <kbd>F1</kbd>],
+        ],
+    },
+];
+
+export function HelpDialog() {
+    const topic = useEditorStore((state) => state.helpTopic);
+
+    if (topic === null)
+        return null;
+
+    return (
+        <div
+            className="dialog-backdrop"
+            onPointerDown={(event) => {
+                if (event.target === event.currentTarget)
+                    closeHelp();
+            }}
+        >
+            <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="help-dialog-title">
+                <div className="panel-header">
+                    <h2 id="help-dialog-title">{HELP_TITLES[topic]}</h2>
+                    <IconButton label="닫기 (Esc)" onClick={closeHelp}>
+                        <CloseIcon size={16} />
+                    </IconButton>
+                </div>
+                <div className="dialog-body">
+                    {topic === 'usage' ? <Usage /> : <Shortcuts />}
+                </div>
+            </section>
+        </div>
+    );
+}
+
+function Usage() {
+    return (
+        <ul className="help-list">
+            <li>
+                왼쪽 도형 패널에서 도형을 끌어 놓거나 눌러서 추가합니다. 캔버스에서 <kbd>1</kbd> <kbd>2</kbd>{' '}
+                <kbd>3</kbd> <kbd>4</kbd>를 누르면 마우스 위치에 상자, 제목 상자, 텍스트, 선을 추가합니다.
+            </li>
+            <li>상자를 다른 상자 안에 놓으면 그 안으로 들어갑니다.</li>
+            <li>
+                안에 든 상자를 옮기면 부모 상자가 1칸 여백을 두고 함께 늘어납니다. 제목 상자의 구분선도 같은 방식으로
+                밀려납니다.
+            </li>
+            <li>
+                <kbd>Ctrl</kbd>을 누른 채 옮기면 상자를 부모 밖으로 꺼내거나 구분선 너머로 옮길 수 있습니다.
+            </li>
+            <li>상자에 마우스를 올리면 나타나는 점을 끌어 화살표를 연결합니다.</li>
+            <li>빈 곳이나 제목 상자의 내용 영역을 두 번 누르면 텍스트를 추가합니다.</li>
+            <li>상자를 두 번 누르거나 <kbd>Enter</kbd>를 누르면 글자를 고칩니다.</li>
+            <li><kbd>Ctrl</kbd>을 누른 채 상자를 누르면 링크를 엽니다.</li>
+            <li>선을 그릴 때 <kbd>Shift</kbd>를 누르면 수평·수직으로 맞춥니다.</li>
+            <li>휠로 확대·축소하고, <kbd>Space</kbd>나 휠 버튼을 누른 채 끌어 화면을 옮깁니다.</li>
+            <li>
+                한 번 저장한 파일은 고칠 때마다 잠시 뒤 자동으로 저장됩니다. 에이전트 같은 다른 프로그램이 파일을
+                바꾸면 화면에 바로 다시 읽어 옵니다.
+            </li>
+        </ul>
+    );
+}
+
+function Shortcuts() {
+    return (
+        <div className="shortcut-groups">
+            {SHORTCUT_GROUPS.map(({ title, rows }) => (
+                <section key={title} className="panel-section">
+                    <h3 className="panel-section-title">{title}</h3>
+                    <table className="shortcut-table">
+                        <tbody>
+                            {rows.map(([action, keys]) => (
+                                <tr key={action}>
+                                    <td>{action}</td>
+                                    <td>{keys}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </section>
+            ))}
+        </div>
+    );
+}

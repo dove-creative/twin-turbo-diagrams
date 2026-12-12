@@ -1,18 +1,30 @@
+import { useEffect, useRef } from 'react';
+import { getMarkerInset, MarkerShape } from '../canvas/lineMarkers';
 import { joinClassNames } from '../dom';
-import { NODE_TYPE_LABELS } from '../model/constants';
+import {
+    FILL_SWATCHES,
+    LINE_MARKER_LABELS,
+    LINE_MARKERS,
+    MARKER_SIZES,
+    NODE_TYPE_LABELS,
+    TRANSPARENT_FILL,
+} from '../model/constants';
 import { updateNode } from '../model/diagram';
-import type { DiagramLine, DiagramNode } from '../model/types';
+import type { DiagramLine, DiagramNode, LineMarker } from '../model/types';
 import {
     beginGesture,
     endGesture,
     openNodeLink,
+    previewNodeFill,
     setDivider,
+    setNodeFill,
     setStyle,
     startLinkPick,
     togglePropertyPanel,
     updateGesture,
     updateLineProperties,
     useEditorStore,
+    type FillPatch,
     type ToggleStyle,
 } from '../store/editorStore';
 import { IconButton } from './IconButton';
@@ -140,6 +152,24 @@ function NodeProperties({ node, nodes }: { node: DiagramNode; nodes: DiagramNode
                     </label>
                 )}
             </section>
+
+            {node.type === 'titled-box' ? (
+                <>
+                    <section className="panel-section">
+                        <h3 className="panel-section-title">제목 배경</h3>
+                        <FillPicker nodes={[node]} part="title" />
+                    </section>
+                    <section className="panel-section">
+                        <h3 className="panel-section-title">내용 배경</h3>
+                        <FillPicker nodes={[node]} part="body" />
+                    </section>
+                </>
+            ) : (
+                <section className="panel-section">
+                    <h3 className="panel-section-title">배경</h3>
+                    <FillPicker nodes={[node]} part="whole" />
+                </section>
+            )}
         </>
     );
 }
@@ -165,14 +195,35 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                 </p>
             )}
             <section className="panel-section">
+                <h3 className="panel-section-title">시작 모양</h3>
+                <MarkerPicker
+                    which="start"
+                    value={getCommonValue(lines.map((line) => line.startMarker))}
+                    onChange={(marker) => updateLineProperties(lineIds, { startMarker: marker })}
+                />
+            </section>
+            <section className="panel-section">
+                <h3 className="panel-section-title">끝 모양</h3>
+                <MarkerPicker
+                    which="end"
+                    value={getCommonValue(lines.map((line) => line.endMarker))}
+                    onChange={(marker) => updateLineProperties(lineIds, { endMarker: marker })}
+                />
+            </section>
+            <section className="panel-section">
                 <h3 className="panel-section-title">스타일</h3>
-                <label className="checkbox-row">
-                    <input
-                        type="checkbox"
-                        checked={lines.every((line) => line.arrowhead)}
-                        onChange={(event) => updateLineProperties(lineIds, { arrowhead: event.target.checked })}
-                    />
-                    끝에 화살촉
+                <label className="select-row">
+                    양 끝 모양 크기
+                    <select
+                        className="select"
+                        value={getCommonValue(lines.map((line) => line.markerSize)) ?? ''}
+                        onChange={(event) => updateLineProperties(lineIds, { markerSize: Number(event.target.value) })}
+                    >
+                        {getCommonValue(lines.map((line) => line.markerSize)) === null && (
+                            <option value="" disabled>여러 값</option>
+                        )}
+                        {MARKER_SIZES.map((size) => <option key={size} value={size}>{size}%</option>)}
+                    </select>
                 </label>
                 <label className="checkbox-row">
                     <input
@@ -196,6 +247,10 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
             <section className="panel-section">
                 <h3 className="panel-section-title">스타일</h3>
                 <StyleToggles values={nodes} />
+            </section>
+            <section className="panel-section">
+                <h3 className="panel-section-title">배경</h3>
+                <FillPicker nodes={nodes} part="whole" />
             </section>
         </>
     );
@@ -227,6 +282,133 @@ function StyleToggles({ values }: { values: DiagramNode[] }) {
             })}
         </div>
     );
+}
+
+type FillPart = 'whole' | 'title' | 'body';
+
+function getFillValues(node: DiagramNode, part: FillPart): string[] {
+    if (part === 'title')
+        return [node.titleFill];
+
+    if (part === 'body' || node.type !== 'titled-box')
+        return [node.fill];
+
+    return [node.titleFill, node.fill];
+}
+
+function toFillPatch(part: FillPart, color: string): FillPatch {
+    if (part === 'title')
+        return { titleFill: color };
+
+    return part === 'body' ? { fill: color } : { fill: color, titleFill: color };
+}
+
+/** Preset background colors, a transparent choice, and a custom color picker for one part of the nodes. */
+function FillPicker({ nodes, part }: { nodes: DiagramNode[]; part: FillPart }) {
+    const nodeIds = nodes.map((node) => node.id);
+    const fill = getCommonValue(nodes.flatMap((node) => getFillValues(node, part)));
+    const isCustom = fill !== null && fill !== TRANSPARENT_FILL && !FILL_SWATCHES.some(({ color }) => color === fill);
+    const colorInputRef = useRef<HTMLInputElement>(null);
+
+    // The picker reports each color while it is open; its native change event marks the final choice.
+    useEffect(() => {
+        const input = colorInputRef.current!;
+        input.addEventListener('change', endGesture);
+        return () => input.removeEventListener('change', endGesture);
+    }, []);
+
+    return (
+        <div className="fill-picker">
+            {FILL_SWATCHES.map(({ color, label }) => (
+                <button
+                    key={color}
+                    type="button"
+                    className={joinClassNames('fill-swatch', fill === color && 'is-active')}
+                    style={{ background: color }}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={fill === color}
+                    onClick={() => setNodeFill(nodeIds, toFillPatch(part, color))}
+                />
+            ))}
+            <button
+                type="button"
+                className={joinClassNames('fill-swatch', 'is-transparent', fill === TRANSPARENT_FILL && 'is-active')}
+                title="투명"
+                aria-label="투명"
+                aria-pressed={fill === TRANSPARENT_FILL}
+                onClick={() => setNodeFill(nodeIds, toFillPatch(part, TRANSPARENT_FILL))}
+            />
+            <label
+                className={joinClassNames('fill-swatch', 'is-custom', isCustom && 'is-active')}
+                style={isCustom ? { background: fill } : undefined}
+                title="다른 색"
+            >
+                <input
+                    ref={colorInputRef}
+                    type="color"
+                    aria-label="다른 색"
+                    value={fill !== null && fill !== TRANSPARENT_FILL ? fill : '#ffffff'}
+                    onChange={(event) => previewNodeFill(nodeIds, toFillPatch(part, event.target.value))}
+                    onBlur={endGesture}
+                />
+            </label>
+        </div>
+    );
+}
+
+interface MarkerPickerProps {
+    which: 'start' | 'end';
+    value: LineMarker | null;
+    onChange: (marker: LineMarker) => void;
+}
+
+/** Marker choices drawn on a short line, pointing the way the line leaves through that end. */
+const MARKER_PREVIEW_SIZE = 50;
+
+function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
+    const isStart = which === 'start';
+    const tip = { x: isStart ? 4 : 32, y: 11 };
+    const tail = isStart ? 32 : 4;
+
+    return (
+        <div className="marker-picker" role="radiogroup">
+            {LINE_MARKERS.map((marker) => (
+                <button
+                    key={marker}
+                    type="button"
+                    role="radio"
+                    className={joinClassNames('marker-option', value === marker && 'is-active')}
+                    title={LINE_MARKER_LABELS[marker]}
+                    aria-label={LINE_MARKER_LABELS[marker]}
+                    aria-checked={value === marker}
+                    onClick={() => onChange(marker)}
+                >
+                    <svg width="36" height="22" viewBox="0 0 36 22" aria-hidden="true">
+                        {/* Stop the line at the back of a closed shape, as the canvas does. */}
+                        <line
+                            x1={tail}
+                            y1="11"
+                            x2={tip.x + Math.sign(tail - tip.x) * getMarkerInset(marker, MARKER_PREVIEW_SIZE)}
+                            y2="11"
+                            stroke="#111"
+                        />
+                        <MarkerShape
+                            marker={marker}
+                            size={MARKER_PREVIEW_SIZE}
+                            tip={tip}
+                            angle={isStart ? 180 : 0}
+                        />
+                    </svg>
+                </button>
+            ))}
+        </div>
+    );
+}
+
+/** The value shared by every item, or `null` when the items differ. */
+function getCommonValue<T>(values: T[]): T | null {
+    return values.length > 0 && values.every((value) => value === values[0]) ? values[0] : null;
 }
 
 function describeNode(node: DiagramNode): string {

@@ -2,16 +2,19 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { joinClassNames } from '../dom';
 import {
     isDirty,
+    openHelp,
     redo,
     setTool,
     toggleShapePanel,
     togglePropertyPanel,
     undo,
     useEditorStore,
+    type FileNotice,
     type Tool,
 } from '../store/editorStore';
 import { getDocumentName, newDocument, openDocument, saveDocument } from '../store/fileActions';
 import { IconButton } from './IconButton';
+import { RecentFilesMenu } from './RecentFilesMenu';
 import {
     ArrowIcon,
     HandIcon,
@@ -22,6 +25,28 @@ import {
     RightPanelIcon,
     UndoIcon,
 } from './icons';
+
+interface MenuEntry {
+    label: string;
+    shortcut?: string;
+    action: () => unknown;
+}
+
+/** Entries of a menu, where `null` stands for a separator. */
+type MenuItems = (MenuEntry | null)[];
+
+const FILE_MENU_ITEMS: MenuItems = [
+    { label: '새로 만들기', shortcut: 'Ctrl+N', action: newDocument },
+    { label: '열기...', shortcut: 'Ctrl+O', action: openDocument },
+    null,
+    { label: '저장', shortcut: 'Ctrl+S', action: () => saveDocument() },
+    { label: '다른 이름으로 저장...', shortcut: 'Ctrl+Shift+S', action: () => saveDocument(true) },
+];
+
+const HELP_MENU_ITEMS: MenuItems = [
+    { label: '사용법', shortcut: 'F1', action: () => openHelp('usage') },
+    { label: '단축키', action: () => openHelp('shortcuts') },
+];
 
 const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
     { tool: 'select', label: '선택 (V)', icon: <PointerIcon /> },
@@ -39,14 +64,16 @@ export function TopBar() {
     const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
     const isPropertyPanelOpen = useEditorStore((state) => state.isPropertyPanelOpen);
 
-    const status = hasChanges
-        ? '저장하지 않은 변경 사항이 있습니다.'
-        : filePath === null ? '아직 저장하지 않은 새 다이어그램' : '모든 변경 사항이 저장되었습니다.';
+    const fileNotice = useEditorStore((state) => state.fileNotice?.kind ?? null);
+    const status = getStatus(filePath, hasChanges, fileNotice);
 
     return (
         <header className="top-bar">
             <div className="top-bar-start">
-                <FileMenu />
+                <nav className="menu-bar">
+                    <MenuButton label="파일" items={FILE_MENU_ITEMS} showRecentFiles />
+                    <MenuButton label="도움말" items={HELP_MENU_ITEMS} />
+                </nav>
                 <div className="document-title">
                     <div className="document-name">{getDocumentName(filePath)}</div>
                     <div className="document-status">{status}</div>
@@ -78,7 +105,26 @@ export function TopBar() {
     );
 }
 
-function FileMenu() {
+interface MenuButtonProps {
+    label: string;
+    items: MenuItems;
+    showRecentFiles?: boolean;
+}
+
+function getStatus(filePath: string | null, hasChanges: boolean, fileNotice: FileNotice['kind'] | null): string {
+    if (fileNotice === 'conflict')
+        return '다른 프로그램이 파일을 바꿨습니다.';
+
+    if (fileNotice === 'save-failed')
+        return '자동으로 저장하지 못했습니다.';
+
+    if (filePath === null)
+        return hasChanges ? '저장하지 않은 변경 사항이 있습니다.' : '아직 저장하지 않은 새 다이어그램';
+
+    return hasChanges ? '곧 자동으로 저장합니다.' : '모든 변경 사항이 저장되었습니다.';
+}
+
+function MenuButton({ label, items, showRecentFiles }: MenuButtonProps) {
     const [isOpen, setIsOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
 
@@ -91,26 +137,31 @@ function FileMenu() {
                 setIsOpen(false);
         };
 
+        const handleEscape = (event: KeyboardEvent): void => {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                setIsOpen(false);
+            }
+        };
+
         window.addEventListener('pointerdown', handlePointerDown);
-        return () => window.removeEventListener('pointerdown', handlePointerDown);
+        window.addEventListener('keydown', handleEscape, true);
+        return () => {
+            window.removeEventListener('pointerdown', handlePointerDown);
+            window.removeEventListener('keydown', handleEscape, true);
+        };
     }, [isOpen]);
 
-    const items: ({ label: string; shortcut: string; action: () => Promise<void> } | null)[] = [
-        { label: '새로 만들기', shortcut: 'Ctrl+N', action: newDocument },
-        { label: '열기...', shortcut: 'Ctrl+O', action: openDocument },
-        null,
-        { label: '저장', shortcut: 'Ctrl+S', action: () => saveDocument() },
-        { label: '다른 이름으로 저장...', shortcut: 'Ctrl+Shift+S', action: () => saveDocument(true) },
-    ];
-
     return (
-        <div className="file-menu" ref={menuRef}>
+        <div className="menu-root" ref={menuRef}>
             <button
                 type="button"
-                className={joinClassNames('file-menu-button', isOpen && 'is-open')}
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
+                className={joinClassNames('menu-button', isOpen && 'is-open')}
                 onClick={() => setIsOpen(!isOpen)}
             >
-                파일
+                {label}
             </button>
             {isOpen && (
                 <div className="menu" role="menu">
@@ -128,9 +179,10 @@ function FileMenu() {
                                 }}
                             >
                                 <span>{item.label}</span>
-                                <span className="menu-shortcut">{item.shortcut}</span>
+                                {item.shortcut !== undefined && <span className="menu-shortcut">{item.shortcut}</span>}
                             </button>
                         ))}
+                    {showRecentFiles && <RecentFilesMenu onClose={() => setIsOpen(false)} />}
                 </div>
             )}
         </div>

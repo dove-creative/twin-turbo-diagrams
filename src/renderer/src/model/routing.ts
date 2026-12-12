@@ -115,15 +115,3 @@ function routeNodeToPoint(node: DiagramNode, point: Point): Point[] {
     const y = getSideAnchorY(node);
     return [{ x, y }, { x: point.x, y }, point];
 }
-
-/** Position of a side connection handle. Side handles follow the same anchor as routes. */
-export function getConnectionAnchors(node: DiagramNode): Point[] {
-    const center = getCenter(node);
-    const sideY = getSideAnchorY(node);
-    return [
-        { x: center.x, y: node.y },
-        { x: getRight(node), y: sideY },
-        { x: center.x, y: getBottom(node) },
-        { x: node.x, y: sideY },
-    ];
-}

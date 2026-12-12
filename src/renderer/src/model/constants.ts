@@ -1,4 +1,4 @@
-import type { NodeType } from './types';
+import type { LineMarker, NodeType } from './types';
 
 export const GRID_SIZE = 10;
 export const TITLE_HEIGHT = 30;
@@ -26,6 +26,54 @@ export const NODE_TYPE_LABELS: Record<NodeType, string> = {
     box: '상자',
     text: '텍스트',
 };
+
+/** Background of a new node. A text node has no background. */
+export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
+    'titled-box': '#ffffff',
+    box: '#ffffff',
+    text: 'none',
+};
+
+export const TRANSPARENT_FILL = 'none';
+
+export const FILL_SWATCHES: { color: string; label: string }[] = [
+    { color: '#ffffff', label: '흰색' },
+    { color: '#f5f5f5', label: '회색' },
+    { color: '#dae8fc', label: '파랑' },
+    { color: '#d5e8d4', label: '초록' },
+    { color: '#fff2cc', label: '노랑' },
+    { color: '#ffe6cc', label: '주황' },
+    { color: '#f8cecc', label: '빨강' },
+    { color: '#e1d5e7', label: '보라' },
+];
+
+export const LINE_MARKERS: readonly LineMarker[] = [
+    'none',
+    'arrow',
+    'triangle',
+    'hollow-triangle',
+    'diamond',
+    'hollow-diamond',
+    'circle',
+    'hollow-circle',
+];
+
+export const LINE_MARKER_LABELS: Record<LineMarker, string> = {
+    none: '없음',
+    arrow: '열린 화살표',
+    triangle: '채운 삼각형',
+    'hollow-triangle': '빈 삼각형',
+    diamond: '채운 마름모',
+    'hollow-diamond': '빈 마름모',
+    circle: '채운 원',
+    'hollow-circle': '빈 원',
+};
+
+export const DEFAULT_MARKER_SIZE = 100;
+export const MARKER_SIZES: readonly number[] = [50, 75, 100, 125, 150, 200, 300];
+
+/** Length of a line added from the shape panel. */
+export const DEFAULT_LINE_LENGTH = 400;
 
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 4;

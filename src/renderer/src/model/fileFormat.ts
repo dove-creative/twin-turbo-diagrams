@@ -1,12 +1,13 @@
+import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, LINE_MARKERS, TRANSPARENT_FILL } from './constants';
 import { buildChildrenMap, buildNodeMap } from './diagram';
 import { routeLine } from './routing';
-import type { Diagram, DiagramLine, DiagramNode, LineEnd, NodeType } from './types';
+import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, NodeType } from './types';
 
 // Saved file format. It is written for people and agents to read, so containment is a nested tree,
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 1;
+export const FILE_VERSION = 2;
 export const FILE_EXTENSION = '.ttd.json';
 
 interface FileNode {
@@ -21,6 +22,8 @@ interface FileNode {
     underline?: true;
     dashed?: true;
     dividerX?: number;
+    fill?: string;
+    titleFill?: string;
     memo?: string;
     link?: string;
     children?: FileNode[];
@@ -30,7 +33,9 @@ interface FileLine {
     id: string;
     from?: string;
     to?: string;
-    arrowhead: boolean;
+    startMarker: LineMarker;
+    endMarker: LineMarker;
+    markerSize?: number;
     dashed?: true;
     points: [number, number][];
 }
@@ -72,6 +77,12 @@ export function serializeDiagram(diagram: Diagram): string {
         if (node.type === 'titled-box' && node.dividerOffset !== null)
             fileNode.dividerX = round(node.x + node.dividerOffset);
 
+        if (node.fill !== DEFAULT_NODE_FILLS[node.type])
+            fileNode.fill = node.fill;
+
+        if (node.type === 'titled-box' && node.titleFill !== node.fill)
+            fileNode.titleFill = node.titleFill;
+
         if (node.memo !== '')
             fileNode.memo = node.memo;
 
@@ -88,7 +99,9 @@ export function serializeDiagram(diagram: Diagram): string {
         id: line.id,
         ...(line.start.nodeId === null ? {} : { from: line.start.nodeId }),
         ...(line.end.nodeId === null ? {} : { to: line.end.nodeId }),
-        arrowhead: line.arrowhead,
+        startMarker: line.startMarker,
+        endMarker: line.endMarker,
+        ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
         ...(line.dashed ? { dashed: true as const } : {}),
         points: routeLine(line, nodeMap).map((point): [number, number] => [round(point.x), round(point.y)]),
     });
@@ -128,6 +141,7 @@ export function parseDiagram(text: string): Diagram {
         const type = NODE_TYPES.includes(value.type as NodeType) ? value.type as NodeType : 'box';
         const x = readNumber(value.x);
         const dividerX = typeof value.dividerX === 'number' ? value.dividerX : null;
+        const fill = readFill(value.fill, DEFAULT_NODE_FILLS[type]);
 
         nodes.push({
             id: value.id,
@@ -142,6 +156,9 @@ export function parseDiagram(text: string): Diagram {
             underline: value.underline === true,
             dashed: value.dashed === true,
             dividerOffset: type === 'titled-box' && dividerX !== null ? dividerX - x : null,
+            fill,
+            // Without its own color, the title row follows the body.
+            titleFill: readFill(value.titleFill, fill),
             memo: typeof value.memo === 'string' ? value.memo : '',
             link: typeof value.link === 'string' ? value.link : '',
         });
@@ -176,7 +193,10 @@ export function parseDiagram(text: string): Diagram {
             id: value.id,
             start: readEnd(value.from, first),
             end: readEnd(value.to, last),
-            arrowhead: value.arrowhead !== false,
+            startMarker: readMarker(value.startMarker, 'none'),
+            // Version 1 files have a single arrowhead flag for the end of the line.
+            endMarker: readMarker(value.endMarker, value.arrowhead === false ? 'none' : 'arrow'),
+            markerSize: readMarkerSize(value.markerSize),
             dashed: value.dashed === true,
         });
     }
@@ -194,6 +214,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readNumber(value: unknown, fallback = 0): number {
     return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function readFill(value: unknown, fallback: string): string {
+    if (value === TRANSPARENT_FILL)
+        return TRANSPARENT_FILL;
+
+    return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
+}
+
+function readMarker(value: unknown, fallback: LineMarker): LineMarker {
+    return LINE_MARKERS.includes(value as LineMarker) ? value as LineMarker : fallback;
+}
+
+function readMarkerSize(value: unknown): number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : DEFAULT_MARKER_SIZE;
 }
 
 function isPointPair(value: unknown): value is [number, number] {

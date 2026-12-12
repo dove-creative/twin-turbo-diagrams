@@ -11,14 +11,12 @@ import {
 import { formatPoints } from './LinesLayer';
 
 export interface OverlayState {
-    guideXs: number[];
-    guideYs: number[];
     marquee: Rect | null;
     /** Container that receives a drop, or node that a dragged line end attaches to. */
     highlightId: string | null;
 }
 
-export const EMPTY_OVERLAY: OverlayState = { guideXs: [], guideYs: [], marquee: null, highlightId: null };
+export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null };
 
 interface OverlayProps {
     nodeMap: ReadonlyMap<string, DiagramNode>;
@@ -57,15 +55,6 @@ export function Overlay(props: OverlayProps) {
 
     return (
         <svg className="canvas-overlay">
-            {overlay.guideXs.map((x) => {
-                const screenX = toScreen({ x, y: 0 }, viewport).x;
-                return <line key={`gx-${x}`} className="overlay-guide" x1={screenX} x2={screenX} y1={0} y2="100%" />;
-            })}
-            {overlay.guideYs.map((y) => {
-                const screenY = toScreen({ x: 0, y }, viewport).y;
-                return <line key={`gy-${y}`} className="overlay-guide" x1={0} x2="100%" y1={screenY} y2={screenY} />;
-            })}
-
             {selectedNodes.map((node) => renderRect(node, 'overlay-selection', node.id))}
 
             {selection.lineIds.map((lineId) => {
