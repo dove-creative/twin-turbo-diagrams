@@ -67,9 +67,11 @@ import {
 } from '../store/editorStore';
 import {
     CONNECTION_HANDLE_OFFSET,
+    getAnchorPoints,
     getConnectionHandlePoints,
     getDividerX,
     getResizeHandlePoints,
+    hasResizeHandles,
     RESIZE_CURSORS,
     toScreen,
     type ResizeHandle,
@@ -89,6 +91,8 @@ const LINE_END_HIT_DISTANCE = 7;
 const CONNECTION_HIT_DISTANCE = 8;
 /** Screen distance within which a dragged line end stays on a side's anchor. */
 const ANCHOR_HIT_DISTANCE = 10;
+/** Screen distance within which pressing an anchor starts a fixed line. It is smaller, so a small box still moves. */
+const ANCHOR_START_DISTANCE = 6;
 const LINE_HIT_DISTANCE = 5;
 const DIVIDER_HIT_DISTANCE = 4;
 const MIN_LINE_LENGTH = 6;
@@ -163,6 +167,7 @@ export function Canvas() {
     const hoveredNodeIdRef = useRef<string | null>(null);
     const isSpaceHeldRef = useRef(false);
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+    const [hoveredAnchor, setHoveredAnchor] = useState<LineSide | null>(null);
     const [overlay, setOverlay] = useState<OverlayState>(EMPTY_OVERLAY);
     const [isGestureActive, setIsGestureActive] = useState(false);
 
@@ -251,9 +256,20 @@ export function Canvas() {
         if (node === undefined)
             return null;
 
-        const hit = getConnectionHandlePoints(node, state.viewport)
+        const handle = getConnectionHandlePoints(node, state.viewport)
             .find(([, point]) => Math.hypot(point.x - screen.x, point.y - screen.y) <= CONNECTION_HIT_DISTANCE);
-        return hit === undefined ? null : { node, side: hit[0] };
+        const side = handle?.[0] ?? hitTestAnchor(state, node, screen);
+        return side === null ? null : { node, side };
+    };
+
+    /** Anchor on the outline of a node, like a draw.io connection point. */
+    const hitTestAnchor = (state: EditorState, node: DiagramNode, screen: Point): LineSide | null => {
+        if (hasResizeHandles(node, state.selection))
+            return null;
+
+        const hit = getAnchorPoints(node, state.viewport)
+            .find(([, point]) => Math.hypot(point.x - screen.x, point.y - screen.y) <= ANCHOR_START_DISTANCE);
+        return hit?.[0] ?? null;
     };
 
     /** A point near a side's anchor fixes the end on that side. Elsewhere on a node, the route picks the side. */
@@ -815,6 +831,7 @@ export function Canvas() {
             setHoveredNodeId(hoveredId);
         }
 
+        setHoveredAnchor(hovered === null ? null : hitTestAnchor(state, hovered, screen));
         containerRef.current!.style.cursor = getCursor(state, screen, world);
     };
 
@@ -997,6 +1014,7 @@ export function Canvas() {
                 showConnectionHandles={
                     tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
                 }
+                hoveredAnchor={hoveredAnchor}
                 isPickingLink={linkPickSourceId !== null}
             />
             {editingNode !== null && <TextEditor key={editingNode.id} node={editingNode} viewport={viewport} />}

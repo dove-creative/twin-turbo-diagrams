@@ -945,13 +945,15 @@ kbd {
 }
 
 .overlay-anchor {
-  fill: #ffffff;
+  fill: none;
   stroke: var(--accent);
   stroke-width: 1.5;
 }
 
-.overlay-anchor.is-active {
-  fill: var(--accent);
+.overlay-anchor-active {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 
 .overlay-link-target {

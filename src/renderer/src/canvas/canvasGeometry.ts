@@ -2,7 +2,7 @@ import { LINE_SIDES, TITLE_HEIGHT } from '../model/constants';
 import { getBottom, getCenter, getRight } from '../model/geometry';
 import { getSideAnchor, SIDE_DIRECTIONS } from '../model/routing';
 import type { DiagramNode, LineSide, Point, Rect } from '../model/types';
-import type { Viewport } from '../store/editorStore';
+import type { Selection, Viewport } from '../store/editorStore';
 
 // Screen-space helpers shared by hit testing and the overlay.
 
@@ -49,6 +49,17 @@ export function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
         ['sw', { x: rect.x, y: bottom }],
         ['w', { x: rect.x, y: center.y }],
     ];
+}
+
+/** Screen positions of the connection anchors in the middle of each side, where a fixed line end attaches. */
+export function getAnchorPoints(node: DiagramNode, viewport: Viewport): [LineSide, Point][] {
+    return LINE_SIDES.map((side) => [side, toScreen(getSideAnchor(node, side), viewport)]);
+}
+
+/** A single selected box shows resize handles on the same points, and they take precedence over its anchors. */
+export function hasResizeHandles(node: DiagramNode, selection: Selection): boolean {
+    return node.type !== 'text' && selection.lineIds.length === 0
+        && selection.nodeIds.length === 1 && selection.nodeIds[0] === node.id;
 }
 
 /** Screen positions of the four handles that start a new arrow from a node, just outside each side's anchor. */
