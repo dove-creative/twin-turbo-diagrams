@@ -13,12 +13,14 @@ import {
     type Tool,
 } from '../store/editorStore';
 import {
+    copyFilePath,
     exportDocument,
     getDocumentName,
     importFile,
     newDocument,
     openDocument,
     saveDocument,
+    showFileInFolder,
 } from '../store/fileActions';
 import { IconButton } from './IconButton';
 import { RecentFilesMenu } from './RecentFilesMenu';
@@ -49,6 +51,9 @@ const FILE_MENU_ITEMS: MenuItems = [
     { label: '저장', shortcut: 'Ctrl+S', action: () => saveDocument() },
     { label: '다른 이름으로 저장...', shortcut: 'Ctrl+Shift+S', action: () => saveDocument(true) },
 ];
+
+/** Time that the status line tells that the path was copied. */
+const COPIED_NOTICE_MS = 2000;
 
 /** The project's README on GitHub, which is the full usage guide. */
 const USAGE_PAGE_URL = 'https://github.com/dove-creative/twin-turbo-diagrams#readme';
@@ -84,7 +89,19 @@ export function TopBar() {
     const isPropertyPanelOpen = useEditorStore((state) => state.isPropertyPanelOpen);
 
     const fileNotice = useEditorStore((state) => state.fileNotice?.kind ?? null);
-    const status = getStatus(filePath, hasChanges, fileNotice);
+    // A new object for every copy, so that copying again restarts the notice.
+    const [copied, setCopied] = useState<{ path: string } | null>(null);
+    const status = copied !== null && copied.path === filePath && fileNotice === null
+        ? '경로를 복사했습니다.'
+        : getStatus(filePath, hasChanges, fileNotice);
+
+    useEffect(() => {
+        if (copied === null)
+            return;
+
+        const timer = setTimeout(() => setCopied(null), COPIED_NOTICE_MS);
+        return () => clearTimeout(timer);
+    }, [copied]);
 
     return (
         <header className="top-bar">
@@ -107,8 +124,34 @@ export function TopBar() {
                     >
                         내보내기
                     </button>
+                    <button
+                        type="button"
+                        className="menu-button"
+                        disabled={filePath === null}
+                        title={filePath === null
+                            ? '저장한 파일만 경로를 복사할 수 있습니다.'
+                            : `이 파일의 경로를 복사합니다.\n${filePath}`}
+                        onClick={() => {
+                            if (filePath !== null && copyFilePath())
+                                setCopied({ path: filePath });
+                        }}
+                    >
+                        경로 복사
+                    </button>
+                    <button
+                        type="button"
+                        className="menu-button"
+                        disabled={filePath === null}
+                        title={filePath === null
+                            ? '저장한 파일만 폴더를 열 수 있습니다.'
+                            : `이 파일이 있는 폴더를 열고 파일을 선택합니다.\n${getFolder(filePath)}`}
+                        onClick={() => showFileInFolder()}
+                    >
+                        폴더 열기
+                    </button>
                     <MenuButton label="도움말" items={HELP_MENU_ITEMS} />
                 </nav>
+                <div className="toolbar-separator" />
                 <div className="document-title">
                     <div className="document-name">{getDocumentName(filePath ?? suggestedPath)}</div>
                     <div className="document-status">{status}</div>
@@ -144,6 +187,10 @@ interface MenuButtonProps {
     label: string;
     items: MenuItems;
     showRecentFiles?: boolean;
+}
+
+function getFolder(filePath: string): string {
+    return filePath.replace(/[\\/][^\\/]*$/, '');
 }
 
 function getStatus(filePath: string | null, hasChanges: boolean, fileNotice: FileNotice['kind'] | null): string {

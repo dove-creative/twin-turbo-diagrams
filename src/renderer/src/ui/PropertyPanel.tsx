@@ -59,6 +59,7 @@ import {
     useEditorStore,
 } from '../store/editorStore';
 import { IconButton } from './IconButton';
+import { MemoField } from './MemoField';
 import {
     AlignBottomIcon,
     AlignCenterIcon,
@@ -139,18 +140,7 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
                 {parent === undefined ? '최상위에 있습니다.' : `‘${describeNode(parent)}’ 안에 있습니다.`}
             </p>
 
-            <section className="panel-section">
-                <label className="field-label" htmlFor="node-memo">메모</label>
-                <textarea
-                    id="node-memo"
-                    className="text-area"
-                    value={node.memo}
-                    placeholder="이 상자에 대한 설명을 적습니다. 마크다운을 쓸 수 있습니다."
-                    onFocus={beginGesture}
-                    onBlur={endGesture}
-                    onChange={(event) => editLive({ memo: event.target.value })}
-                />
-            </section>
+            <MemoField key={node.id} node={node} editLive={editLive} />
 
             <LinkSection node={node} nodes={nodes} editLive={editLive} />
 

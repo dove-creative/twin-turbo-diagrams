@@ -1334,8 +1334,16 @@ export function completeLinkPick(targetId: string): void {
 }
 
 export async function openNodeLink(nodeId: string): Promise<void> {
+    await openLinkTarget(getState().diagram.nodes.find((node) => node.id === nodeId)?.link ?? '');
+}
+
+/**
+ * Opens the link of a box or one written in a memo. `#id` shows the box with that id, and any other link opens in the
+ * program that the system gives it.
+ */
+export async function openLinkTarget(target: string): Promise<void> {
     const { diagram, filePath, suggestedPath } = getState();
-    const link = diagram.nodes.find((node) => node.id === nodeId)?.link.trim() ?? '';
+    const link = target.trim();
 
     if (link === '')
         return;

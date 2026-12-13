@@ -7,7 +7,7 @@ import { FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
 import {
     alignOrigin, buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment,
-    measureDiagram, moveItems, ORIGIN_MARGIN, removeItems,
+    measureDiagram, moveItems, ORIGIN_MARGIN, removeItems, updateNode,
 } from '../src/renderer/src/model/diagram';
 import { exportDrawio } from '../src/renderer/src/model/drawio/exportDrawio';
 import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
@@ -39,7 +39,7 @@ import {
     duplicatePage, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
     movePage, openNodeLink, pastePage, redo, renamePage, selectCells, setFontSize, setLineSpacing, setNodeFill,
     setSelection, setTextAlign, setTextColor, setVerticalAlign, stepFontSize, switchPage, switchPageBy, toggleStyle,
-    undo, useEditorStore,
+    undo, updateGesture, useEditorStore,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -47,7 +47,13 @@ import {
 } from '../src/renderer/src/store/fileActions';
 import { reloadFromDisk, startFileSync } from '../src/renderer/src/store/fileSync';
 import { DEFAULT_LINE_STYLE, loadPreferences } from '../src/renderer/src/store/preferences';
+import { buildPreviewDecorations } from '../src/renderer/src/ui/livePreview';
+import { MemoField } from '../src/renderer/src/ui/MemoField';
 import { OriginNotice } from '../src/renderer/src/ui/OriginNotice';
+import { TopBar } from '../src/renderer/src/ui/TopBar';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { EditorState } from '@codemirror/state';
+import { EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../src/renderer/src/styles.css';
@@ -1855,6 +1861,204 @@ tests.set('A changed file that holds what the editor shows counts as saved, with
     } finally {
         stop();
     }
+});
+
+/** Text of a memo as its live preview shows it: hidden marks left out, and widgets as ☐, ☑, • and —. */
+function describePreview(state: EditorState, decorations: DecorationSet): { text: string; lines: string[] } {
+    const replaced: { from: number; to: number; text: string }[] = [];
+    const lines: string[] = [];
+    decorations.between(0, state.doc.length, (from, to, decoration) => {
+        const widget = decoration.spec.widget as WidgetType | undefined;
+
+        if (from === to && typeof decoration.spec.class === 'string') {
+            lines.push(`${state.doc.lineAt(from).number}:${decoration.spec.class}`);
+        } else if (widget !== undefined) {
+            const element = widget.toDOM(null as unknown as EditorView);
+            const checkbox = element instanceof HTMLInputElement ? (element.checked ? '☑' : '☐') : null;
+            replaced.push({ from, to, text: checkbox ?? (element.textContent === '•' ? '•' : '—') });
+        } else if (decoration.spec.class === undefined) {
+            replaced.push({ from, to, text: '' });
+        }
+    });
+
+    let text = '';
+    let position = 0;
+
+    for (const range of replaced) {
+        text += state.sliceDoc(position, range.from) + range.text;
+        position = range.to;
+    }
+
+    return { text: text + state.sliceDoc(position), lines };
+}
+
+tests.set('The memo live preview formats Markdown and shows its marks only where the cursor is', async () => {
+    const source = [
+        '## 제목',
+        '**굵게** *기울임* ~~취소~~ `code`',
+        '- [ ] 할 일',
+        '- [x] 끝',
+        '  - 하위',
+        '1. 번호',
+        '> 인용',
+        '',
+        '[웹](https://example.com) https://a.com <https://b.com> ![그림](a.png)',
+        '',
+        '---',
+    ].join('\n');
+    const preview = (focused: boolean, cursor = 0) => {
+        const state = EditorState.create({
+            doc: source,
+            selection: { anchor: cursor },
+            extensions: [markdown({ base: markdownLanguage })],
+        });
+        return describePreview(state, buildPreviewDecorations(state, focused));
+    };
+    const lineOf = (text: string, index: number) => text.split('\n')[index];
+
+    const rendered = preview(false);
+    const expected = [
+        '제목',
+        '굵게 기울임 취소 code',
+        '☐ 할 일',
+        '☑ 끝',
+        '  • 하위',
+        '1. 번호',
+        '인용',
+        '',
+        '웹 https://a.com https://b.com 그림',
+        '',
+        '—',
+    ].join('\n');
+    check(rendered.text === expected, 'without the focus\n' + rendered.text);
+    check(['1:cm-md-h2', '7:cm-md-quote'].every((line) => rendered.lines.includes(line)), rendered.lines.join(' '));
+
+    const onHeading = preview(true, 3);
+    check(lineOf(onHeading.text, 0) === '## 제목' && lineOf(onHeading.text, 1) === '굵게 기울임 취소 code', 'heading');
+    const inBold = preview(true, source.indexOf('굵게') + 1);
+    check(lineOf(inBold.text, 1) === '**굵게** 기울임 취소 code' && lineOf(inBold.text, 0) === '제목', 'bold');
+    // As in Obsidian, a task keeps its checkbox while the cursor is in its text.
+    check(lineOf(preview(true, source.indexOf('할 일')).text, 2) === '☐ 할 일', 'task text');
+    const onTask = preview(true, source.indexOf('[ ]') + 1);
+    check(lineOf(onTask.text, 2) === '- [ ] 할 일' && lineOf(onTask.text, 3) === '☑ 끝', 'task marker');
+    const linkLine = '[웹](https://example.com) https://a.com https://b.com 그림';
+    const inLink = preview(true, source.indexOf('웹') + 1);
+    check(lineOf(inLink.text, 8) === linkLine, 'link');
+    check(preview(true, source.length).text.endsWith('\n---'), 'rule');
+});
+
+tests.set('A memo is edited in its live preview, opens links, ticks tasks, and undoes as one step', async () => {
+    const memo = ['# 제목', '- [ ] 할 일', '', '[상자로](#target) [웹](https://example.com)'].join('\n');
+    const opened: string[] = [];
+    window.desktopApi = {
+        openLink: async (link) => {
+            opened.push(link);
+            return null;
+        },
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+    loadDocument(toDocument({ nodes: [{ ...box('a', 0, 0), memo }, box('target', 400, 0)], lines: [] }), null);
+    const get = useEditorStore.getState;
+    const MemoProbe = () => {
+        const node = useEditorStore((state) => state.diagram.nodes[0]);
+        const editLive = (patch: Partial<DiagramNode>) => updateGesture(updateNode(get().diagram, node.id, patch));
+        return createElement(MemoField, { node, editLive });
+    };
+    const container = document.createElement('div');
+    container.style.width = '320px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(MemoProbe));
+    await settle();
+
+    try {
+        const view = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!;
+        const shownText = () => view.contentDOM.textContent ?? '';
+        check(container.querySelector('.cm-md-h1') !== null && !shownText().includes('#'), 'formatted ' + shownText());
+
+        const pastLength = get().past.length;
+        (container.querySelector('.cm-md-checkbox') as HTMLInputElement).click();
+        await settle();
+        check(get().diagram.nodes[0].memo.includes('- [x] 할 일') && get().past.length === pastLength + 1, 'ticked');
+        check((container.querySelector('.cm-md-checkbox') as HTMLInputElement).checked, 'the checkbox follows');
+        undo();
+        await settle();
+        check(view.state.doc.toString() === memo, 'undo reaches the editor');
+
+        const press = (text: string) => {
+            const link = [...container.querySelectorAll('.cm-md-link')].find((item) => item.textContent === text)!;
+            const rect = link.getBoundingClientRect();
+            link.dispatchEvent(new MouseEvent('mousedown', {
+                bubbles: true, cancelable: true, button: 0, clientX: rect.left + 2, clientY: rect.top + rect.height / 2,
+            }));
+        };
+        press('웹');
+        await settle();
+        check(opened.join() === 'https://example.com', 'opened ' + opened.join());
+        press('상자로');
+        await settle();
+        check(get().selection.nodeIds[0] === 'target', 'internal link');
+
+        // Typing with the focus is one step, taken when the focus leaves.
+        const before = get().past.length;
+        view.contentDOM.dispatchEvent(new FocusEvent('focus'));
+        view.dispatch({ changes: { from: view.state.doc.length, insert: '\n추가' }, userEvent: 'input' });
+        view.dispatch({ changes: { from: view.state.doc.length, insert: ' 글' }, userEvent: 'input' });
+        check(get().diagram.nodes[0].memo.endsWith('\n추가 글') && get().past.length === before, 'typing');
+        view.contentDOM.dispatchEvent(new FocusEvent('blur'));
+        check(get().past.length === before + 1, 'one step');
+        undo();
+        await settle();
+        check(view.state.doc.toString() === memo, `undo the typing ${JSON.stringify(view.state.doc.toString())} `
+            + JSON.stringify(get().diagram.nodes[0].memo));
+
+        commitDiagram(updateNode(get().diagram, 'a', { memo: '' }));
+        await settle();
+        check(container.querySelector('.cm-placeholder') !== null, 'an empty memo shows the placeholder');
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('The file buttons copy the path of a saved file and open its folder', async () => {
+    const copied: string[] = [];
+    const shown: string[] = [];
+    window.desktopApi = {
+        writeClipboardText: (text) => {
+            copied.push(text);
+        },
+        showInFolder: (path) => {
+            shown.push(path);
+        },
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+    loadDocument(toDocument(createEmptyDiagram()), null);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    root.render(createElement(TopBar));
+    await settle();
+
+    const buttons = [...container.querySelectorAll('button')];
+    const findButton = (text: string) => buttons.find((item) => item.textContent === text)!;
+    const button = findButton('경로 복사');
+    const folderButton = findButton('폴더 열기');
+    check(button.disabled && button.previousElementSibling?.textContent === '내보내기', 'disabled after export');
+    check(folderButton.disabled && folderButton.previousElementSibling === button, 'folder button after it');
+    check(container.querySelector('.menu-bar + .toolbar-separator + .document-title') !== null, 'separator');
+    loadDocument(toDocument(createEmptyDiagram()), 'C:/work/plan.ttd');
+    await settle();
+    check(!button.disabled && button.title.endsWith('C:/work/plan.ttd'), 'enabled');
+    check(!folderButton.disabled && folderButton.title.endsWith('\nC:/work'), 'folder ' + folderButton.title);
+    folderButton.click();
+    check(shown.join() === 'C:/work/plan.ttd', 'shown ' + shown.join());
+    button.click();
+    await settle();
+    const status = container.querySelector('.document-status')?.textContent;
+    check(copied.join() === 'C:/work/plan.ttd' && status === '경로를 복사했습니다.', `copied ${copied} ${status}`);
+    root.unmount();
+    container.remove();
 });
 
 tests.set('Pages save in order with their names and paper, and older files open as one page', async () => {

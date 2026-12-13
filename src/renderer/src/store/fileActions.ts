@@ -46,6 +46,28 @@ export function getDocumentName(filePath: string | null): string {
     return hasDiagramExtension(fileName) ? fileName.slice(0, -FILE_EXTENSION.length) : fileName;
 }
 
+/** Puts the path of the open file on the clipboard. Returns `false` for a document that has no file yet. */
+export function copyFilePath(): boolean {
+    const { filePath } = useEditorStore.getState();
+
+    if (filePath === null)
+        return false;
+
+    window.desktopApi.writeClipboardText(filePath);
+    return true;
+}
+
+/** Opens the folder of the open file with the file selected. Returns `false` for a document that has no file yet. */
+export function showFileInFolder(): boolean {
+    const { filePath } = useEditorStore.getState();
+
+    if (filePath === null)
+        return false;
+
+    window.desktopApi.showInFolder(filePath);
+    return true;
+}
+
 export async function newDocument(): Promise<void> {
     if (!(await settleUnsavedChanges()))
         return;

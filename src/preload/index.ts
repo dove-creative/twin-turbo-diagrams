@@ -26,6 +26,8 @@ const desktopApi: DesktopApi = {
     closeWindow: () => ipcRenderer.send(IpcChannel.CloseWindow),
     showError: (message) => ipcRenderer.invoke(IpcChannel.ShowError, message),
     openLink: (link, documentPath) => ipcRenderer.invoke(IpcChannel.OpenLink, link, documentPath),
+    writeClipboardText: (text) => ipcRenderer.send(IpcChannel.WriteClipboardText, text),
+    showInFolder: (path) => ipcRenderer.send(IpcChannel.ShowInFolder, path),
     setDirty: (isDirty) => ipcRenderer.send(IpcChannel.SetDirty, isDirty),
 };
 

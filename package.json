@@ -27,6 +27,16 @@
       "resources/icon.png"
     ],
     "npmRebuild": false,
+    "extraFiles": [
+      {
+        "from": "LICENSE.md",
+        "to": "LICENSE.txt"
+      },
+      {
+        "from": "out/renderer/THIRD_PARTY_NOTICES.txt",
+        "to": "THIRD_PARTY_NOTICES.txt"
+      }
+    ],
     "win": {
       "icon": "resources/icon.png",
       "fileAssociations": [
@@ -51,6 +61,12 @@
     }
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/common": "^1.5.7",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

@@ -1,6 +1,16 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type FileFilter, type IpcMainInvokeEvent } from 'electron';
+import {
+    app,
+    BrowserWindow,
+    clipboard,
+    dialog,
+    ipcMain,
+    Menu,
+    shell,
+    type FileFilter,
+    type IpcMainInvokeEvent,
+} from 'electron';
 import {
     IpcChannel,
     type ExportFormat,
@@ -382,6 +392,23 @@ function registerIpcHandlers(): void {
 
         const error = await shell.openPath(path);
         return error === '' ? null : error;
+    });
+
+    ipcMain.on(IpcChannel.WriteClipboardText, (_event, text: unknown) => {
+        if (typeof text === 'string')
+            clipboard.writeText(text);
+    });
+
+    ipcMain.on(IpcChannel.ShowInFolder, async (_event, path: unknown) => {
+        if (typeof path !== 'string' || !isAbsolute(path))
+            return;
+
+        try {
+            await access(path);
+            shell.showItemInFolder(path);
+        } catch {
+            await shell.openPath(dirname(path));
+        }
     });
 
     ipcMain.on(IpcChannel.SetDirty, (_event, isDirty: boolean) => {

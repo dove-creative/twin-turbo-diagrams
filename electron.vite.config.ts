@@ -1,10 +1,12 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
+import { thirdPartyNotices } from './scripts/thirdPartyNotices';
 
 export default defineConfig({
     main: {},
     preload: {},
     renderer: {
-        plugins: [react()],
+        // The main process and the preload bundle no packages, so the renderer's notices cover the app.
+        plugins: [react(), thirdPartyNotices()],
     },
 });

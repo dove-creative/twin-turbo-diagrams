@@ -97,6 +97,10 @@ export interface DesktopApi {
     showError(message: string): Promise<void>;
     /** Opens a URL or a file path. Resolves to an error message, or `null` on success. */
     openLink(link: string, documentPath: string | null): Promise<string | null>;
+    /** Puts text on the clipboard. The main process writes it, so it works while the window has no focus. */
+    writeClipboardText(text: string): void;
+    /** Opens the folder of a file with the file selected, or only the folder when the file is gone. */
+    showInFolder(path: string): void;
     setDirty(isDirty: boolean): void;
 }
 
@@ -118,5 +122,7 @@ export const IpcChannel = {
     CloseWindow: 'app:close-window',
     ShowError: 'app:show-error',
     OpenLink: 'shell:open-link',
+    WriteClipboardText: 'clipboard:write-text',
+    ShowInFolder: 'shell:show-in-folder',
     SetDirty: 'app:set-dirty',
 } as const;
