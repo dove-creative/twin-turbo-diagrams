@@ -99,7 +99,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         throw new Error('페이지 크기와 배율은 양수여야 합니다.');
 
     if (hasPaper && !autoFit)
-        diagram.page = { width, height, scale, visible };
+        diagram.paper = { width, height, scale, visible };
 
     const nodes = buildNodeMap(diagram);
     const dividers = new Map<string, number[]>();

@@ -1,596 +1,602 @@
 {
   "format": "twin-turbo-diagrams",
-  "version": 3,
-  "nodes": [
+  "version": 4,
+  "pages": [
     {
-      "id": "loan-desk",
-      "type": "text",
-      "text": "Loan Desk",
-      "x": 40,
-      "y": 20,
-      "width": 78,
-      "height": 28,
-      "bold": true
-    },
-    {
-      "id": "request",
-      "type": "box",
-      "x": 40,
-      "y": 60,
-      "width": 440,
-      "height": 170,
-      "columns": [220, 220],
-      "rows": [30, 140],
-      "cells": [
+      "id": "ttc",
+      "name": "TTC",
+      "nodes": [
         {
-          "row": 0,
-          "column": 0,
-          "columnSpan": 2,
-          "text": "LoanRequest",
-          "bold": true,
-          "fill": "#dae8fc"
-        },
-        {
-          "row": 1,
-          "column": 0
-        },
-        {
-          "row": 1,
-          "column": 1
-        }
-      ],
-      "memo": "회원이 소장본 한 권의 대출을 요청한 내용이다.",
-      "children": [
-        {
-          "id": "request-member",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Member",
-          "x": 60,
-          "y": 110,
-          "width": 180,
-          "height": 40,
-          "bold": true,
-          "memo": "대출을 신청한 회원이다. Library Core 구획의 Member Unit을 이름으로 가리킨다."
-        },
-        {
-          "id": "request-book-copy",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "BookCopy",
-          "x": 60,
-          "y": 170,
-          "width": 180,
-          "height": 40,
-          "bold": true,
-          "memo": "대출하려는 소장본이다. Library Core 구획의 BookCopy Unit을 이름으로 가리킨다."
-        },
-        {
-          "id": "checkout-action",
-          "type": "box",
-          "cell": [1, 1],
-          "text": "Checkout",
-          "x": 280,
-          "y": 140,
-          "width": 180,
-          "height": 40,
-          "memo": "대출을 처리한다. 아래 Checkout Unit에서 처리 순서를 확인할 수 있다.",
-          "link": "#checkout"
-        }
-      ]
-    },
-    {
-      "id": "checkout",
-      "type": "box",
-      "x": 40,
-      "y": 290,
-      "width": 620,
-      "height": 120,
-      "rows": [30, 90],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "text": "Checkout",
-          "fill": "#dae8fc"
-        },
-        {
-          "row": 1,
-          "column": 0
-        }
-      ],
-      "memo": "회원과 소장본이 모두 대출 조건을 충족하면 대출을 기록한다.",
-      "children": [
-        {
-          "id": "check-member",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Check Member",
-          "x": 60,
-          "y": 340,
-          "width": 160,
-          "height": 50,
-          "memo": "회원의 Active Loans가 LoanPolicy의 Max Loans보다 적은지 확인한다."
-        },
-        {
-          "id": "check-copy",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Check Book Copy",
-          "x": 270,
-          "y": 340,
-          "width": 160,
-          "height": 50,
-          "memo": "회원 확인을 통과한 뒤 소장본의 Status가 Available인지 확인한다."
-        },
-        {
-          "id": "create-loan",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Create Loan",
-          "x": 480,
-          "y": 340,
-          "width": 160,
-          "height": 50,
-          "memo": "LoanPolicy의 Loan Days로 반납 기한을 정해 Loan을 만든다."
-        }
-      ]
-    },
-    {
-      "id": "loan",
-      "type": "box",
-      "x": 820,
-      "y": 60,
-      "width": 320,
-      "height": 200,
-      "columns": [160, 160],
-      "rows": [30, 30, 140],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "columnSpan": 2,
-          "text": "IRenewable",
-          "dashed": true,
-          "fill": "#fff2cc"
-        },
-        {
-          "row": 1,
-          "column": 0,
-          "columnSpan": 2,
-          "text": "Loan",
-          "bold": true,
-          "fill": "#dae8fc"
-        },
-        {
-          "row": 2,
-          "column": 0
-        },
-        {
-          "row": 2,
-          "column": 1
-        }
-      ],
-      "memo": "회원 한 명과 소장본 한 권을 연결한 대출 기록이다. 반납 기한을 연장할 수 있는 대상이므로 맨 위에 붙인 IRenewable을 구현한다. IRenewable 칸은 Library Core에 정의한 인터페이스를 점선으로 다시 표시한 것이다.",
-      "children": [
-        {
-          "id": "borrowed-on",
-          "type": "box",
-          "cell": [2, 0],
-          "text": "Borrowed On",
-          "x": 840,
-          "y": 140,
-          "width": 120,
-          "height": 40,
-          "memo": "대출한 날짜이다."
-        },
-        {
-          "id": "due-date",
-          "type": "box",
-          "cell": [2, 0],
-          "text": "Due Date",
-          "x": 840,
-          "y": 200,
-          "width": 120,
-          "height": 40,
-          "memo": "반납 기한이다."
-        },
-        {
-          "id": "renew-loan",
-          "type": "box",
-          "cell": [2, 1],
-          "text": "Renew",
-          "x": 1000,
-          "y": 170,
-          "width": 120,
-          "height": 40,
-          "memo": "반납 기한을 LoanPolicy의 Loan Days만큼 늦춘다. IRenewable의 Renew를 구현한다."
-        }
-      ]
-    },
-    {
-      "id": "library-core",
-      "type": "text",
-      "text": "Library Core",
-      "x": 40,
-      "y": 470,
-      "width": 91,
-      "height": 28,
-      "bold": true
-    },
-    {
-      "id": "member",
-      "type": "box",
-      "x": 40,
-      "y": 510,
-      "width": 320,
-      "height": 170,
-      "columns": [160, 160],
-      "rows": [30, 140],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "columnSpan": 2,
-          "text": "Member",
-          "bold": true,
-          "fill": "#fff2cc"
-        },
-        {
-          "row": 1,
-          "column": 0
-        },
-        {
-          "row": 1,
-          "column": 1
-        }
-      ],
-      "memo": "도서관에 등록한 회원이다.",
-      "children": [
-        {
-          "id": "member-id",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Member Id",
-          "x": 60,
-          "y": 560,
-          "width": 120,
-          "height": 40,
-          "memo": "회원을 구분하는 번호이다."
-        },
-        {
-          "id": "active-loans",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Active Loans",
-          "x": 60,
-          "y": 620,
-          "width": 120,
-          "height": 40,
-          "memo": "반납하지 않은 대출 수이다."
-        },
-        {
-          "id": "can-borrow",
-          "type": "box",
-          "cell": [1, 1],
-          "text": "Can Borrow",
-          "x": 220,
-          "y": 590,
-          "width": 120,
-          "height": 40,
-          "memo": "Active Loans가 LoanPolicy의 Max Loans보다 적으면 대출할 수 있다."
-        }
-      ]
-    },
-    {
-      "id": "library-item",
-      "type": "box",
-      "x": 420,
-      "y": 510,
-      "width": 320,
-      "height": 170,
-      "columns": [160, 160],
-      "rows": [30, 140],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "columnSpan": 2,
-          "text": "LibraryItem",
-          "bold": true,
-          "fill": "#fff2cc"
-        },
-        {
-          "row": 1,
-          "column": 0
-        },
-        {
-          "row": 1,
-          "column": 1
-        }
-      ],
-      "memo": "도서관이 소장한 자료의 공통 정보이다.",
-      "children": [
-        {
-          "id": "item-title",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Title",
-          "x": 440,
-          "y": 560,
-          "width": 120,
-          "height": 40,
-          "memo": "자료의 제목이다."
-        },
-        {
-          "id": "item-status",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Status",
-          "x": 440,
-          "y": 620,
-          "width": 120,
-          "height": 40,
-          "memo": "자료의 현재 상태이다. 아래 ItemStatus Unit에서 가질 수 있는 값을 확인할 수 있다.",
-          "link": "#item-status-values"
-        },
-        {
-          "id": "is-available",
-          "type": "box",
-          "cell": [1, 1],
-          "text": "Is Available",
-          "x": 600,
-          "y": 590,
-          "width": 120,
-          "height": 40,
-          "memo": "Status가 Available이면 대출할 수 있다고 알려 준다."
-        }
-      ]
-    },
-    {
-      "id": "book-copy",
-      "type": "box",
-      "x": 820,
-      "y": 510,
-      "width": 320,
-      "height": 170,
-      "columns": [160, 160],
-      "rows": [30, 140],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "columnSpan": 2,
-          "text": "BookCopy",
-          "bold": true,
-          "fill": "#fff2cc"
-        },
-        {
-          "row": 1,
-          "column": 0
-        },
-        {
-          "row": 1,
-          "column": 1
-        }
-      ],
-      "memo": "같은 책을 여러 권 소장할 때 각 권을 나타낸다. LibraryItem을 상속한다.",
-      "children": [
-        {
-          "id": "isbn",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "ISBN",
-          "x": 840,
-          "y": 560,
-          "width": 120,
-          "height": 40,
-          "memo": "책의 국제 표준 도서 번호이다."
-        },
-        {
-          "id": "shelf-code",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Shelf Code",
-          "x": 840,
-          "y": 620,
-          "width": 120,
-          "height": 40,
-          "memo": "소장본이 꽂힌 서가의 위치이다."
-        },
-        {
-          "id": "check-out",
-          "type": "box",
-          "cell": [1, 1],
-          "text": "Check Out",
-          "x": 1000,
-          "y": 590,
-          "width": 120,
-          "height": 40,
-          "memo": "소장본의 Status를 On Loan으로 바꾼다."
-        }
-      ]
-    },
-    {
-      "id": "loan-policy",
-      "type": "box",
-      "x": 40,
-      "y": 730,
-      "width": 160,
-      "height": 170,
-      "rows": [30, 140],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "text": "LoanPolicy",
-          "underline": true,
-          "fill": "#fff2cc"
-        },
-        {
-          "row": 1,
-          "column": 0
-        }
-      ],
-      "memo": "모든 대출에 함께 적용하는 정적 규칙이다.",
-      "children": [
-        {
-          "id": "max-loans",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Max Loans",
-          "x": 60,
-          "y": 780,
-          "width": 120,
-          "height": 40,
-          "memo": "회원 한 명이 동시에 빌릴 수 있는 최대 권수이다."
-        },
-        {
-          "id": "loan-days",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Loan Days",
-          "x": 60,
-          "y": 840,
-          "width": 120,
-          "height": 40,
-          "memo": "대출 기간과 연장 기간의 일수이다."
-        }
-      ]
-    },
-    {
-      "id": "item-status-values",
-      "type": "box",
-      "x": 420,
-      "y": 730,
-      "width": 160,
-      "height": 140,
-      "rows": [30, 110],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "text": "ItemStatus",
-          "fill": "#fff2cc"
-        },
-        {
-          "row": 1,
-          "column": 0
-        }
-      ],
-      "memo": "자료가 가질 수 있는 상태 값이다.",
-      "children": [
-        {
-          "id": "item-status-list",
+          "id": "loan-desk",
           "type": "text",
-          "cell": [1, 0],
-          "text": "Available\nOn Loan\nReserved\nLost",
-          "x": 430,
-          "y": 770,
-          "width": 66,
-          "height": 88
-        }
-      ]
-    },
-    {
-      "id": "renewable",
-      "type": "box",
-      "x": 820,
-      "y": 730,
-      "width": 160,
-      "height": 110,
-      "rows": [30, 80],
-      "cells": [
-        {
-          "row": 0,
-          "column": 0,
-          "text": "IRenewable",
-          "fill": "#fff2cc"
+          "text": "Loan Desk",
+          "x": 40,
+          "y": 20,
+          "width": 78,
+          "height": 28,
+          "bold": true
         },
         {
-          "row": 1,
-          "column": 0
+          "id": "request",
+          "type": "box",
+          "x": 40,
+          "y": 60,
+          "width": 440,
+          "height": 170,
+          "columns": [220, 220],
+          "rows": [30, 140],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "columnSpan": 2,
+              "text": "LoanRequest",
+              "bold": true,
+              "fill": "#dae8fc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            },
+            {
+              "row": 1,
+              "column": 1
+            }
+          ],
+          "memo": "회원이 소장본 한 권의 대출을 요청한 내용이다.",
+          "children": [
+            {
+              "id": "request-member",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Member",
+              "x": 60,
+              "y": 110,
+              "width": 180,
+              "height": 40,
+              "bold": true,
+              "memo": "대출을 신청한 회원이다. Library Core 구획의 Member Unit을 이름으로 가리킨다."
+            },
+            {
+              "id": "request-book-copy",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "BookCopy",
+              "x": 60,
+              "y": 170,
+              "width": 180,
+              "height": 40,
+              "bold": true,
+              "memo": "대출하려는 소장본이다. Library Core 구획의 BookCopy Unit을 이름으로 가리킨다."
+            },
+            {
+              "id": "checkout-action",
+              "type": "box",
+              "cell": [1, 1],
+              "text": "Checkout",
+              "x": 280,
+              "y": 140,
+              "width": 180,
+              "height": 40,
+              "memo": "대출을 처리한다. 아래 Checkout Unit에서 처리 순서를 확인할 수 있다.",
+              "link": "#checkout"
+            }
+          ]
+        },
+        {
+          "id": "checkout",
+          "type": "box",
+          "x": 40,
+          "y": 290,
+          "width": 620,
+          "height": 120,
+          "rows": [30, 90],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "text": "Checkout",
+              "fill": "#dae8fc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            }
+          ],
+          "memo": "회원과 소장본이 모두 대출 조건을 충족하면 대출을 기록한다.",
+          "children": [
+            {
+              "id": "check-member",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Check Member",
+              "x": 60,
+              "y": 340,
+              "width": 160,
+              "height": 50,
+              "memo": "회원의 Active Loans가 LoanPolicy의 Max Loans보다 적은지 확인한다."
+            },
+            {
+              "id": "check-copy",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Check Book Copy",
+              "x": 270,
+              "y": 340,
+              "width": 160,
+              "height": 50,
+              "memo": "회원 확인을 통과한 뒤 소장본의 Status가 Available인지 확인한다."
+            },
+            {
+              "id": "create-loan",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Create Loan",
+              "x": 480,
+              "y": 340,
+              "width": 160,
+              "height": 50,
+              "memo": "LoanPolicy의 Loan Days로 반납 기한을 정해 Loan을 만든다."
+            }
+          ]
+        },
+        {
+          "id": "loan",
+          "type": "box",
+          "x": 820,
+          "y": 60,
+          "width": 320,
+          "height": 200,
+          "columns": [160, 160],
+          "rows": [30, 30, 140],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "columnSpan": 2,
+              "text": "IRenewable",
+              "dashed": true,
+              "fill": "#fff2cc"
+            },
+            {
+              "row": 1,
+              "column": 0,
+              "columnSpan": 2,
+              "text": "Loan",
+              "bold": true,
+              "fill": "#dae8fc"
+            },
+            {
+              "row": 2,
+              "column": 0
+            },
+            {
+              "row": 2,
+              "column": 1
+            }
+          ],
+          "memo": "회원 한 명과 소장본 한 권을 연결한 대출 기록이다. 반납 기한을 연장할 수 있는 대상이므로 맨 위에 붙인 IRenewable을 구현한다. IRenewable 칸은 Library Core에 정의한 인터페이스를 점선으로 다시 표시한 것이다.",
+          "children": [
+            {
+              "id": "borrowed-on",
+              "type": "box",
+              "cell": [2, 0],
+              "text": "Borrowed On",
+              "x": 840,
+              "y": 140,
+              "width": 120,
+              "height": 40,
+              "memo": "대출한 날짜이다."
+            },
+            {
+              "id": "due-date",
+              "type": "box",
+              "cell": [2, 0],
+              "text": "Due Date",
+              "x": 840,
+              "y": 200,
+              "width": 120,
+              "height": 40,
+              "memo": "반납 기한이다."
+            },
+            {
+              "id": "renew-loan",
+              "type": "box",
+              "cell": [2, 1],
+              "text": "Renew",
+              "x": 1000,
+              "y": 170,
+              "width": 120,
+              "height": 40,
+              "memo": "반납 기한을 LoanPolicy의 Loan Days만큼 늦춘다. IRenewable의 Renew를 구현한다."
+            }
+          ]
+        },
+        {
+          "id": "library-core",
+          "type": "text",
+          "text": "Library Core",
+          "x": 40,
+          "y": 470,
+          "width": 91,
+          "height": 28,
+          "bold": true
+        },
+        {
+          "id": "member",
+          "type": "box",
+          "x": 40,
+          "y": 510,
+          "width": 320,
+          "height": 170,
+          "columns": [160, 160],
+          "rows": [30, 140],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "columnSpan": 2,
+              "text": "Member",
+              "bold": true,
+              "fill": "#fff2cc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            },
+            {
+              "row": 1,
+              "column": 1
+            }
+          ],
+          "memo": "도서관에 등록한 회원이다.",
+          "children": [
+            {
+              "id": "member-id",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Member Id",
+              "x": 60,
+              "y": 560,
+              "width": 120,
+              "height": 40,
+              "memo": "회원을 구분하는 번호이다."
+            },
+            {
+              "id": "active-loans",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Active Loans",
+              "x": 60,
+              "y": 620,
+              "width": 120,
+              "height": 40,
+              "memo": "반납하지 않은 대출 수이다."
+            },
+            {
+              "id": "can-borrow",
+              "type": "box",
+              "cell": [1, 1],
+              "text": "Can Borrow",
+              "x": 220,
+              "y": 590,
+              "width": 120,
+              "height": 40,
+              "memo": "Active Loans가 LoanPolicy의 Max Loans보다 적으면 대출할 수 있다."
+            }
+          ]
+        },
+        {
+          "id": "library-item",
+          "type": "box",
+          "x": 420,
+          "y": 510,
+          "width": 320,
+          "height": 170,
+          "columns": [160, 160],
+          "rows": [30, 140],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "columnSpan": 2,
+              "text": "LibraryItem",
+              "bold": true,
+              "fill": "#fff2cc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            },
+            {
+              "row": 1,
+              "column": 1
+            }
+          ],
+          "memo": "도서관이 소장한 자료의 공통 정보이다.",
+          "children": [
+            {
+              "id": "item-title",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Title",
+              "x": 440,
+              "y": 560,
+              "width": 120,
+              "height": 40,
+              "memo": "자료의 제목이다."
+            },
+            {
+              "id": "item-status",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Status",
+              "x": 440,
+              "y": 620,
+              "width": 120,
+              "height": 40,
+              "memo": "자료의 현재 상태이다. 아래 ItemStatus Unit에서 가질 수 있는 값을 확인할 수 있다.",
+              "link": "#item-status-values"
+            },
+            {
+              "id": "is-available",
+              "type": "box",
+              "cell": [1, 1],
+              "text": "Is Available",
+              "x": 600,
+              "y": 590,
+              "width": 120,
+              "height": 40,
+              "memo": "Status가 Available이면 대출할 수 있다고 알려 준다."
+            }
+          ]
+        },
+        {
+          "id": "book-copy",
+          "type": "box",
+          "x": 820,
+          "y": 510,
+          "width": 320,
+          "height": 170,
+          "columns": [160, 160],
+          "rows": [30, 140],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "columnSpan": 2,
+              "text": "BookCopy",
+              "bold": true,
+              "fill": "#fff2cc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            },
+            {
+              "row": 1,
+              "column": 1
+            }
+          ],
+          "memo": "같은 책을 여러 권 소장할 때 각 권을 나타낸다. LibraryItem을 상속한다.",
+          "children": [
+            {
+              "id": "isbn",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "ISBN",
+              "x": 840,
+              "y": 560,
+              "width": 120,
+              "height": 40,
+              "memo": "책의 국제 표준 도서 번호이다."
+            },
+            {
+              "id": "shelf-code",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Shelf Code",
+              "x": 840,
+              "y": 620,
+              "width": 120,
+              "height": 40,
+              "memo": "소장본이 꽂힌 서가의 위치이다."
+            },
+            {
+              "id": "check-out",
+              "type": "box",
+              "cell": [1, 1],
+              "text": "Check Out",
+              "x": 1000,
+              "y": 590,
+              "width": 120,
+              "height": 40,
+              "memo": "소장본의 Status를 On Loan으로 바꾼다."
+            }
+          ]
+        },
+        {
+          "id": "loan-policy",
+          "type": "box",
+          "x": 40,
+          "y": 730,
+          "width": 160,
+          "height": 170,
+          "rows": [30, 140],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "text": "LoanPolicy",
+              "underline": true,
+              "fill": "#fff2cc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            }
+          ],
+          "memo": "모든 대출에 함께 적용하는 정적 규칙이다.",
+          "children": [
+            {
+              "id": "max-loans",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Max Loans",
+              "x": 60,
+              "y": 780,
+              "width": 120,
+              "height": 40,
+              "memo": "회원 한 명이 동시에 빌릴 수 있는 최대 권수이다."
+            },
+            {
+              "id": "loan-days",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Loan Days",
+              "x": 60,
+              "y": 840,
+              "width": 120,
+              "height": 40,
+              "memo": "대출 기간과 연장 기간의 일수이다."
+            }
+          ]
+        },
+        {
+          "id": "item-status-values",
+          "type": "box",
+          "x": 420,
+          "y": 730,
+          "width": 160,
+          "height": 140,
+          "rows": [30, 110],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "text": "ItemStatus",
+              "fill": "#fff2cc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            }
+          ],
+          "memo": "자료가 가질 수 있는 상태 값이다.",
+          "children": [
+            {
+              "id": "item-status-list",
+              "type": "text",
+              "cell": [1, 0],
+              "text": "Available\nOn Loan\nReserved\nLost",
+              "x": 430,
+              "y": 770,
+              "width": 66,
+              "height": 88
+            }
+          ]
+        },
+        {
+          "id": "renewable",
+          "type": "box",
+          "x": 820,
+          "y": 730,
+          "width": 160,
+          "height": 110,
+          "rows": [30, 80],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "text": "IRenewable",
+              "fill": "#fff2cc"
+            },
+            {
+              "row": 1,
+              "column": 0
+            }
+          ],
+          "memo": "반납 기한을 연장할 수 있는 대상의 인터페이스이다.",
+          "children": [
+            {
+              "id": "renew",
+              "type": "box",
+              "cell": [1, 0],
+              "text": "Renew",
+              "x": 840,
+              "y": 780,
+              "width": 120,
+              "height": 40,
+              "memo": "반납 기한을 연장한다."
+            }
+          ]
         }
       ],
-      "memo": "반납 기한을 연장할 수 있는 대상의 인터페이스이다.",
-      "children": [
+      "lines": [
         {
-          "id": "renew",
-          "type": "box",
-          "cell": [1, 0],
-          "text": "Renew",
-          "x": 840,
-          "y": 780,
-          "width": 120,
-          "height": 40,
-          "memo": "반납 기한을 연장한다."
+          "id": "rack-boundary",
+          "startMarker": "none",
+          "endMarker": "none",
+          "points": [
+            [20, 450],
+            [1160, 450]
+          ]
+        },
+        {
+          "id": "checkout-details",
+          "from": "checkout-action",
+          "to": "checkout",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "points": [
+            [370, 180],
+            [370, 290]
+          ]
+        },
+        {
+          "id": "member-before-copy",
+          "from": "check-member",
+          "to": "check-copy",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "points": [
+            [220, 365],
+            [270, 365]
+          ]
+        },
+        {
+          "id": "copy-before-loan",
+          "from": "check-copy",
+          "to": "create-loan",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "points": [
+            [430, 365],
+            [480, 365]
+          ]
+        },
+        {
+          "id": "book-copy-inherits",
+          "from": "library-item",
+          "to": "book-copy",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "points": [
+            [740, 525],
+            [820, 525]
+          ]
+        },
+        {
+          "id": "status-values",
+          "from": "item-status",
+          "to": "item-status-values",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "points": [
+            [500, 660],
+            [500, 730]
+          ]
         }
-      ]
-    }
-  ],
-  "lines": [
-    {
-      "id": "rack-boundary",
-      "startMarker": "none",
-      "endMarker": "none",
-      "points": [
-        [20, 450],
-        [1160, 450]
-      ]
-    },
-    {
-      "id": "checkout-details",
-      "from": "checkout-action",
-      "to": "checkout",
-      "startMarker": "none",
-      "endMarker": "arrow",
-      "points": [
-        [370, 180],
-        [370, 290]
-      ]
-    },
-    {
-      "id": "member-before-copy",
-      "from": "check-member",
-      "to": "check-copy",
-      "startMarker": "none",
-      "endMarker": "arrow",
-      "points": [
-        [220, 365],
-        [270, 365]
-      ]
-    },
-    {
-      "id": "copy-before-loan",
-      "from": "check-copy",
-      "to": "create-loan",
-      "startMarker": "none",
-      "endMarker": "arrow",
-      "points": [
-        [430, 365],
-        [480, 365]
-      ]
-    },
-    {
-      "id": "book-copy-inherits",
-      "from": "library-item",
-      "to": "book-copy",
-      "startMarker": "none",
-      "endMarker": "arrow",
-      "points": [
-        [740, 525],
-        [820, 525]
-      ]
-    },
-    {
-      "id": "status-values",
-      "from": "item-status",
-      "to": "item-status-values",
-      "startMarker": "none",
-      "endMarker": "arrow",
-      "points": [
-        [500, 660],
-        [500, 730]
       ]
     }
   ]

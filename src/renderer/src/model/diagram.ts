@@ -335,7 +335,10 @@ export function copyFragment(diagram: Diagram, nodeIds: string[], lineIds: strin
     };
 }
 
-/** Inserts a fragment with fresh ids. A copied node keeps its container when that container still exists. */
+/**
+ * Inserts a fragment with fresh ids. A copied node keeps its container when that container still exists, and a link
+ * to a node of the fragment goes to its copy.
+ */
 export function insertFragment(diagram: Diagram, fragment: DiagramFragment, offset: Point): InsertResult {
     const idMap = new Map(fragment.nodes.map((node) => [node.id, createId()]));
     const existingIds = new Set(diagram.nodes.map((node) => node.id));
@@ -353,12 +356,18 @@ export function insertFragment(diagram: Diagram, fragment: DiagramFragment, offs
             : { ...end, nodeId: idMap.get(end.nodeId) ?? null };
     };
 
+    const remapLink = (link: string): string => {
+        const target = link.startsWith('#') ? idMap.get(link.slice(1)) : undefined;
+        return target === undefined ? link : `#${target}`;
+    };
+
     const nodes = fragment.nodes.map((node) => ({
         ...node,
         id: idMap.get(node.id)!,
         parentId: remapParent(node.parentId),
         x: node.x + offset.x,
         y: node.y + offset.y,
+        link: remapLink(node.link),
     }));
 
     const lines = fragment.lines.map((line) => ({

@@ -9,7 +9,7 @@ import {
     DEFAULT_VERTICAL_ALIGN,
     TEXT_STYLE_NAMES,
 } from '../richText';
-import type { Diagram, DiagramNode, GridCell, LineMarker, Point } from '../types';
+import type { Diagram, DiagramNode, DiagramPage, GridCell, LineMarker, Point } from '../types';
 import { A4 } from './xml';
 
 const MARGIN = 60;
@@ -26,10 +26,13 @@ const ARROWS: Record<LineMarker, string> = {
 
 type Attributes = Record<string, string | number | undefined>;
 
-export function exportDrawio(diagram: Diagram, name: string): string {
+type Append = (parent: Element, tag: string, attributes?: Attributes) => Element;
+
+/** Writes the pages as the pages of one draw.io file, in the same order. */
+export function exportDrawio(pages: readonly Pick<DiagramPage, 'name' | 'diagram'>[]): string {
     const xml = document.implementation.createDocument(null, 'mxfile');
 
-    const append = (parent: Element, tag: string, attributes: Attributes = {}): Element => {
+    const append: Append = (parent, tag, attributes = {}) => {
         const element = xml.createElement(tag);
 
         for (const [key, value] of Object.entries(attributes)) {
@@ -41,16 +44,24 @@ export function exportDrawio(diagram: Diagram, name: string): string {
         return element;
     };
 
+    pages.forEach(({ name, diagram }, index) => {
+        const sheet = append(xml.documentElement, 'diagram', { id: `page-${index + 1}`, name });
+        writePage(sheet, diagram, append);
+    });
+
+    return new XMLSerializer().serializeToString(xml) + '\n';
+}
+
+function writePage(sheet: Element, diagram: Diagram, append: Append): void {
     // Fit the copy without changing canvas coordinates in the original document.
     const { nodes, routes, bounds } = measureDiagram(diagram);
-    const page = diagram.page ?? (bounds === null ? A4 : {
+    const page = diagram.paper ?? (bounds === null ? A4 : {
         width: Math.ceil(bounds.width) + MARGIN * 2,
         height: Math.ceil(bounds.height) + MARGIN * 2,
         visible: true,
         scale: 1,
     });
-    const origin = diagram.page || !bounds ? { x: 0, y: 0 } : { x: bounds.x - MARGIN, y: bounds.y - MARGIN };
-    const sheet = append(xml.documentElement, 'diagram', { id: 'page-1', name });
+    const origin = diagram.paper || !bounds ? { x: 0, y: 0 } : { x: bounds.x - MARGIN, y: bounds.y - MARGIN };
     const model = append(sheet, 'mxGraphModel', {
         grid: 1, gridSize: GRID_SIZE, page: Number(page.visible),
         pageWidth: page.width, pageHeight: page.height, pageScale: page.scale,
@@ -71,7 +82,7 @@ export function exportDrawio(diagram: Diagram, name: string): string {
     const rootId = reserve('0');
     const layer = reserve('1');
 
-    if (diagram.page) {
+    if (diagram.paper) {
         append(root, 'mxCell', { id: rootId });
     } else {
         const data = append(root, 'UserObject', {
@@ -180,8 +191,6 @@ export function exportDrawio(diagram: Diagram, name: string): string {
                 append(waypoints, 'mxPoint', project(point));
         }
     }
-
-    return new XMLSerializer().serializeToString(xml) + '\n';
 }
 
 /**

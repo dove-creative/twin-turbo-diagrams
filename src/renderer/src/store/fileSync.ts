@@ -1,6 +1,6 @@
-import { parseDiagram } from '../model/fileFormat';
+import { parseDocument } from '../model/fileFormat';
 import type { OpenedFile } from '../../../shared/desktopApi';
-import { isDirty, reloadDiagram, setFileNotice, useEditorStore, type EditorState } from './editorStore';
+import { isDirty, reloadDocument, setFileNotice, useEditorStore, type EditorState } from './editorStore';
 import { autoSaveDocument, getErrorMessage, isSaveInProgress, settleUnsavedChanges } from './fileActions';
 
 // Keeps the editor and its file in step, as an editor with auto save does: changes are saved a moment after the last
@@ -28,14 +28,16 @@ export function startFileSync(): () => void {
     };
 
     const unsubscribe = useEditorStore.subscribe((state, previous) => {
+        const isEdited = state.diagram !== previous.diagram || state.pages !== previous.pages;
+
         // A new edit tries again after a failed save.
-        if (state.diagram !== previous.diagram && state.fileNotice?.kind === 'save-failed') {
+        if (isEdited && state.fileNotice?.kind === 'save-failed') {
             setFileNotice(null);
             return;
         }
 
-        const isRelevant = state.diagram !== previous.diagram
-            || state.savedDiagram !== previous.savedDiagram
+        const isRelevant = isEdited
+            || state.savedPages !== previous.savedPages
             || state.gestureBase !== previous.gestureBase
             || state.editingNodeId !== previous.editingNodeId
             || state.filePath !== previous.filePath
@@ -59,16 +61,16 @@ export function startFileSync(): () => void {
 
 /** Shows the file's text after another program changed it. Resolves to whether the editor could read it. */
 export function reloadFromDisk(content: string): boolean {
-    let diagram;
+    let document;
 
     try {
-        diagram = parseDiagram(content);
+        document = parseDocument(content);
     } catch (error) {
         setFileNotice({ kind: 'unreadable', message: getErrorMessage(error) });
         return false;
     }
 
-    reloadDiagram(diagram);
+    reloadDocument(document);
     window.desktopApi.acceptFileChange(content);
     return true;
 }

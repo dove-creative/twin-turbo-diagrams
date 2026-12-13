@@ -1,10 +1,19 @@
 import { useEffect } from 'react';
 import { Canvas } from './canvas/Canvas';
-import { isDirty, useEditorStore, type EditorState } from './store/editorStore';
+import {
+    closeExportDialog,
+    closeImportDialog,
+    isDirty,
+    useEditorStore,
+    type EditorState,
+} from './store/editorStore';
 import { getDocumentName } from './store/fileActions';
 import { startFileSync } from './store/fileSync';
+import { ExportDialog } from './ui/ExportDialog';
 import { FileNoticeBanner } from './ui/FileNoticeBanner';
 import { HelpDialog } from './ui/HelpDialog';
+import { ImportDialog } from './ui/ImportDialog';
+import { PageTabs } from './ui/PageTabs';
 import { PropertyPanel } from './ui/PropertyPanel';
 import { ShapePanel } from './ui/ShapePanel';
 import { TopBar } from './ui/TopBar';
@@ -17,6 +26,8 @@ export function App() {
     const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
     const isPropertyPanelOpen = useEditorStore((state) => state.isPropertyPanelOpen);
     const isPickingLink = useEditorStore((state) => state.linkPickSourceId !== null);
+    const importRequest = useEditorStore((state) => state.importRequest);
+    const exportTarget = useEditorStore((state) => state.exportTarget);
 
     useShortcuts();
     useDocumentStatusSync();
@@ -33,11 +44,14 @@ export function App() {
                         <div className="canvas-banner">연결할 상자를 누르세요. Esc를 누르면 취소합니다.</div>
                     )}
                     <FileNoticeBanner />
+                    <PageTabs />
                     <ZoomControls />
                 </main>
                 {isPropertyPanelOpen && <PropertyPanel />}
             </div>
             <HelpDialog />
+            {importRequest && <ImportDialog request={importRequest} onClose={closeImportDialog} />}
+            {exportTarget && <ExportDialog target={exportTarget} onClose={closeExportDialog} />}
         </div>
     );
 }

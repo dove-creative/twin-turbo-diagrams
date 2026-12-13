@@ -1,11 +1,11 @@
-import type { DiagramPage } from '../types';
+import type { Paper } from '../types';
 
 export interface DrawioPage {
     name: string;
     source: Element;
 }
 
-export const A4: DiagramPage = { width: 827, height: 1169, scale: 1, visible: true };
+export const A4: Paper = { width: 827, height: 1169, scale: 1, visible: true };
 const MAX_PAGE_BYTES = 64 * 1024 * 1024;
 
 export function readDrawioPages(content: string): DrawioPage[] {

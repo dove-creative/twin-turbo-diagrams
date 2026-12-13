@@ -32,10 +32,46 @@ export type SaveResult =
 /** Answer to the question of what to do with unsaved changes. */
 export type UnsavedChoice = 'save' | 'discard' | 'cancel';
 
+export type ExportFormat = 'png' | 'pdf' | 'svg' | 'drawio';
+
+/** Content of one page, or of the whole document for a draw.io file. */
+export interface ExportPage {
+    name: string;
+    /** Bytes of a PNG image, or the text of an SVG image or a draw.io file. A PDF is printed from SVG text. */
+    content: string | Uint8Array;
+}
+
+/** File chosen in the save dialog, whose file type tells the format. */
+export interface ExportTarget {
+    format: ExportFormat;
+    path: string;
+}
+
+export interface ExportRequest {
+    /** Format of the chosen file, which the content must have. */
+    format: ExportFormat;
+    /**
+     * One item goes to the chosen file. Several PNG or SVG images go next to it, each with its page name added to the
+     * file name, and several SVG images for a PDF become its pages.
+     */
+    pages: ExportPage[];
+}
+
 export interface DesktopApi {
+    /** Opens a Twin Turbo document, or reads a draw.io file to import. Only a Twin Turbo document is confirmed. */
     openFile(source: OpenFileSource): Promise<OpenedFile | null>;
-    importDrawioFile(): Promise<OpenedFile | null>;
-    exportDrawioFile(content: string, suggestedPath: string): Promise<void>;
+    /**
+     * Asks for a Twin Turbo document or a draw.io file, as opening does, to bring into the open document. The file
+     * never becomes the document.
+     */
+    chooseImportFile(): Promise<OpenedFile | null>;
+    /**
+     * Asks for a path to export to, with a file type for each format and `format` selected at first. Resolves to the
+     * chosen file, or `null` when canceled.
+     */
+    chooseExportFile(suggestedPath: string, format: ExportFormat): Promise<ExportTarget | null>;
+    /** Writes a copy of the document in another format to the file last chosen with `chooseExportFile`. */
+    exportFile(request: ExportRequest): Promise<void>;
     confirmOpened(path: string): void;
     getRecentFiles(): Promise<RecentFile[]>;
     /** A null id clears the history. Files on disk are never deleted. */
@@ -61,8 +97,9 @@ export interface DesktopApi {
 
 export const IpcChannel = {
     OpenFile: 'file:open',
-    ImportDrawioFile: 'file:import-drawio',
-    ExportDrawioFile: 'file:export-drawio',
+    ChooseImportFile: 'file:choose-import',
+    ChooseExportFile: 'file:choose-export',
+    ExportFile: 'file:export',
     ConfirmOpened: 'file:opened',
     GetRecentFiles: 'recent:list',
     RemoveRecentFile: 'recent:remove',

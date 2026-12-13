@@ -1,15 +1,18 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type FileFilter, type IpcMainInvokeEvent } from 'electron';
 import {
     IpcChannel,
+    type ExportFormat,
+    type ExportRequest,
+    type ExportTarget,
     type OpenedFile,
     type OpenFileSource,
     type SaveRequest,
     type SaveResult,
     type UnsavedChoice,
 } from '../shared/desktopApi';
-import { FILE_EXTENSION, hasDiagramExtension } from '../shared/diagramFile';
+import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../shared/diagramFile';
 import { DocumentFile } from './documentFile';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
 
@@ -21,7 +24,27 @@ if (taskbarProgram !== null)
 const FILE_FILTERS = [
     { name: 'Twin Turbo Diagram', extensions: [FILE_EXTENSION.slice(1)] },
 ];
-const DRAWIO_FILTERS = [{ name: 'draw.io', extensions: ['drawio'] }];
+const DRAWIO_FILTER = { name: 'draw.io', extensions: [DRAWIO_EXTENSION.slice(1)] };
+const OPEN_FILTERS = [
+    { name: '다이어그램', extensions: [FILE_EXTENSION.slice(1), DRAWIO_EXTENSION.slice(1)] },
+    ...FILE_FILTERS,
+    DRAWIO_FILTER,
+];
+
+/** File types of the export dialog, in the order that its list shows them. */
+const EXPORT_FILTERS: Record<ExportFormat, FileFilter> = {
+    png: { name: 'PNG 이미지', extensions: ['png'] },
+    pdf: { name: 'PDF 문서', extensions: ['pdf'] },
+    svg: { name: 'SVG 이미지', extensions: ['svg'] },
+    drawio: DRAWIO_FILTER,
+};
+const EXPORT_FORMATS = Object.keys(EXPORT_FILTERS) as ExportFormat[];
+
+/** Characters that Windows does not allow in a file name. */
+const INVALID_FILE_NAME_PATTERN = /[\\/:*?"<>|\u0000-\u001f]/g;
+
+/** File that each window chose to export to, by the id of its web contents, until it writes there. */
+const exportTargets = new Map<number, ExportTarget>();
 
 // Schemes handed to the operating system. Other schemes can launch arbitrary handlers, so they are refused.
 const EXTERNAL_LINK_PATTERN = /^(https?:|mailto:|obsidian:)/i;
@@ -119,37 +142,91 @@ function registerIpcHandlers(): void {
     ipcMain.handle(IpcChannel.RemoveRecentFile, (_, id: string | null) => removeRecentFile(id));
 
     // Interchange files never become the watched document or a recent Twin Turbo document.
-    ipcMain.handle(IpcChannel.ImportDrawioFile, async (event): Promise<OpenedFile | null> => {
+    ipcMain.handle(IpcChannel.ChooseImportFile, async (event): Promise<OpenedFile | null> => {
         const result = await dialog.showOpenDialog(getWindow(event), {
-            title: 'draw.io 파일 가져오기',
+            title: '불러오기',
             properties: ['openFile'],
-            filters: DRAWIO_FILTERS,
+            filters: OPEN_FILTERS,
         });
         const path = result.filePaths[0];
 
         if (result.canceled || !path)
             return null;
 
-        if (extname(path).toLowerCase() !== '.drawio')
-            throw new Error('.drawio 파일을 선택해 주세요.');
+        if (!hasDiagramExtension(path) && !hasDrawioExtension(path))
+            throw new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일을 선택해 주세요.`);
 
         return { path, content: await readFile(path, 'utf8') };
     });
 
-    ipcMain.handle(IpcChannel.ExportDrawioFile, async (event, content: string, suggestedPath: string) => {
+    // The renderer writes only to a file that the user chose in the save dialog.
+    ipcMain.handle(IpcChannel.ChooseExportFile, async (event, suggestedPath: string, format: ExportFormat) => {
+        exportTargets.delete(event.sender.id);
+
+        if (typeof suggestedPath !== 'string' || !EXPORT_FORMATS.includes(format))
+            throw new Error('내보낼 형식이 올바르지 않습니다.');
+
+        // The first file type is selected at first.
+        const formats = [format, ...EXPORT_FORMATS.filter((entry) => entry !== format)];
         const result = await dialog.showSaveDialog(getWindow(event), {
-            title: 'draw.io 형식으로 내보내기',
+            title: '내보내기',
             defaultPath: suggestedPath,
-            filters: DRAWIO_FILTERS,
+            filters: formats.map((entry) => EXPORT_FILTERS[entry]),
         });
 
         if (result.canceled || !result.filePath)
+            return null;
+
+        const extension = extname(result.filePath).toLowerCase();
+        const chosen = EXPORT_FORMATS.find((entry) => `.${EXPORT_FILTERS[entry].extensions[0]}` === extension);
+
+        if (chosen === undefined)
+            throw new Error('파일 이름에 .png, .pdf, .svg, .drawio 중 하나의 확장자를 붙여 주세요.');
+
+        const target: ExportTarget = { format: chosen, path: result.filePath };
+        exportTargets.set(event.sender.id, target);
+        return target;
+    });
+
+    ipcMain.handle(IpcChannel.ExportFile, async (event, request: ExportRequest): Promise<void> => {
+        const target = exportTargets.get(event.sender.id);
+        exportTargets.delete(event.sender.id);
+        const isBinary = request.format === 'png';
+        const isValid = (page: ExportRequest['pages'][number]): boolean => typeof page?.name === 'string'
+            && (isBinary ? page.content instanceof Uint8Array : typeof page.content === 'string');
+
+        if (target === undefined || target.format !== request.format)
+            throw new Error('내보낼 파일을 다시 골라 주세요.');
+
+        if (!Array.isArray(request.pages) || request.pages.length === 0 || !request.pages.every(isValid))
+            throw new Error('내보낼 내용이 올바르지 않습니다.');
+
+        if (request.format === 'pdf') {
+            await writeFile(target.path, await printSvgPages(request.pages.map((page) => page.content as string)));
             return;
+        }
 
-        if (extname(result.filePath).toLowerCase() !== '.drawio')
-            throw new Error('파일 이름에 .drawio 확장자를 붙여 주세요.');
+        if (request.pages.length === 1) {
+            await writeFile(target.path, request.pages[0].content);
+            return;
+        }
 
-        await writeFile(result.filePath, content, 'utf8');
+        // Images of several pages go next to the chosen file, named after it and their pages.
+        const extension = extname(target.path);
+        const stem = target.path.slice(0, -extension.length);
+        const usedNames = new Set<string>();
+
+        for (const [index, page] of request.pages.entries()) {
+            const base = page.name.replace(INVALID_FILE_NAME_PATTERN, '_').trim().replace(/[. ]+$/, '')
+                || `페이지 ${index + 1}`;
+            let name = base;
+
+            for (let count = 2; usedNames.has(name.toLowerCase()); count++)
+                name = `${base} (${count})`;
+
+            usedNames.add(name.toLowerCase());
+            await writeFile(`${stem} - ${name}${extension}`, page.content);
+        }
     });
 
     ipcMain.handle(IpcChannel.OpenFile, async (event, source: OpenFileSource): Promise<OpenedFile | null> => {
@@ -159,13 +236,20 @@ function registerIpcHandlers(): void {
         if (source === 'dialog') {
             const result = await dialog.showOpenDialog(getWindow(event), {
                 properties: ['openFile'],
-                filters: FILE_FILTERS,
+                filters: OPEN_FILTERS,
             });
 
             if (result.canceled || result.filePaths.length === 0)
                 return null;
 
             path = result.filePaths[0];
+
+            // Interchange files never become the watched document or a recent Twin Turbo document.
+            if (hasDrawioExtension(path))
+                return { path, content: await readFile(path, 'utf8') };
+
+            if (!hasDiagramExtension(path))
+                throw new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일을 선택해 주세요.`);
         } else if (source === 'launch' && launchPath !== undefined) {
             path = resolve(launchPath);
         } else {
@@ -288,6 +372,50 @@ function registerIpcHandlers(): void {
     ipcMain.on(IpcChannel.SetDirty, (_event, isDirty: boolean) => {
         isDocumentDirty = isDirty === true;
     });
+}
+
+/** Prints SVG images as the pages of one PDF, each page the size of its image, in a window that runs no scripts. */
+async function printSvgPages(images: string[]): Promise<Buffer> {
+    const sizes = images.map((svg) => {
+        const size = /^<svg [^>]*?width="([\d.]+)" height="([\d.]+)"/.exec(svg);
+
+        if (size === null)
+            throw new Error('SVG 이미지의 크기를 알 수 없습니다.');
+
+        return { width: Number(size[1]), height: Number(size[2]) };
+    });
+    const folder = await mkdtemp(join(app.getPath('temp'), 'twin-turbo-diagrams-'));
+    const page = join(folder, 'export.html');
+    const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+
+    try {
+        // A named page rule for each image gives each PDF page its own size.
+        const pageRules = sizes.map(({ width, height }, index) => {
+            return `@page p${index} { size: ${width}px ${height}px; margin: 0 }`;
+        });
+        const pages = images.map((svg, index) => {
+            const { width, height } = sizes[index];
+            return `<div class="page" style="page: p${index}; width: ${width}px; height: ${height}px">${svg}</div>`;
+        });
+
+        await writeFile(page, [
+            '<!DOCTYPE html><html><head><meta charset="utf-8">',
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
+            `<style>@page { margin: 0 } ${pageRules.join(' ')} html, body { margin: 0 }`,
+            ' .page { overflow: hidden; break-after: page } .page:last-child { break-after: auto }',
+            ' svg { display: block }</style>',
+            `</head><body>${pages.join('')}</body></html>`,
+        ].join(''), 'utf8');
+        await window.loadFile(page);
+        return await window.webContents.printToPDF({
+            preferCSSPageSize: true,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            printBackground: true,
+        });
+    } finally {
+        window.destroy();
+        await rm(folder, { recursive: true, force: true });
+    }
 }
 
 void app.whenReady().then(() => {

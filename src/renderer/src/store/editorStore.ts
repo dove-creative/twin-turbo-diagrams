@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ExportTarget } from '../../../shared/desktopApi';
 import {
     DEFAULT_LINE_LENGTH,
     DEFAULT_NODE_SIZES,
@@ -13,7 +14,6 @@ import {
     addLine,
     addNodes,
     copyFragment,
-    createEmptyDiagram,
     createLine,
     createNode,
     createTitledBox,
@@ -27,6 +27,7 @@ import {
     updateNode,
     type DiagramFragment,
 } from '../model/diagram';
+import type { DrawioPage } from '../model/drawio/xml';
 import { getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
 import {
     createSingleCell,
@@ -48,12 +49,15 @@ import {
     type GridAxis,
 } from '../model/gridEditing';
 import { hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
+import { createDocument, createPage, getNewPageName, isEmptyDiagram } from '../model/pages';
 import { measureTextNode } from '../model/textMeasure';
 import type {
     CellRef,
     Diagram,
+    DiagramDocument,
     DiagramLine,
     DiagramNode,
+    DiagramPage,
     GridCell,
     NodeType,
     Point,
@@ -66,6 +70,26 @@ import type {
 export type Tool = 'select' | 'hand' | 'arrow' | 'line';
 export type ToggleStyle = TextStyleName | 'dashed';
 export type HelpTopic = 'usage' | 'shortcuts';
+
+/** File chosen to open or import, which waits in the import dialog. */
+export type ImportSource =
+    | { kind: 'drawio'; path: string; pages: DrawioPage[] }
+    | { kind: 'ttd'; path: string; document: DiagramDocument };
+
+export interface ImportRequest {
+    /** `open` makes a draw.io file a new document, and `import` brings one page of a file into this one. */
+    mode: 'open' | 'import';
+    source: ImportSource;
+}
+
+/** One side of a history step: the pages as they were there, and the pages to show on each side of the step. */
+export interface HistoryEntry {
+    pages: DiagramPage[];
+    /** Page to show when the history comes back to this side, which is the page that the step changed. */
+    pageId: string;
+    /** Page to show on the other side of the step. */
+    otherPageId: string;
+}
 
 /** Problem with keeping the editor and its file in step, shown above the canvas. */
 export type FileNotice =
@@ -106,14 +130,21 @@ export interface Viewport {
 }
 
 export interface EditorState {
+    /** Content of the active page, which every edit on the canvas changes. */
     diagram: Diagram;
-    /** The diagram as last saved or loaded. The document is dirty while `diagram` differs from it. */
-    savedDiagram: Diagram | null;
+    /**
+     * Pages in tab order. The entry of the active page keeps the diagram it had when it last became active or changed
+     * as a page, and `diagram` is its current content. `getPages` gives the pages with that content.
+     */
+    pages: DiagramPage[];
+    pageId: string;
+    /** Pages as last saved or loaded. The document is dirty while its pages differ from them. */
+    savedPages: DiagramPage[] | null;
     filePath: string | null;
     /** A proposed .ttd path for an imported, still unsaved document. */
     suggestedPath: string | null;
-    past: Diagram[];
-    future: Diagram[];
+    past: HistoryEntry[];
+    future: HistoryEntry[];
     /** Diagram before an ongoing drag or field edit, which becomes one history step when it ends. */
     gestureBase: Diagram | null;
     selection: Selection;
@@ -133,17 +164,23 @@ export interface EditorState {
     isPropertyPanelOpen: boolean;
     /** Topic of the open help dialog. */
     helpTopic: HelpTopic | null;
+    /** File shown in the import dialog. */
+    importRequest: ImportRequest | null;
+    /** Chosen image file whose export waits for the choice between the active page and all pages. */
+    exportTarget: ExportTarget | null;
     fileNotice: FileNotice | null;
 }
 
 export const EMPTY_SELECTION: Selection = { nodeIds: [], lineIds: [] };
 
 const HISTORY_LIMIT = 200;
-const initialDiagram = createEmptyDiagram();
+const initialPages = createDocument().pages;
 
 export const useEditorStore = create<EditorState>(() => ({
-    diagram: initialDiagram,
-    savedDiagram: initialDiagram,
+    diagram: initialPages[0].diagram,
+    pages: initialPages,
+    pageId: initialPages[0].id,
+    savedPages: initialPages,
     filePath: null,
     suggestedPath: null,
     past: [],
@@ -162,6 +199,8 @@ export const useEditorStore = create<EditorState>(() => ({
     isShapePanelOpen: false,
     isPropertyPanelOpen: true,
     helpTopic: null,
+    importRequest: null,
+    exportTarget: null,
     fileNotice: null,
 }));
 
@@ -172,17 +211,92 @@ let clipboard: DiagramFragment | null = null;
 let pasteCount = 0;
 /** Pointer position in pixels from the canvas's top left corner, or `null` while the pointer is elsewhere. */
 let canvasPointer: Point | null = null;
+/** Views of the pages shown before, so that going back to a page shows it as it was left. */
+const pageViewports = new Map<string, Viewport>();
+
+/** Pages with the current content of the active page. */
+export function getPages(state: Pick<EditorState, 'diagram' | 'pages' | 'pageId'>): DiagramPage[] {
+    return state.pages.map((page) => {
+        return page.id === state.pageId && page.diagram !== state.diagram ? { ...page, diagram: state.diagram } : page;
+    });
+}
+
+export function getActivePage(state: Pick<EditorState, 'diagram' | 'pages' | 'pageId'>): DiagramPage {
+    const page = state.pages.find((candidate) => candidate.id === state.pageId)!;
+    return { ...page, diagram: state.diagram };
+}
 
 export function isDirty(state: EditorState): boolean {
-    return state.diagram !== state.savedDiagram;
+    const { savedPages, pages } = state;
+
+    if (savedPages === null || savedPages.length !== pages.length)
+        return true;
+
+    return pages.some((page, index) => {
+        const saved = savedPages[index];
+        const diagram = page.id === state.pageId ? state.diagram : page.diagram;
+        return page.id !== saved.id || page.name !== saved.name || diagram !== saved.diagram;
+    });
+}
+
+/** Adds a step to the history: before it, the pages with `diagram` on the active page, and after it, `nextPageId`. */
+function pushHistory(state: EditorState, diagram: Diagram, nextPageId: string): HistoryEntry[] {
+    const entry = { pages: getPages({ ...state, diagram }), pageId: state.pageId, otherPageId: nextPageId };
+    return [...state.past, entry].slice(-HISTORY_LIMIT);
+}
+
+/** The current side of a step that `entry` is the other side of. */
+function reverseEntry(state: EditorState, entry: HistoryEntry): HistoryEntry {
+    return { pages: getPages(state), pageId: entry.otherPageId, otherPageId: entry.pageId };
+}
+
+/**
+ * Shows the pages with one of them active. Leaving a page keeps its view and ends the selection and the edits on it.
+ * A page shown for the first time fits its content in the view.
+ */
+function showPages(pages: DiagramPage[], pageId: string): void {
+    const state = getState();
+    const page = pages.find((candidate) => candidate.id === pageId) ?? pages[0];
+
+    if (page.id === state.pageId) {
+        setState({ pages, diagram: page.diagram });
+        return;
+    }
+
+    pageViewports.set(state.pageId, state.viewport);
+    setState({
+        pages,
+        pageId: page.id,
+        diagram: page.diagram,
+        selection: EMPTY_SELECTION,
+        editingNodeId: null,
+        editingCell: null,
+        pendingTextNodeId: null,
+        linkPickSourceId: null,
+    });
+
+    const viewport = pageViewports.get(page.id);
+
+    if (viewport === undefined)
+        fitToContent();
+    else
+        setState({ viewport });
 }
 
 // Document
 
-export function loadDocument(diagram: Diagram, filePath: string | null, suggestedPath: string | null = null): void {
+export function loadDocument(
+    document: DiagramDocument,
+    filePath: string | null,
+    suggestedPath: string | null = null,
+): void {
+    const [page] = document.pages;
+    pageViewports.clear();
     setState({
-        diagram,
-        savedDiagram: suggestedPath === null ? diagram : null,
+        diagram: page.diagram,
+        pages: document.pages,
+        pageId: page.id,
+        savedPages: suggestedPath === null ? document.pages : null,
         filePath,
         suggestedPath,
         past: [],
@@ -200,20 +314,21 @@ export function loadDocument(diagram: Diagram, filePath: string | null, suggeste
 }
 
 /**
- * Shows the file's content after another program changed it. The view stays where it is, and the change is one
- * history step, so that undo brings back what the editor showed before.
+ * Shows the file's content after another program changed it. The active page and the view stay where they are, and
+ * the change is one history step, so that undo brings back what the editor showed before.
  */
-export function reloadDiagram(next: Diagram): void {
-    const { diagram, past, linkPickSourceId } = getState();
-    const hasLinkSource = next.nodes.some((node) => node.id === linkPickSourceId);
+export function reloadDocument(next: DiagramDocument): void {
+    const state = getState();
+    const page = next.pages.find((candidate) => candidate.id === state.pageId) ?? next.pages[0];
+    const hasLinkSource = page.diagram.nodes.some((node) => node.id === state.linkPickSourceId);
     setState({
-        diagram: next,
-        savedDiagram: next,
-        past: [...past, diagram].slice(-HISTORY_LIMIT),
+        savedPages: next.pages,
+        past: pushHistory(state, state.diagram, page.id),
         future: [],
-        linkPickSourceId: hasLinkSource ? linkPickSourceId : null,
+        linkPickSourceId: hasLinkSource ? state.linkPickSourceId : null,
         fileNotice: null,
     });
+    showPages(next.pages, page.id);
     pruneSelection();
 }
 
@@ -221,19 +336,19 @@ export function setFileNotice(notice: FileNotice | null): void {
     setState({ fileNotice: notice });
 }
 
-export function markSaved(diagram: Diagram, filePath: string): void {
-    setState({ savedDiagram: diagram, filePath, suggestedPath: null, fileNotice: null });
+export function markSaved(pages: DiagramPage[], filePath: string): void {
+    setState({ savedPages: pages, filePath, suggestedPath: null, fileNotice: null });
 }
 
 // History
 
 export function commitDiagram(next: Diagram): void {
-    const { diagram, past } = getState();
+    const state = getState();
 
-    if (next === diagram)
+    if (next === state.diagram)
         return;
 
-    setState({ diagram: next, past: [...past, diagram].slice(-HISTORY_LIMIT), future: [] });
+    setState({ diagram: next, past: pushHistory(state, state.diagram, state.pageId), future: [] });
 }
 
 export function beginGesture(): void {
@@ -245,17 +360,18 @@ export function updateGesture(next: Diagram): void {
 }
 
 export function endGesture(): void {
-    const { gestureBase, diagram, past } = getState();
+    const state = getState();
+    const { gestureBase } = state;
 
     if (gestureBase === null)
         return;
 
-    if (gestureBase === diagram) {
+    if (gestureBase === state.diagram) {
         setState({ gestureBase: null });
         return;
     }
 
-    setState({ gestureBase: null, past: [...past, gestureBase].slice(-HISTORY_LIMIT), future: [] });
+    setState({ gestureBase: null, past: pushHistory(state, gestureBase, state.pageId), future: [] });
 }
 
 export function cancelGesture(): void {
@@ -265,36 +381,169 @@ export function cancelGesture(): void {
         setState({ diagram: gestureBase, gestureBase: null });
 }
 
+/** Goes back one step and shows the page that the step changed. */
 export function undo(): void {
-    const { past, future, diagram, gestureBase } = getState();
+    const state = getState();
+    const { past, future, gestureBase } = state;
+    const entry = past.at(-1);
 
-    if (gestureBase !== null || past.length === 0)
+    if (gestureBase !== null || entry === undefined)
         return;
 
     setState({
-        diagram: past[past.length - 1],
         past: past.slice(0, -1),
-        future: [diagram, ...future],
+        future: [reverseEntry(state, entry), ...future],
         editingNodeId: null,
         editingCell: null,
     });
+    showPages(entry.pages, entry.pageId);
     pruneSelection();
 }
 
 export function redo(): void {
-    const { past, future, diagram, gestureBase } = getState();
+    const state = getState();
+    const { past, future, gestureBase } = state;
+    const [entry] = future;
 
-    if (gestureBase !== null || future.length === 0)
+    if (gestureBase !== null || entry === undefined)
         return;
 
     setState({
-        diagram: future[0],
-        past: [...past, diagram],
+        past: [...past, reverseEntry(state, entry)],
         future: future.slice(1),
         editingNodeId: null,
         editingCell: null,
     });
+    showPages(entry.pages, entry.pageId);
     pruneSelection();
+}
+
+// Pages
+
+/** Changes the pages as one history step. */
+function commitPages(pages: DiagramPage[], pageId: string): void {
+    const state = getState();
+    setState({ past: pushHistory(state, state.diagram, pageId), future: [] });
+    showPages(pages, pageId);
+}
+
+function getPageIndex(state: EditorState, pageId: string): number {
+    return state.pages.findIndex((page) => page.id === pageId);
+}
+
+export function switchPage(pageId: string): void {
+    const state = getState();
+
+    if (pageId !== state.pageId && state.gestureBase === null && getPageIndex(state, pageId) >= 0)
+        showPages(getPages(state), pageId);
+}
+
+/** Shows the page `step` places after the active one, if there is one. */
+export function switchPageBy(step: number): void {
+    const state = getState();
+    const page = state.pages[getPageIndex(state, state.pageId) + step];
+
+    if (page !== undefined)
+        switchPage(page.id);
+}
+
+/** Adds an empty page after the active one and shows it. */
+export function addPage(): void {
+    const state = getState();
+    const pages = getPages(state);
+    const page = createPage(getNewPageName(pages));
+    const index = getPageIndex(state, state.pageId) + 1;
+    commitPages([...pages.slice(0, index), page, ...pages.slice(index)], page.id);
+}
+
+/** Adds a copy of a page after it and shows the copy. */
+export function duplicatePage(pageId: string): void {
+    const state = getState();
+    const pages = getPages(state);
+    const index = getPageIndex(state, pageId);
+
+    if (index < 0)
+        return;
+
+    const page = createPage(`${pages[index].name} 사본`, pages[index].diagram);
+    commitPages([...pages.slice(0, index + 1), page, ...pages.slice(index + 1)], page.id);
+}
+
+/** Deletes a page, unless it is the only one. Deleting the active page shows the page that takes its place. */
+export function deletePage(pageId: string): void {
+    const state = getState();
+    const index = getPageIndex(state, pageId);
+
+    if (index < 0 || state.pages.length < 2)
+        return;
+
+    const pages = getPages(state).filter((page) => page.id !== pageId);
+    commitPages(pages, pageId === state.pageId ? pages[Math.min(index, pages.length - 1)].id : state.pageId);
+}
+
+export function renamePage(pageId: string, name: string): void {
+    const state = getState();
+    const trimmed = name.trim();
+    const page = state.pages.find((candidate) => candidate.id === pageId);
+
+    if (page === undefined || trimmed === '' || trimmed === page.name)
+        return;
+
+    const pages = getPages(state).map((entry) => entry.id === pageId ? { ...entry, name: trimmed } : entry);
+    commitPages(pages, state.pageId);
+}
+
+/** Moves a page `step` places along the tabs. */
+export function movePage(pageId: string, step: number): void {
+    const state = getState();
+    const index = getPageIndex(state, pageId);
+    const target = index + step;
+
+    if (index < 0 || target < 0 || target >= state.pages.length)
+        return;
+
+    const pages = getPages(state);
+    const [page] = pages.splice(index, 1);
+    pages.splice(target, 0, page);
+    commitPages(pages, state.pageId);
+}
+
+/**
+ * Brings a page of another file into the document. An empty active page takes it. Otherwise it becomes a new page
+ * after the active one, or with `paste` its shapes go into the middle of the view on the active page, selected.
+ */
+export function importPage(source: Pick<DiagramPage, 'name' | 'diagram'>, paste: boolean): void {
+    const state = getState();
+
+    if (isEmptyDiagram(state.diagram)) {
+        commitDiagram(source.diagram);
+        fitToContent();
+        return;
+    }
+
+    if (!paste) {
+        const pages = getPages(state);
+        const page = createPage(source.name, source.diagram);
+        const index = getPageIndex(state, state.pageId) + 1;
+        commitPages([...pages.slice(0, index), page, ...pages.slice(index)], page.id);
+        return;
+    }
+
+    const { bounds } = measureDiagram(source.diagram);
+
+    if (bounds === null)
+        return;
+
+    const center = getViewportCenter();
+    const offset = {
+        x: snapToGrid(center.x - bounds.x - bounds.width / 2),
+        y: snapToGrid(center.y - bounds.y - bounds.height / 2),
+    };
+    const { nodes, lines } = source.diagram;
+    const fragment = copyFragment(source.diagram, nodes.map((node) => node.id), lines.map((line) => line.id));
+    const result = insertFragment(state.diagram, fragment, offset);
+    commitDiagram(result.diagram);
+    setSelection({ nodeIds: result.nodeIds, lineIds: result.lineIds });
 }
 
 function pruneSelection(): void {
@@ -371,6 +620,22 @@ export function openHelp(topic: HelpTopic): void {
 
 export function closeHelp(): void {
     setState({ helpTopic: null });
+}
+
+export function openImportDialog(request: ImportRequest): void {
+    setState({ importRequest: request });
+}
+
+export function closeImportDialog(): void {
+    setState({ importRequest: null });
+}
+
+export function openExportDialog(target: ExportTarget): void {
+    setState({ exportTarget: target });
+}
+
+export function closeExportDialog(): void {
+    setState({ exportTarget: null });
 }
 
 // Viewport
@@ -956,9 +1221,15 @@ export async function openNodeLink(nodeId: string): Promise<void> {
         return;
 
     if (link.startsWith('#')) {
+        // A link goes to a box of the same page, or else to the first page that has a box with its id.
         const targetId = link.slice(1);
+        const hasTarget = (candidate: Diagram): boolean => candidate.nodes.some((node) => node.id === targetId);
+        const page = hasTarget(diagram) ? undefined : getPages(getState()).find((entry) => hasTarget(entry.diagram));
 
-        if (diagram.nodes.some((node) => node.id === targetId))
+        if (page !== undefined)
+            switchPage(page.id);
+
+        if (page !== undefined || hasTarget(diagram))
             focusNode(targetId);
         else
             await window.desktopApi.showError('연결된 상자를 찾을 수 없습니다. 삭제되었을 수 있습니다.');

@@ -13,15 +13,13 @@ import {
     type Tool,
 } from '../store/editorStore';
 import {
-    chooseDrawioFile,
-    exportDrawioDocument,
+    exportDocument,
     getDocumentName,
+    importFile,
     newDocument,
     openDocument,
     saveDocument,
-    type DrawioSource,
 } from '../store/fileActions';
-import { DrawioImportDialog } from './DrawioImportDialog';
 import { IconButton } from './IconButton';
 import { RecentFilesMenu } from './RecentFilesMenu';
 import {
@@ -65,7 +63,6 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
 ];
 
 export function TopBar() {
-    const [source, setSource] = useState<DrawioSource | null>(null);
     const filePath = useEditorStore((state) => state.filePath);
     const suggestedPath = useEditorStore((state) => state.suggestedPath);
     const hasChanges = useEditorStore(isDirty);
@@ -77,18 +74,28 @@ export function TopBar() {
 
     const fileNotice = useEditorStore((state) => state.fileNotice?.kind ?? null);
     const status = getStatus(filePath, hasChanges, fileNotice);
-    const fileItems: MenuItems = [
-        ...FILE_MENU_ITEMS,
-        null,
-        { label: 'draw.io 파일 가져오기...', action: async () => setSource(await chooseDrawioFile()) },
-        { label: 'draw.io 형식으로 내보내기...', action: exportDrawioDocument },
-    ];
 
     return (
         <header className="top-bar">
             <div className="top-bar-start">
                 <nav className="menu-bar">
-                    <MenuButton label="파일" items={fileItems} showRecentFiles />
+                    <MenuButton label="파일" items={FILE_MENU_ITEMS} showRecentFiles />
+                    <button
+                        type="button"
+                        className="menu-button"
+                        title=".ttd 또는 .drawio 파일의 페이지를 이 문서로 불러옵니다."
+                        onClick={() => void importFile()}
+                    >
+                        불러오기
+                    </button>
+                    <button
+                        type="button"
+                        className="menu-button"
+                        title="PNG, PDF, SVG 이미지나 draw.io 파일로 내보냅니다. 저장 창의 파일 형식에서 고릅니다."
+                        onClick={() => void exportDocument()}
+                    >
+                        내보내기
+                    </button>
                     <MenuButton label="도움말" items={HELP_MENU_ITEMS} />
                 </nav>
                 <div className="document-title">
@@ -118,7 +125,6 @@ export function TopBar() {
                     <RightPanelIcon />
                 </IconButton>
             </div>
-            {source && <DrawioImportDialog source={source} onClose={() => setSource(null)} />}
         </header>
     );
 }

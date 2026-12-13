@@ -1,14 +1,39 @@
-import type { OpenFileSource } from '../../../shared/desktopApi';
-import { FILE_EXTENSION, hasDiagramExtension } from '../../../shared/diagramFile';
+import type { ExportFormat, ExportPage, ExportTarget, OpenFileSource } from '../../../shared/desktopApi';
+import { FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../../../shared/diagramFile';
+import { drawDiagram, toPdfSvg, toPng } from '../canvas/imageExport';
 import { isTypingTarget } from '../dom';
-import { createEmptyDiagram } from '../model/diagram';
 import { exportDrawio } from '../model/drawio/exportDrawio';
-import { readDrawioPages, type DrawioPage } from '../model/drawio/xml';
-import { parseDiagram, serializeDiagram } from '../model/fileFormat';
-import type { Diagram } from '../model/types';
-import { isDirty, loadDocument, markSaved, setFileNotice, useEditorStore } from './editorStore';
+import { readDrawioPages } from '../model/drawio/xml';
+import { parseDocument, serializeDocument } from '../model/fileFormat';
+import { createDocument } from '../model/pages';
+import type { DiagramDocument, DiagramPage } from '../model/types';
+import {
+    getActivePage,
+    getPages,
+    isDirty,
+    loadDocument,
+    markSaved,
+    openExportDialog,
+    openImportDialog,
+    setFileNotice,
+    useEditorStore,
+    type ImportSource,
+} from './editorStore';
 
 export const UNTITLED_DOCUMENT_NAME = '제목 없는 다이어그램';
+
+export const EXPORT_FORMAT_LABELS: Record<ExportFormat, string> = {
+    png: 'PNG 이미지',
+    pdf: 'PDF 문서',
+    svg: 'SVG 이미지',
+    drawio: 'draw.io 파일',
+};
+
+/** Pages that an image export takes: the active page, or every page with something on it. */
+export type ExportScope = 'page' | 'all';
+
+/** Format chosen in the last export, which the next save dialog selects at first. */
+let lastExportFormat: ExportFormat = 'png';
 
 let pendingSave: Promise<boolean> | null = null;
 
@@ -24,63 +49,146 @@ export async function newDocument(): Promise<void> {
     if (!(await settleUnsavedChanges()))
         return;
 
-    loadDocument(createEmptyDiagram(), null);
+    loadDocument(createDocument(), null);
     window.desktopApi.closeFile();
 }
 
+/**
+ * Opens a Twin Turbo document, or shows the import dialog for a draw.io file. Unsaved changes are settled once the
+ * file is chosen and read, and for a draw.io file once its import is confirmed.
+ */
 export async function openDocument(source: OpenFileSource = 'dialog'): Promise<void> {
-    if (!(await settleUnsavedChanges()))
-        return;
+    commitActiveField();
+    let isDrawio = false;
 
     try {
         const opened = await window.desktopApi.openFile(source);
 
-        if (opened !== null) {
-            loadDocument(parseDiagram(opened.content), opened.path);
-            window.desktopApi.confirmOpened(opened.path);
+        if (opened === null)
+            return;
+
+        isDrawio = hasDrawioExtension(opened.path);
+
+        if (isDrawio) {
+            openImportDialog({ mode: 'open', source: readImportSource(opened.path, opened.content) });
+            return;
         }
+
+        const document = parseDocument(opened.content);
+
+        if (!(await settleUnsavedChanges()))
+            return;
+
+        loadDocument(document, opened.path);
+        window.desktopApi.confirmOpened(opened.path);
     } catch (error) {
-        await reportError('파일을 열 수 없습니다.', error);
+        await reportError(isDrawio ? 'draw.io 파일을 열 수 없습니다.' : '파일을 열 수 없습니다.', error);
     }
 }
 
-export interface DrawioSource {
-    path: string;
-    pages: DrawioPage[];
-}
-
-export async function chooseDrawioFile(): Promise<DrawioSource | null> {
-    commitActiveField();
-
-    try {
-        const file = await window.desktopApi.importDrawioFile();
-        return file && { path: file.path, pages: readDrawioPages(file.content) };
-    } catch (error) {
-        await reportError('draw.io 파일을 가져올 수 없습니다.', error);
-        return null;
-    }
-}
-
-export async function importDrawioDocument(diagram: Diagram, sourcePath: string): Promise<boolean> {
+export async function importDrawioDocument(document: DiagramDocument, sourcePath: string): Promise<boolean> {
     if (!(await settleUnsavedChanges()))
         return false;
 
-    loadDocument(diagram, null, sourcePath.replace(/\.drawio$/i, FILE_EXTENSION));
+    loadDocument(document, null, sourcePath.replace(/\.drawio$/i, FILE_EXTENSION));
     window.desktopApi.closeFile();
     return true;
 }
 
-export async function exportDrawioDocument(): Promise<void> {
+/**
+ * Asks for a Twin Turbo document or a draw.io file and shows its pages in the import dialog, which brings one of them
+ * into the document.
+ */
+export async function importFile(): Promise<void> {
     commitActiveField();
-    const { diagram, filePath, suggestedPath } = useEditorStore.getState();
-    const name = getDocumentName(filePath ?? suggestedPath);
-    const destination = filePath ? filePath.slice(0, -FILE_EXTENSION.length) : name + (suggestedPath ? ' 사본' : '');
 
     try {
-        await window.desktopApi.exportDrawioFile(exportDrawio(diagram, name), destination + '.drawio');
+        const file = await window.desktopApi.chooseImportFile();
+
+        if (file !== null)
+            openImportDialog({ mode: 'import', source: readImportSource(file.path, file.content) });
     } catch (error) {
-        await reportError('draw.io 파일을 내보낼 수 없습니다.', error);
+        await reportError('파일을 불러올 수 없습니다.', error);
     }
+}
+
+function readImportSource(path: string, content: string): ImportSource {
+    return hasDrawioExtension(path)
+        ? { kind: 'drawio', path, pages: readDrawioPages(content) }
+        : { kind: 'ttd', path, document: parseDocument(content) };
+}
+
+/**
+ * Writes a copy of the document in another format, chosen by the file type in the save dialog. The document keeps its
+ * file and its unsaved state. A draw.io file takes every page. An image of a document with several pages then asks
+ * whether to take the active page or all.
+ */
+export async function exportDocument(): Promise<void> {
+    commitActiveField();
+    const { filePath, suggestedPath, pages } = useEditorStore.getState();
+    const path = filePath ?? suggestedPath;
+    const format = lastExportFormat;
+    // A draw.io copy of an imported draw.io file must not replace that file.
+    const suffix = format === 'drawio' && filePath === null && suggestedPath !== null ? ' 사본' : '';
+    const base = path !== null && hasDiagramExtension(path)
+        ? path.slice(0, -FILE_EXTENSION.length)
+        : getDocumentName(path);
+    let target: ExportTarget | null;
+
+    try {
+        target = await window.desktopApi.chooseExportFile(`${base}${suffix}.${format}`, format);
+    } catch (error) {
+        await reportError('파일을 내보낼 수 없습니다.', error);
+        return;
+    }
+
+    if (target === null)
+        return;
+
+    lastExportFormat = target.format;
+
+    if (target.format !== 'drawio' && pages.length > 1)
+        openExportDialog(target);
+    else
+        await writeExport(target.format, 'page');
+}
+
+/** Writes the export to the file chosen in the save dialog. */
+export async function writeExport(format: ExportFormat, scope: ExportScope): Promise<void> {
+    const state = useEditorStore.getState();
+    const pages = format === 'drawio' || scope === 'all' ? getPages(state) : [getActivePage(state)];
+
+    try {
+        await window.desktopApi.exportFile({ format, pages: await createExport(format, pages) });
+    } catch (error) {
+        await reportError('파일을 내보낼 수 없습니다.', error);
+    }
+}
+
+async function createExport(format: ExportFormat, pages: DiagramPage[]): Promise<ExportPage[]> {
+    if (format === 'drawio')
+        return [{ name: '', content: exportDrawio(pages) }];
+
+    const images = pages.flatMap((page) => {
+        const image = drawDiagram(page.diagram);
+        return image === null ? [] : [{ name: page.name, image }];
+    });
+
+    if (images.length === 0)
+        throw new Error(pages.length > 1 ? '어느 페이지에도 상자나 선이 없습니다.' : '그림에 상자나 선이 없습니다.');
+
+    return Promise.all(images.map(async ({ name, image }) => {
+        switch (format) {
+            case 'png':
+                return { name, content: await toPng(image) };
+
+            case 'pdf':
+                return { name, content: toPdfSvg(image) };
+
+            case 'svg':
+                return { name, content: image.toSvg() };
+        }
+    }));
 }
 
 /** Saves the document, asking for a path when it has none or when `asNewFile` is set. */
@@ -150,7 +258,9 @@ async function writeDocument(options: WriteOptions): Promise<boolean> {
 }
 
 async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Promise<boolean> {
-    const { diagram, filePath, suggestedPath } = useEditorStore.getState();
+    const state = useEditorStore.getState();
+    const { filePath, suggestedPath } = state;
+    const pages = getPages(state);
 
     if (isAuto && filePath === null)
         return false;
@@ -158,14 +268,14 @@ async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Pro
     try {
         const result = await window.desktopApi.saveFile({
             path: asNewFile ? null : filePath,
-            content: serializeDiagram(diagram),
+            content: serializeDocument({ pages }),
             suggestedPath: filePath ?? suggestedPath ?? `${UNTITLED_DOCUMENT_NAME}${FILE_EXTENSION}`,
             overwrite,
         });
 
         switch (result.status) {
             case 'saved':
-                markSaved(diagram, result.path);
+                markSaved(pages, result.path);
                 return true;
 
             case 'conflict':

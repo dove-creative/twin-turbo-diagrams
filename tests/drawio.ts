@@ -1,6 +1,9 @@
 import resources from '../guidelines/blackthunder-conventions/conventions/resources/resources.drawio?raw';
 import classSample from '../samples/class.ttd?raw';
 import ttcSample from '../samples/ttc.ttd?raw';
+import type { DesktopApi, ExportFormat, ExportRequest, OpenedFile } from '../src/shared/desktopApi';
+import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
+import { FONT_FAMILY, FONT_SIZE } from '../src/renderer/src/model/constants';
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
 import {
     buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment, moveItems, removeItems,
@@ -8,7 +11,8 @@ import {
 import { exportDrawio } from '../src/renderer/src/model/drawio/exportDrawio';
 import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
 import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio/xml';
-import { parseDiagram, serializeDiagram } from '../src/renderer/src/model/fileFormat';
+import { parseDocument, serializeDocument } from '../src/renderer/src/model/fileFormat';
+import { createDocument, createPage } from '../src/renderer/src/model/pages';
 import { growContainers } from '../src/renderer/src/model/containment';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
 import {
@@ -24,16 +28,18 @@ import {
 } from '../src/renderer/src/model/gridEditing';
 import { getSideAnchor, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
-    Diagram, DiagramLine, DiagramNode, LineSide, NodeType, Point, TextRun, TextStyle,
+    Diagram, DiagramDocument, DiagramLine, DiagramNode, LineSide, NodeType, Point, TextRun, TextStyle,
 } from '../src/renderer/src/model/types';
 import {
-    commitDiagram, commitNodeText, deleteSelection, getTargetCells, isDirty, loadDocument, mergeSelectedCells, redo,
-    selectCells, setLineSpacing, setNodeFill, setSelection, setTextAlign, setTextColor, setVerticalAlign, toggleStyle,
-    undo, useEditorStore,
+    addPage, closeExportDialog, closeImportDialog, commitDiagram, commitNodeText, deletePage, deleteSelection,
+    duplicatePage, getPages, getTargetCells, importPage, isDirty, loadDocument, markSaved, mergeSelectedCells,
+    movePage, openNodeLink, redo, renamePage, selectCells, setLineSpacing, setNodeFill, setSelection, setTextAlign,
+    setTextColor, setVerticalAlign, switchPage, switchPageBy, toggleStyle, undo, useEditorStore,
 } from '../src/renderer/src/store/editorStore';
 import {
-    autoSaveDocument, exportDrawioDocument, importDrawioDocument, saveDocument,
+    autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, saveDocument, writeExport,
 } from '../src/renderer/src/store/fileActions';
+import '../src/renderer/src/styles.css';
 
 const tests = new Map<string, () => Promise<void>>();
 const IMPORT = { mergeTouching: true, recoverTtc: false };
@@ -44,12 +50,44 @@ function check(ok: unknown, message: string): asserts ok {
         throw new Error(message);
 }
 
+/** A document of one page with a fixed id, so that its saved text stays the same. */
+function toDocument(diagram: Diagram): DiagramDocument {
+    return { pages: [{ id: 'page', name: '페이지 1', diagram }] };
+}
+
+function parseDiagram(text: string): Diagram {
+    return parseDocument(text).pages[0].diagram;
+}
+
+function serializeDiagram(diagram: Diagram): string {
+    return serializeDocument(toDocument(diagram));
+}
+
+/**
+ * Stubs the export dialogs. Each save dialog answers with the next format of `choices`, where `null` cancels, and
+ * `asked` records the format and path that it suggested.
+ */
+function stubExports(choices: (ExportFormat | null)[], errors: string[] = []) {
+    const asked: string[] = [];
+    const requests: ExportRequest[] = [];
+    const api: Partial<DesktopApi> = {
+        chooseExportFile: async (suggestedPath, format) => {
+            asked.push(`${format} ${suggestedPath}`);
+            const chosen = choices.shift() ?? null;
+            return chosen === null ? null : { format: chosen, path: `C:/out/export.${chosen}` };
+        },
+        exportFile: async (request) => { requests.push(request); },
+        showError: async (message) => { errors.push(message); },
+    };
+    return { api, asked, requests };
+}
+
 async function read(text: string, index = 0) {
     return readPageModel(readDrawioPages(text)[index]);
 }
 
 async function roundTrip(diagram: Diagram) {
-    const model = await read(exportDrawio(diagram, '한글 & <테스트>'));
+    const model = await read(exportDrawio([{ name: '한글 & <테스트>', diagram }]));
     const result = importDrawio(model, IMPORT);
     const expected = serializeDiagram(diagram);
     const actual = serializeDiagram(result.diagram);
@@ -284,7 +322,7 @@ tests.set('Page-free TTD samples, fitted size, origin and complete model round t
         const model = await roundTrip(diagram);
         check(model.getAttribute('pageWidth') === String(width), 'width');
         check(model.getAttribute('pageHeight') === String(height), 'height');
-        check(!diagram.page && !serializeDiagram(diagram).includes('"page"'), 'paper added to TTD');
+        check(!diagram.paper && !serializeDiagram(diagram).includes('"paper"'), 'paper added to TTD');
     }
 
     const model = await roundTrip(createEmptyDiagram());
@@ -296,11 +334,11 @@ tests.set('Page selection, Rack and TTC defaults, optional TTC restoration, labe
     check(pages.map((page) => page.name).join(',') === 'Rack,TTC', 'page names');
     const rack = importDrawio(await readPageModel(pages[0]), IMPORT).diagram;
     check(rack.nodes.length === 3 && rack.lines.length === 2, 'Rack content');
-    check(rack.page?.width === 500 && rack.page.height === 300, 'Rack size');
+    check(rack.paper?.width === 500 && rack.paper.height === 300, 'Rack size');
     await roundTrip(rack);
     const model = await readPageModel(pages[1]);
     const { diagram, changes } = importDrawio(model, IMPORT);
-    check(diagram.page?.width === 1000 && diagram.page.height === 2000, 'TTC size');
+    check(diagram.paper?.width === 1000 && diagram.paper.height === 2000, 'TTC size');
     const flat = importDrawio(model, { mergeTouching: false, recoverTtc: false }).diagram;
     check(flat.nodes.length === 100 && flat.nodes.every((node) => node.parentId === null), 'flat cells');
     check(diagram.nodes.length === 69 && changes.get('붙어 있는 상자를 한 상자의 칸으로 합칩니다.') === 31, 'merged');
@@ -343,25 +381,25 @@ tests.set('Negative coordinates, free ends, all markers, Unicode, multiline memo
 
 tests.set('Paper survives edits, TTD save, undo, redo and content outside page bounds', async () => {
     const diagram = parseDiagram(ttcSample);
-    diagram.page = { width: 100, height: 200, scale: 0.5, visible: false };
+    diagram.paper = { width: 100, height: 200, scale: 0.5, visible: false };
     const moved = moveItems(diagram, ['request'], [], -800, 2000);
     const inserted = insertFragment(moved, { nodes: [moved.nodes[0]], lines: [] }, { x: 5, y: 5 });
     const removed = removeItems(inserted.diagram, inserted.nodeIds, []);
-    check(removed.page === diagram.page, 'metadata lost during edit');
-    loadDocument(diagram, 'sample.ttd');
+    check(removed.paper === diagram.paper, 'metadata lost during edit');
+    loadDocument(toDocument(diagram), 'sample.ttd');
     commitDiagram(removed);
     undo();
     check(useEditorStore.getState().diagram === diagram, 'undo');
     redo();
     const saved = parseDiagram(serializeDiagram(useEditorStore.getState().diagram));
-    check(saved.page?.scale === 0.5 && !saved.page.visible, 'scale and visibility');
+    check(saved.paper?.scale === 0.5 && !saved.paper.visible, 'scale and visibility');
     const model = await roundTrip(saved);
     check(model.getAttribute('pageWidth') === '100', 'size changed');
     check(model.querySelector('[id="request"] mxGeometry')?.getAttribute('x') === '-760', 'position changed');
 });
 
 tests.set('Compressed page and draw.io edits to geometry, text, hierarchy and connections', async () => {
-    const model = await read(exportDrawio(parseDiagram(ttcSample), 'test'));
+    const model = await read(exportDrawio([{ name: 'test', diagram: parseDiagram(ttcSample) }]));
     const node = model.querySelector('[id="request"]')!;
     node.setAttribute('label', '수정');
     const geometry = node.querySelector('mxGeometry')!;
@@ -477,14 +515,14 @@ tests.set('TTC restoration nests boxes drawn inside another body', async () => {
 });
 
 tests.set('Page settings explicitly edited in draw.io survive a TTD save', async () => {
-    const model = await read(exportDrawio(parseDiagram(classSample), 'changed paper'));
+    const model = await read(exportDrawio([{ name: 'changed paper', diagram: parseDiagram(classSample) }]));
     model.setAttribute('pageWidth', '1250');
     model.setAttribute('pageHeight', '625');
     model.setAttribute('pageScale', '2');
     model.setAttribute('page', '0');
     const saved = parseDiagram(serializeDiagram(importDrawio(model, IMPORT).diagram));
-    check(saved.page?.width === 1250 && saved.page.height === 625, 'edited paper');
-    check(saved.page.scale === 2 && !saved.page.visible, 'edited scale');
+    check(saved.paper?.width === 1250 && saved.paper.height === 625, 'edited paper');
+    check(saved.paper.scale === 2 && !saved.paper.visible, 'edited scale');
     await roundTrip(saved);
 });
 
@@ -510,18 +548,18 @@ tests.set('Invalid XML, compressed data, cyclic parents, duplicate IDs and unsup
     const xml = wrap('<mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="ellipse;"/>');
     const result = importDrawio(await read(xml), IMPORT);
     check(result.changes.size && result.diagram.nodes[0].type === 'box', 'ellipse conversion');
-    check(!result.diagram.page, 'unspecified paper');
+    check(!result.diagram.paper, 'unspecified paper');
 });
 
 tests.set('Import cancellation, dirty state, standalone export, no autosave and first TTD save', async () => {
     let closed = false;
     let saved = '';
-    let exported = '';
     let discard = false;
+    const exports = stubExports(['drawio']);
     window.desktopApi = {
+        ...exports.api,
         askUnsavedChanges: async () => discard ? 'discard' : 'cancel',
         closeFile: () => { closed = true; },
-        exportDrawioFile: async (text) => { exported = text; },
         saveFile: async ({ suggestedPath }) => {
             saved = suggestedPath;
             return { status: 'saved', path: saved };
@@ -529,18 +567,19 @@ tests.set('Import cancellation, dirty state, standalone export, no autosave and 
     } as Partial<Window['desktopApi']> as Window['desktopApi'];
 
     const before = createEmptyDiagram();
-    loadDocument(before, null);
+    loadDocument(toDocument(before), null);
     commitDiagram(parseDiagram(classSample));
     const get = useEditorStore.getState;
     const current = get();
     const next = parseDiagram(ttcSample);
-    check(!await importDrawioDocument(next, 'drawing.drawio') && get() === current && !closed, 'cancel');
+    check(!await importDrawioDocument(toDocument(next), 'drawing.drawio') && get() === current && !closed, 'cancel');
     discard = true;
-    check(await importDrawioDocument(next, 'drawing.drawio') && closed, 'import');
+    check(await importDrawioDocument(toDocument(next), 'drawing.drawio') && closed, 'import');
     check(!get().filePath && isDirty(get()) && !get().past.length, 'new unsaved file');
     check(!await autoSaveDocument() && !saved, 'auto save');
     const imported = get();
-    await exportDrawioDocument();
+    await exportDocument();
+    const exported = String(exports.requests[0]?.pages[0].content);
     check(exported.includes('<mxfile') && get() === imported, 'standalone export');
     check(await saveDocument() && String(saved) === 'drawing.ttd' && !isDirty(get()), 'first save');
 });
@@ -579,10 +618,10 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 3') && !text.includes('titled-box'), 'saved as version 3');
+    check(text.includes('"version": 4') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
-    check(serializeDiagram(parseDiagram(text)) === text, 'version 3 round trip');
+    check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
 });
 
 tests.set('Cells keep their children as columns are added, moved and removed', async () => {
@@ -734,7 +773,7 @@ tests.set('Selected cells take styles, fills, deletion and merging', async () =>
     let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 0 }, null), id: 'g' }], lines: [] };
     diagram = insertGridLine(insertGridLine(diagram, 'g', 'column', 1), 'g', 'row', 1);
     diagram = updateCells(diagram, ['g'], { text: 'x' }, { row: 1, column: 0, rowEnd: 2, columnEnd: 2 });
-    loadDocument(diagram, null);
+    loadDocument(toDocument(diagram), null);
     selectCells('g', { row: 1, column: 0 }, { row: 1, column: 1 });
     toggleStyle('bold');
     const range = { row: 1, column: 0, rowEnd: 2, columnEnd: 2 };
@@ -1018,7 +1057,7 @@ tests.set('Text styles apply to whole cells, merged cells keep pieces, and text 
     const merged = mergeGridCells(diagram, 'g', { row: 0, column: 0, rowEnd: 1, columnEnd: 2 }).nodes[0].cells[0];
     check(formatRuns(merged) === ':A[b]|a/[]|B[i]', formatRuns(merged));
 
-    loadDocument(diagram, null);
+    loadDocument(toDocument(diagram), null);
     selectCells('g', { row: 0, column: 0 });
     toggleStyle('italic');
     setTextAlign('right');
@@ -1119,7 +1158,7 @@ tests.set('Text colors, vertical alignment and line spacing apply to the selecti
     const text = { ...createNode('text', { x: 0, y: 0 }, null), id: 't' };
     let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 100 }, null), id: 'g' }, text], lines: [] };
     diagram = insertGridLine(diagram, 'g', 'column', 1);
-    loadDocument(diagram, null);
+    loadDocument(toDocument(diagram), null);
 
     selectCells('g', { row: 0, column: 1 });
     setTextColor(RED);
@@ -1146,6 +1185,391 @@ tests.set('Text colors, vertical alignment and line spacing apply to the selecti
     check(grown.height > height && grown.height === measureTextNode(grown.cells[0]).height, 'text node grows');
     undo();
     check(useEditorStore.getState().diagram.nodes[1].height === height, 'undo spacing');
+});
+
+/** A box, a titled box with a filled title and wrapped body, a dashed text node, an overflowing box and a line. */
+function imageDiagram(): Diagram {
+    const alpha = box('a', 0, 0);
+    alpha.cells = [{ ...alpha.cells[0], text: 'Alpha' }];
+    const card = box('b', 300, 0, 'titled-box');
+    card.cells = [
+        { ...card.cells[0], text: 'Title', fill: '#dae8fc' },
+        withTextRuns({ ...card.cells[1], align: 'left', verticalAlign: 'top' }, [
+            piece('Bold', 'b'),
+            piece(' words wrap across lines inside the body', '', '#dc2626'),
+        ]),
+    ];
+    const note = { ...createNode('text', { x: 0, y: 200 }, null), id: 't', width: 120, height: 48 };
+    note.cells = [{ ...note.cells[0], text: 'left\nlines', dashed: true }];
+    const full = box('c', 0, 300);
+    full.cells = [{ ...full.cells[0], text: '1\n2\n3\n4\n5' }];
+    const line = { ...link('l', 'a', 'right', 'b', 'left'), dashed: true };
+    return { ...createEmptyDiagram(), nodes: [alpha, card, note, full], lines: [line] };
+}
+
+function readSvg(svg: string): Document {
+    const image = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    check(!image.querySelector('parsererror'), 'SVG parses');
+    return image;
+}
+
+function textWidth(text: string, bold = false): number {
+    const context = document.createElement('canvas').getContext('2d')!;
+    context.font = `${bold ? 700 : 400} ${FONT_SIZE}px ${FONT_FAMILY}`;
+    return context.measureText(text).width;
+}
+
+tests.set('Images draw boxes, cells, wrapped text and lines as SVG', async () => {
+    const image = drawDiagram(imageDiagram())!;
+    check(image.width === 460 && image.height === 380, `size ${image.width} x ${image.height}`);
+    check(drawDiagram(createEmptyDiagram()) === null, 'nothing to draw');
+
+    const svg = readSvg(image.toSvg());
+    const root = svg.documentElement;
+    check(root.getAttribute('viewBox') === '-20 -20 460 380' && root.getAttribute('width') === '460', 'view box');
+    check(readSvg(image.toSvg(2)).documentElement.getAttribute('height') === '760', 'scaled size');
+
+    const texts = Array.from(svg.querySelectorAll('text'));
+    const find = (text: string) => texts.find((element) => element.textContent === text)!;
+    const x = (element: Element) => Number(element.getAttribute('x'));
+    const y = (element: Element) => Number(element.getAttribute('y'));
+
+    const alpha = find('Alpha');
+    check(Math.abs(x(alpha) + textWidth('Alpha') / 2 - 60) < 1 && y(alpha) > 20 && y(alpha) < 34, 'centered box text');
+    const title = find('Title');
+    check(Math.abs(x(title) + textWidth('Title') / 2 - 360) < 1 && y(title) < 30, 'centered title');
+    check(svg.querySelector('rect[fill="#dae8fc"][x="301"][y="1"][width="118"][height="29"]'), 'title fill');
+    check(svg.querySelector('line[x1="300"][y1="29.5"][x2="420"][y2="29.5"]'), 'title border');
+
+    const body = texts.slice(texts.indexOf(title) + 1, texts.indexOf(title) + 8)
+        .filter((element) => element.getAttribute('fill') === '#dc2626' || element.textContent === 'Bold');
+    const rows = new Map<number, string>();
+    body.forEach((element) => rows.set(y(element), (rows.get(y(element)) ?? '') + element.textContent));
+    const joined = [...rows.values()].join(' ');
+    check(joined === 'Bold words wrap across lines inside the body', [...rows.values()].join('|'));
+    check(rows.size >= 3 && Math.min(...rows.keys()) < 50, 'wrapped from the top');
+    check(body[0].getAttribute('font-weight') === '700' && Math.abs(x(body[0]) - 305) < 0.5, 'bold, left aligned');
+    check(body.filter((element) => x(element) < 306).length === rows.size, 'every row starts at the left');
+
+    const left = find('left');
+    const lines = find('lines');
+    check(Math.abs(x(left) - 5) < 0.5 && Math.abs(x(lines) - 5) < 0.5 && y(lines) - y(left) > 15, 'text node');
+    check(svg.querySelector('rect[stroke-dasharray="3 3"][x="0.5"][y="200.5"]'), 'dashed text node');
+
+    const clipped = svg.querySelector('g[clip-path]')!;
+    check(clipped && Array.from(clipped.querySelectorAll('text'), (element) => element.textContent).join() === '1,2,3',
+        'overflowing text clips');
+    check(!find('4') && svg.querySelector(`clipPath${clipped.getAttribute('clip-path')!.slice(4, -1)}`), 'clip path');
+
+    check(svg.querySelectorAll('polyline[stroke-dasharray="6 4"]').length === 1, 'dashed line');
+    check(svg.querySelectorAll('path[fill="none"][transform]').length === 1, 'open arrow');
+});
+
+tests.set('PNG images are twice the size of the diagram and show its ink on white', async () => {
+    const image = drawDiagram(imageDiagram())!;
+    const png = await toPng(image);
+    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    check(view.getUint32(0) === 0x89504e47, 'PNG signature');
+    check(view.getUint32(16) === image.width * 2 && view.getUint32(20) === image.height * 2, 'size');
+
+    const bitmap = await createImageBitmap(new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    context.drawImage(bitmap, 0, 0);
+    const pixel = (left: number, top: number) => Array.from(context.getImageData(left, top, 1, 1).data).join();
+    check(pixel(0, 0) === '255,255,255,255', 'white background');
+    // The middle of the body text, 2 x (300 + 20 + 30) down and 2 x (300 + 20) across, holds red letters.
+    const body = context.getImageData(2 * 320, 2 * 50, 2 * 110, 2 * 60).data;
+    let red = 0;
+
+    for (let index = 0; index < body.length; index += 4)
+        red += Number(body[index] > 150 && body[index + 1] < 120 && body[index + 2] < 120);
+
+    check(red > 100, `red text pixels ${red}`);
+});
+
+tests.set('Exports take the format of the chosen file type and suggest the last one next to the document', async () => {
+    const errors: string[] = [];
+    const { api, asked, requests } = stubExports(['png', 'png', 'pdf', 'svg', 'drawio', null, 'drawio', 'svg'], errors);
+    window.desktopApi = api as DesktopApi;
+
+    loadDocument(toDocument(createEmptyDiagram()), 'C:/work/plan.ttd');
+    await exportDocument();
+    check(!requests.length && errors.length === 1 && errors[0].includes('상자나 선이 없습니다'), 'nothing to export');
+
+    loadDocument(toDocument(imageDiagram()), 'C:/work/plan.ttd');
+    const state = useEditorStore.getState();
+
+    for (let count = 0; count < 4; count++)
+        await exportDocument();
+
+    const suggested = 'png C:/work/plan.png,png C:/work/plan.png,pdf C:/work/plan.pdf,svg C:/work/plan.svg';
+    check(asked.slice(1).join() === suggested, 'suggested paths');
+    check(requests.map((request) => request.format).join() === 'png,pdf,svg,drawio', 'chosen formats');
+    check(requests.every((request) => request.pages.length === 1), 'one page');
+    const contents = requests.map((request) => request.pages[0].content);
+    check(contents[0] instanceof Uint8Array && contents.slice(1).every((content) => typeof content === 'string'),
+        'contents');
+    // The main process reads the PDF page size from the start of the SVG text.
+    const size = /^<svg [^>]*?width="([\d.]+)" height="([\d.]+)"/.exec(contents[1] as string);
+    check(size && size[1] === '460' && size[2] === '380', 'PDF page size');
+    check(String(contents[3]).includes('<mxfile') && useEditorStore.getState() === state, 'unchanged');
+
+    await exportDocument();
+    check(requests.length === 4 && errors.length === 1, 'canceled');
+
+    loadDocument(toDocument(imageDiagram()), null, 'C:/work/drawing.ttd');
+    await exportDocument();
+    await exportDocument();
+    check(asked[6] === 'drawio C:/work/drawing 사본.drawio', 'copy of an imported file');
+    check(requests[5].format === 'svg' && errors.length === 1, 'image of an imported file');
+});
+
+tests.set('Open shows draw.io files in the import dialog and settles changes once a document is read', async () => {
+    const questions: boolean[] = [];
+    let confirmed = '';
+    let file: OpenedFile | null = null;
+    window.desktopApi = {
+        openFile: async () => file,
+        askUnsavedChanges: async (isConflict) => {
+            questions.push(isConflict);
+            return 'cancel';
+        },
+        confirmOpened: (path) => { confirmed = path; },
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+
+    loadDocument(toDocument(createEmptyDiagram()), null);
+    commitDiagram(parseDiagram(classSample));
+    const { diagram } = useEditorStore.getState();
+    await openDocument();
+    check(!questions.length && useEditorStore.getState().diagram === diagram, 'no file chosen');
+
+    const content = exportDrawio([{ name: 'TTC', diagram: parseDiagram(ttcSample) }]);
+    file = { path: 'C:/work/drawing.drawio', content };
+    await openDocument();
+    const request = useEditorStore.getState().importRequest;
+    check(!questions.length && request?.mode === 'open' && request.source.path === file.path, 'import dialog');
+    check(request.source.kind === 'drawio' && request.source.pages.length === 1, 'pages to import');
+    check(useEditorStore.getState().diagram === diagram, 'document kept until the import');
+    closeImportDialog();
+
+    file = { path: 'C:/work/plan.ttd', content: ttcSample };
+    await openDocument();
+    check(questions.length === 1 && !confirmed, 'asked once and not opened');
+    check(useEditorStore.getState().diagram === diagram, 'kept after canceling');
+});
+
+tests.set('Pages save in order with their names and paper, and older files open as one page', async () => {
+    const paper = { width: 500, height: 300, scale: 1, visible: true };
+    const document: DiagramDocument = {
+        pages: [
+            { id: 'p1', name: '클래스', diagram: parseDiagram(classSample) },
+            { id: 'p2', name: 'TTC & "구성"', diagram: { ...parseDiagram(ttcSample), paper } },
+            { id: 'p3', name: '빈 페이지', diagram: createEmptyDiagram() },
+        ],
+    };
+    const text = serializeDocument(document);
+    const file = JSON.parse(text);
+    check(file.version === 4 && file.pages.length === 3 && !('nodes' in file), 'version 4 with pages');
+    const read = parseDocument(text);
+    check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
+    check(read.pages.every((page, i) => serializeDiagram(page.diagram) === serializeDiagram(document.pages[i].diagram)),
+        'page content');
+    check(read.pages[1].diagram.paper?.width === 500 && !read.pages[0].diagram.paper, 'paper of each page');
+    check(serializeDocument(read) === text, 'round trip');
+
+    const old = parseDocument(JSON.stringify({
+        format: 'twin-turbo-diagrams', version: 3, page: { width: 100, height: 200, scale: 1 }, nodes: [], lines: [],
+    }));
+    check(old.pages.length === 1 && old.pages[0].name === '페이지 1', 'one page from version 3');
+    check(old.pages[0].diagram.paper?.height === 200, 'paper from version 3');
+
+    const repaired = parseDocument(text.replace('"id": "p2"', '"id": "p1"').replace('"name": "빈 페이지"', '"name": " "'));
+    check(new Set(repaired.pages.map((page) => page.id)).size === 3, 'repeated page id replaced');
+    check(repaired.pages[2].name === '페이지 3', 'blank page name');
+
+    let error = '';
+
+    try {
+        parseDocument(JSON.stringify({ format: 'twin-turbo-diagrams', version: 4, pages: [] }));
+    } catch (reason) {
+        error = String(reason);
+    }
+
+    check(error.includes('페이지가 없는 파일'), 'no pages');
+});
+
+tests.set('Page commands are undoable, undo goes to the page of the change, and saving keeps every page', async () => {
+    let saved = '';
+    window.desktopApi = {
+        saveFile: async ({ content }) => {
+            saved = content;
+            return { status: 'saved', path: 'C:/work/pages.ttd' };
+        },
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+
+    const classDiagram = parseDiagram(classSample);
+    const ttcDiagram = parseDiagram(ttcSample);
+    loadDocument(toDocument(classDiagram), 'C:/work/pages.ttd');
+    const get = useEditorStore.getState;
+    const first = get().pageId;
+    deletePage(first);
+    check(get().pages.length === 1 && !isDirty(get()), 'the last page stays');
+
+    addPage();
+    const second = get().pageId;
+    check(get().pages.length === 2 && second !== first && get().pages[1].name === '페이지 2', 'added page');
+    check(get().diagram.nodes.length === 0 && isDirty(get()), 'empty and dirty');
+    commitDiagram(ttcDiagram);
+    switchPage(first);
+    check(get().diagram === classDiagram && getPages(get())[1].diagram === ttcDiagram, 'switched');
+    check(get().past.length === 2, 'switching is not a step');
+
+    undo();
+    check(get().pageId === second && get().diagram.nodes.length === 0, 'undo on the page of the change');
+    undo();
+    check(get().pages.length === 1 && get().pageId === first && !isDirty(get()), 'undo adding');
+    redo();
+    redo();
+    check(get().pageId === second && get().diagram === ttcDiagram, 'redo');
+
+    renamePage(second, '  TTC  ');
+    renamePage(second, '');
+    check(get().pages[1].name === 'TTC' && get().past.length === 3, 'renamed once');
+    duplicatePage(second);
+    const copy = get().pageId;
+    check(get().pages.map((page) => page.name).join() === '페이지 1,TTC,TTC 사본', 'duplicated after it');
+    check(get().diagram === ttcDiagram, 'copy shown');
+    movePage(copy, -1);
+    movePage(copy, -5);
+    check(get().pages.map((page) => page.name).join() === '페이지 1,TTC 사본,TTC', 'moved');
+    switchPageBy(1);
+    check(get().pageId === second, 'next page');
+    switchPageBy(1);
+    check(get().pageId === second, 'no page after the last');
+    deletePage(second);
+    check(get().pages.length === 2 && get().pageId === copy, 'deleted the active page');
+
+    check(await saveDocument() && !isDirty(get()), 'saved');
+    const read = parseDocument(saved);
+    check(read.pages.map((page) => page.name).join() === '페이지 1,TTC 사본', 'saved pages');
+    check(serializeDiagram(read.pages[1].diagram) === serializeDiagram(ttcDiagram), 'saved content');
+    renamePage(copy, '구성');
+    check(isDirty(get()), 'rename is a change');
+    undo();
+    check(!isDirty(get()), 'back to the saved pages');
+    markSaved(getPages(get()), 'C:/work/pages.ttd');
+});
+
+tests.set('Imports fill an empty page, add a page, or paste into the middle of the view', async () => {
+    const source = createNode('box', { x: 1000, y: 1000 }, null);
+    const target = { ...createNode('box', { x: 1200, y: 1000 }, null), link: `#${source.id}` };
+    const outside = { ...createNode('box', { x: 1200, y: 1200 }, null), link: '#elsewhere' };
+    const line = createLine({ nodeId: source.id, x: 0, y: 0 }, { nodeId: target.id, x: 0, y: 0 }, 'arrow');
+    const imported = { nodes: [source, target, outside], lines: [line] };
+    loadDocument(createDocument(), null);
+    const get = useEditorStore.getState;
+    useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
+
+    importPage({ name: 'Rack', diagram: imported }, true);
+    check(get().pages.length === 1 && get().diagram === imported && get().pages[0].name === '페이지 1', 'empty page');
+    importPage({ name: 'Rack', diagram: parseDiagram(classSample) }, false);
+    check(get().pages.length === 2 && get().pages[1].name === 'Rack' && get().pageId === get().pages[1].id, 'new page');
+
+    switchPage(get().pages[0].id);
+    useEditorStore.setState({ viewport: { x: 0, y: 0, zoom: 1 } });
+    importPage({ name: 'Rack', diagram: imported }, true);
+    const { diagram, selection } = get();
+    check(get().pages.length === 2 && diagram.nodes.length === 6 && diagram.lines.length === 2, 'pasted');
+    const pasted = diagram.nodes.slice(3);
+    check(selection.nodeIds.join() === pasted.map((node) => node.id).join(), 'pasted shapes selected');
+    check(selection.lineIds.length === 1 && selection.lineIds[0] !== line.id, 'pasted line selected');
+    check(pasted.every((node) => !imported.nodes.some((original) => original.id === node.id)), 'fresh ids');
+    check(pasted[1].link === `#${pasted[0].id}` && pasted[2].link === '#elsewhere', 'links to the copies');
+    const left = Math.min(...pasted.map((node) => node.x));
+    const right = Math.max(...pasted.map((node) => node.x + node.width));
+    const top = Math.min(...pasted.map((node) => node.y));
+    const bottom = Math.max(...pasted.map((node) => node.y + node.height));
+    check(Math.abs((left + right) / 2 - 400) <= 10 && Math.abs((top + bottom) / 2 - 300) <= 10, 'centered');
+    check(left % 10 === source.x % 10, 'on the grid');
+    undo();
+    check(get().diagram === imported, 'undo paste');
+});
+
+tests.set('Import reads Twin Turbo and draw.io files into the import dialog without opening them', async () => {
+    let chosen: OpenedFile | null = null;
+    window.desktopApi = {
+        chooseImportFile: async () => chosen,
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+
+    loadDocument(toDocument(parseDiagram(classSample)), 'C:/work/plan.ttd');
+    const get = useEditorStore.getState;
+    await importFile();
+    check(get().importRequest === null, 'canceled');
+
+    chosen = { path: 'C:/work/ttc.ttd', content: ttcSample };
+    await importFile();
+    const request = get().importRequest;
+    check(request?.mode === 'import' && request.source.kind === 'ttd', 'Twin Turbo file');
+    check(request.source.document.pages[0].name === 'TTC' && get().filePath === 'C:/work/plan.ttd', 'document kept');
+    closeImportDialog();
+
+    chosen = { path: 'C:/work/resources.DRAWIO', content: resources };
+    await importFile();
+    const drawio = get().importRequest;
+    check(drawio?.source.kind === 'drawio' && drawio.source.pages.length === 2, 'draw.io pages by the extension');
+    closeImportDialog();
+});
+
+tests.set('A link to a box on another page shows that page', async () => {
+    const target = createNode('box', { x: 2000, y: 2000 }, null);
+    const source = { ...createNode('box', { x: 0, y: 0 }, null), link: `#${target.id}` };
+    const pages = [createPage('A', { nodes: [source], lines: [] }), createPage('B', { nodes: [target], lines: [] })];
+    loadDocument({ pages }, null);
+    await openNodeLink(source.id);
+    const state = useEditorStore.getState();
+    check(state.pageId === pages[1].id && state.selection.nodeIds.join() === target.id, 'other page');
+});
+
+tests.set('Images of several pages ask for the pages, skip empty ones, and draw.io takes every page', async () => {
+    const errors: string[] = [];
+    const { api, requests } = stubExports(['png', 'png', 'pdf', 'svg', 'drawio'], errors);
+    window.desktopApi = api as DesktopApi;
+
+    const pages = [
+        createPage('개요', imageDiagram()),
+        createPage('빈 페이지'),
+        createPage('세부/구성', parseDiagram(classSample)),
+    ];
+    loadDocument({ pages }, 'C:/work/plan.ttd');
+    const get = useEditorStore.getState;
+    await exportDocument();
+    check(get().exportTarget?.format === 'png' && !requests.length, 'asks for the pages');
+    closeExportDialog();
+
+    // The page dialog writes the export with the pages chosen there.
+    for (const scope of ['all', 'all', 'page'] as const) {
+        await exportDocument();
+        const target = get().exportTarget!;
+        closeExportDialog();
+        await writeExport(target.format, scope);
+    }
+
+    await exportDocument();
+    check(get().exportTarget === null && requests.length === 4 && !errors.length, 'four exports');
+    check(requests.map((request) => request.format).join() === 'png,pdf,svg,drawio', 'formats');
+    check(requests[0].pages.map((page) => page.name).join() === '개요,세부/구성', 'empty page skipped');
+    check(requests[0].pages.every((page) => page.content instanceof Uint8Array), 'PNG images');
+    check(requests[1].pages.length === 2 && requests[1].pages.every((page) => {
+        return typeof page.content === 'string' && page.content.startsWith('<svg ');
+    }), 'PDF pages');
+    check(requests[2].pages.length === 1 && requests[2].pages[0].name === '개요', 'active page');
+    const drawioPages = readDrawioPages(String(requests[3].pages[0].content));
+    check(drawioPages.map((page) => page.name).join() === '개요,빈 페이지,세부/구성', 'draw.io pages');
+    const model = await readPageModel(drawioPages[2]);
+    check(importDrawio(model, IMPORT).diagram.nodes.length === pages[2].diagram.nodes.length, 'draw.io content');
 });
 
 async function run() {

@@ -3,8 +3,18 @@ import { joinClassNames } from '../dom';
 import { FONT_SIZE, LINE_HEIGHT, TRANSPARENT_FILL } from '../model/constants';
 import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
 import { DEFAULT_TEXT_COLOR, getTextRuns } from '../model/richText';
-import type { CellRef, DiagramNode, GridCell } from '../model/types';
+import type { CellRef, DiagramNode, GridCell, Rect } from '../model/types';
 import { LinkIcon, MemoIcon } from '../ui/icons';
+
+export const BORDER_DASH_ARRAY = '4 3';
+
+export interface BorderLine {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    dashed: boolean;
+}
 
 interface NodeViewProps {
     node: DiagramNode;
@@ -65,49 +75,55 @@ function CellLabel({ cell, isEditing }: { cell: GridCell; isEditing: boolean }) 
     );
 }
 
-/** Places a cell inside the node's border. The border lines are drawn over the cells. */
-function getCellStyle(node: DiagramNode, cell: GridCell): CSSProperties {
+/** Box of a cell, relative to the inner edge of the node's border, which is one pixel wide. */
+export function getCellBox(node: DiagramNode, cell: GridCell): Rect {
     const columns = [0, ...node.columnLines, node.width];
     const rows = [0, ...node.rowLines, node.height];
 
-    // Offsets inside the border, which is one pixel wide.
     const left = Math.max(0, columns[cell.column] - 1);
     const top = Math.max(0, rows[cell.row] - 1);
     const right = Math.min(node.width - 2, columns[cell.column + cell.columnSpan] - 1);
     const bottom = Math.min(node.height - 2, rows[cell.row + cell.rowSpan] - 1);
 
-    return {
-        left,
-        top,
-        width: Math.max(0, right - left),
-        height: Math.max(0, bottom - top),
-        background: toCssColor(cell.fill),
-    };
+    return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+/** Places a cell inside the node's border. The border lines are drawn over the cells. */
+function getCellStyle(node: DiagramNode, cell: GridCell): CSSProperties {
+    const box = getCellBox(node, cell);
+    return { left: box.x, top: box.y, width: box.width, height: box.height, background: toCssColor(cell.fill) };
 }
 
 /**
- * Draws the border and the lines between cells. Each line is one pixel wide and lies just inside the cell before it,
- * as the node's own right and bottom border lie inside the node.
+ * Border of a box and the lines between its cells, relative to the node. Each line is one pixel wide and lies just
+ * inside the cell before it, as the node's own right and bottom border lie inside the node.
  */
-function NodeBorder({ node }: { node: DiagramNode }) {
+export function getBorderLines(node: DiagramNode): BorderLine[] {
     const toPixel = (offset: number): number => (offset === 0 ? 0.5 : offset - 0.5);
 
+    return getBorderSegments(node).map((segment) => {
+        const position = toPixel(segment.offset);
+        const isColumn = segment.axis === 'column';
+        return {
+            x1: isColumn ? position : segment.from,
+            y1: isColumn ? segment.from : position,
+            x2: isColumn ? position : segment.to,
+            y2: isColumn ? segment.to : position,
+            dashed: segment.dashed,
+        };
+    });
+}
+
+function NodeBorder({ node }: { node: DiagramNode }) {
     return (
         <svg className="node-border" width={node.width} height={node.height} aria-hidden="true">
-            {getBorderSegments(node).map((segment) => {
-                const position = toPixel(segment.offset);
-                const isColumn = segment.axis === 'column';
-                return (
-                    <line
-                        key={`${segment.axis}-${segment.offset}-${segment.from}`}
-                        className={segment.dashed ? 'is-dashed' : undefined}
-                        x1={isColumn ? position : segment.from}
-                        y1={isColumn ? segment.from : position}
-                        x2={isColumn ? position : segment.to}
-                        y2={isColumn ? segment.to : position}
-                    />
-                );
-            })}
+            {getBorderLines(node).map(({ dashed, ...ends }) => (
+                <line
+                    key={`${ends.x1},${ends.y1},${ends.x2},${ends.y2}`}
+                    strokeDasharray={dashed ? BORDER_DASH_ARRAY : undefined}
+                    {...ends}
+                />
+            ))}
         </svg>
     );
 }

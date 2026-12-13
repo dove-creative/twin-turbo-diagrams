@@ -6,7 +6,7 @@ import {
     TITLE_HEIGHT,
     TRANSPARENT_FILL,
 } from './constants';
-import { buildChildrenMap, buildNodeMap } from './diagram';
+import { buildChildrenMap, buildNodeMap, createId } from './diagram';
 import { getCenter } from './geometry';
 import { createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from './grid';
 import {
@@ -20,10 +20,12 @@ import {
     TEXT_STYLE_NAMES,
     VERTICAL_ALIGNS,
 } from './richText';
+import { createDocument, PAGE_NAME_PREFIX } from './pages';
 import { getManualRoute, routeLine } from './routing';
 import type {
     CellRef,
     Diagram,
+    DiagramDocument,
     DiagramLine,
     DiagramNode,
     GridCell,
@@ -31,6 +33,7 @@ import type {
     LineMarker,
     LineSide,
     NodeType,
+    Paper,
     TextAlign,
     TextRun,
     TextStyle,
@@ -41,7 +44,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 3;
+export const FILE_VERSION = 4;
 
 /** Character styles. Each style is left out when it is off, and the color when it is the default. */
 interface FileCharacterStyle {
@@ -116,15 +119,34 @@ interface FileLine {
     points: [number, number][];
 }
 
-interface DiagramFile {
-    format: typeof FILE_FORMAT;
-    version: number;
-    page?: Diagram['page'];
+interface FilePage {
+    id: string;
+    name: string;
+    paper?: Paper;
     nodes: FileNode[];
     lines: FileLine[];
 }
 
-export function serializeDiagram(diagram: Diagram): string {
+interface DocumentFile {
+    format: typeof FILE_FORMAT;
+    version: number;
+    pages: FilePage[];
+}
+
+export function serializeDocument(document: DiagramDocument): string {
+    const file: DocumentFile = {
+        format: FILE_FORMAT,
+        version: FILE_VERSION,
+        pages: document.pages.map(({ id, name, diagram }) => ({ id, name, ...toFilePage(diagram) })),
+    };
+
+    // Keep each array of numbers, such as an [x, y] pair, on one line.
+    return `${JSON.stringify(file, null, 2).replace(/\[(\s*-?[\d.e+-]+,)*\s*-?[\d.e+-]+\s*\]/g, (match) => {
+        return match.replace(/\s+/g, '').replaceAll(',', ', ');
+    })}\n`;
+}
+
+function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
     const childrenMap = buildChildrenMap(diagram);
     const nodeMap = buildNodeMap(diagram);
 
@@ -194,18 +216,11 @@ export function serializeDiagram(diagram: Diagram): string {
         points: routeLine(line, nodeMap).map((point): [number, number] => [round(point.x), round(point.y)]),
     });
 
-    const file: DiagramFile = {
-        format: FILE_FORMAT,
-        version: FILE_VERSION,
-        page: diagram.page,
+    return {
+        paper: diagram.paper,
         nodes: (childrenMap.get(null) ?? []).map(toFileNode),
         lines: diagram.lines.map(toFileLine),
     };
-
-    // Keep each array of numbers, such as an [x, y] pair, on one line.
-    return `${JSON.stringify(file, null, 2).replace(/\[(\s*-?[\d.e+-]+,)*\s*-?[\d.e+-]+\s*\]/g, (match) => {
-        return match.replace(/\s+/g, '').replaceAll(',', ', ');
-    })}\n`;
 }
 
 function toSizes(lines: number[], length: number): number[] {
@@ -268,7 +283,7 @@ function toFileCell(cell: GridCell, type: NodeType): FileCell {
     return fileCell;
 }
 
-export function parseDiagram(text: string): Diagram {
+export function parseDocument(text: string): DiagramDocument {
     let file: unknown;
 
     try {
@@ -283,6 +298,32 @@ export function parseDiagram(text: string): Diagram {
     if (typeof file.version !== 'number' || file.version > FILE_VERSION)
         throw new Error('이 버전의 앱에서 열 수 없는 파일입니다. 앱을 업데이트해 주세요.');
 
+    // Before version 4, a file held one canvas, with its paper settings under `page`.
+    if (file.version < 4)
+        return createDocument(readDiagram(file, file.page));
+
+    if (!Array.isArray(file.pages) || file.pages.length === 0)
+        throw new Error('페이지가 없는 파일입니다.');
+
+    const ids = new Set<string>();
+
+    return {
+        pages: file.pages.map((value: unknown, index) => {
+            if (!isRecord(value))
+                throw new Error('페이지 정보가 올바르지 않습니다.');
+
+            const id = typeof value.id === 'string' && value.id !== '' && !ids.has(value.id) ? value.id : createId();
+            const name = typeof value.name === 'string' && value.name.trim() !== ''
+                ? value.name
+                : `${PAGE_NAME_PREFIX} ${index + 1}`;
+            ids.add(id);
+            return { id, name, diagram: readDiagram(value, value.paper) };
+        }),
+    };
+}
+
+/** Reads the nodes and lines of one canvas. */
+function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
     const nodes: DiagramNode[] = [];
     /** Cells that version 2 titled boxes give to their children: the body cell on the child's side. */
     const titledBoxIds = new Set<string>();
@@ -376,13 +417,13 @@ export function parseDiagram(text: string): Diagram {
 
     const diagram: Diagram = { nodes, lines };
 
-    if (isRecord(file.page)) {
-        const width = readNumber(file.page.width);
-        const height = readNumber(file.page.height);
-        const scale = readNumber(file.page.scale, 1);
+    if (isRecord(paper)) {
+        const width = readNumber(paper.width);
+        const height = readNumber(paper.height);
+        const scale = readNumber(paper.scale, 1);
 
         if (width > 0 && height > 0 && scale > 0)
-            diagram.page = { width, height, scale, visible: file.page.visible !== false };
+            diagram.paper = { width, height, scale, visible: paper.visible !== false };
     }
 
     return diagram;

@@ -112,18 +112,31 @@ export interface DiagramLine {
 }
 
 /** Optional source paper settings for interchange. They never constrain the canvas. */
-export interface DiagramPage {
+export interface Paper {
     width: number;
     height: number;
     scale: number;
     visible: boolean;
 }
 
+/** One canvas of a document. */
 export interface Diagram {
-    page?: DiagramPage;
+    paper?: Paper;
     /** Nodes in stacking order. Among siblings, a later node is drawn above an earlier one. */
     nodes: DiagramNode[];
     lines: DiagramLine[];
+}
+
+/** A named canvas of a document. Node and line ids are unique within a page. */
+export interface DiagramPage {
+    id: string;
+    name: string;
+    diagram: Diagram;
+}
+
+export interface DiagramDocument {
+    /** Pages in tab order. A document has at least one page. */
+    pages: DiagramPage[];
 }
 
 export interface Point {

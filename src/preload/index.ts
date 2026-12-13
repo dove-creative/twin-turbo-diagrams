@@ -9,9 +9,9 @@ function listen<T extends unknown[]>(channel: string, listener: (...args: T) => 
 
 const desktopApi: DesktopApi = {
     openFile: (source) => ipcRenderer.invoke(IpcChannel.OpenFile, source),
-    importDrawioFile: () => ipcRenderer.invoke(IpcChannel.ImportDrawioFile),
-    exportDrawioFile: (content, suggestedPath) =>
-        ipcRenderer.invoke(IpcChannel.ExportDrawioFile, content, suggestedPath),
+    chooseImportFile: () => ipcRenderer.invoke(IpcChannel.ChooseImportFile),
+    chooseExportFile: (suggestedPath, format) => ipcRenderer.invoke(IpcChannel.ChooseExportFile, suggestedPath, format),
+    exportFile: (request) => ipcRenderer.invoke(IpcChannel.ExportFile, request),
     confirmOpened: (path) => ipcRenderer.send(IpcChannel.ConfirmOpened, path),
     getRecentFiles: () => ipcRenderer.invoke(IpcChannel.GetRecentFiles),
     removeRecentFile: (id) => ipcRenderer.invoke(IpcChannel.RemoveRecentFile, id),

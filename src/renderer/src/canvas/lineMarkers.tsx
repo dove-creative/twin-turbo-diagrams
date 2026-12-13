@@ -2,8 +2,8 @@ import type { LineMarker, Point } from '../model/types';
 
 // End marker shapes of a line. A shape is drawn in a local frame whose tip is at the origin and which points along +x.
 
-const INK = '#111111';
-const MARKER_STROKE_WIDTH = 1.2;
+export const INK = '#111111';
+export const MARKER_STROKE_WIDTH = 1.2;
 
 /** Length along the line and half of the width across it, at a marker size of 100%. */
 const MARKER_DIMENSIONS: Record<Exclude<LineMarker, 'none'>, { length: number; halfWidth: number }> = {
@@ -35,6 +35,19 @@ export function getRouteEnd(points: Point[], which: 'start' | 'end'): RouteEnd |
         return null;
 
     return { tip, angle: (Math.atan2(tip.y - from.y, tip.x - from.x) * 180) / Math.PI };
+}
+
+/** Corners of the box that holds a marker at a route end. */
+export function getMarkerCorners(marker: LineMarker, size: number, { tip, angle }: RouteEnd): Point[] {
+    if (marker === 'none')
+        return [];
+
+    const { length, halfWidth } = MARKER_DIMENSIONS[marker];
+    const scale = size / 100;
+    const cos = Math.cos((angle * Math.PI) / 180) * scale;
+    const sin = Math.sin((angle * Math.PI) / 180) * scale;
+    const corners = [[0, -halfWidth], [0, halfWidth], [-length, -halfWidth], [-length, halfWidth]];
+    return corners.map(([x, y]) => ({ x: tip.x + x * cos - y * sin, y: tip.y + x * sin + y * cos }));
 }
 
 /** How far a line stops short of its tip, so that it does not run through a closed marker. */
@@ -69,52 +82,64 @@ function moveToward(points: Point[], index: number, towardIndex: number, distanc
     points[index] = { x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio };
 }
 
-interface MarkerShapeProps extends RouteEnd {
-    marker: LineMarker;
-    size: number;
+export function isFilledMarker(marker: LineMarker): boolean {
+    return marker === 'triangle' || marker === 'diamond' || marker === 'circle';
 }
 
-export function MarkerShape({ marker, size, tip, angle }: MarkerShapeProps) {
+/** Outline of a marker in its local frame, or `null` for no marker. */
+export function getMarkerPath(marker: LineMarker, size: number): string | null {
     if (marker === 'none')
         return null;
 
     const scale = size / 100;
     const length = MARKER_DIMENSIONS[marker].length * scale;
     const halfWidth = MARKER_DIMENSIONS[marker].halfWidth * scale;
-    const isFilled = marker === 'triangle' || marker === 'diamond' || marker === 'circle';
-    const paint = {
-        fill: isFilled ? INK : 'none',
-        stroke: INK,
-        strokeWidth: MARKER_STROKE_WIDTH,
-        strokeLinejoin: 'miter' as const,
-    };
-    let shape;
 
     switch (marker) {
         case 'arrow':
-            shape = <path d={`M${-length},${-halfWidth} L0,0 L${-length},${halfWidth}`} {...paint} />;
-            break;
+            return `M${-length},${-halfWidth} L0,0 L${-length},${halfWidth}`;
 
         case 'triangle':
         case 'hollow-triangle':
-            shape = <path d={`M0,0 L${-length},${-halfWidth} L${-length},${halfWidth} Z`} {...paint} />;
-            break;
+            return `M0,0 L${-length},${-halfWidth} L${-length},${halfWidth} Z`;
 
         case 'diamond':
         case 'hollow-diamond':
-            shape = (
-                <path
-                    d={`M0,0 L${-length / 2},${-halfWidth} L${-length},0 L${-length / 2},${halfWidth} Z`}
-                    {...paint}
-                />
-            );
-            break;
+            return `M0,0 L${-length / 2},${-halfWidth} L${-length},0 L${-length / 2},${halfWidth} Z`;
 
         case 'circle':
-        case 'hollow-circle':
-            shape = <circle cx={-length / 2} cy={0} r={length / 2} {...paint} />;
-            break;
+        case 'hollow-circle': {
+            // Two half circles through the tip and the far end.
+            const radius = length / 2;
+            return `M0,0 A${radius},${radius} 0 1,1 ${-length},0 A${radius},${radius} 0 1,1 0,0 Z`;
+        }
     }
+}
 
-    return <g transform={`translate(${tip.x} ${tip.y}) rotate(${angle})`}>{shape}</g>;
+/** Places a marker's local frame at a route end. */
+export function getMarkerTransform({ tip, angle }: RouteEnd): string {
+    return `translate(${tip.x} ${tip.y}) rotate(${angle})`;
+}
+
+interface MarkerShapeProps extends RouteEnd {
+    marker: LineMarker;
+    size: number;
+}
+
+export function MarkerShape({ marker, size, tip, angle }: MarkerShapeProps) {
+    const path = getMarkerPath(marker, size);
+
+    if (path === null)
+        return null;
+
+    return (
+        <path
+            d={path}
+            transform={getMarkerTransform({ tip, angle })}
+            fill={isFilledMarker(marker) ? INK : 'none'}
+            stroke={INK}
+            strokeWidth={MARKER_STROKE_WIDTH}
+            strokeLinejoin="miter"
+        />
+    );
 }

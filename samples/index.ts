@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { LINE_MARKER_LABELS, TITLE_HEIGHT } from '../src/renderer/src/model/constants';
 import { buildChildrenMap, buildNodeMap } from '../src/renderer/src/model/diagram';
-import { parseDiagram } from '../src/renderer/src/model/fileFormat';
+import { parseDocument } from '../src/renderer/src/model/fileFormat';
 import { getBottom, getCenter, getRight } from '../src/renderer/src/model/geometry';
 import { getChildCellIndex, getColumnCount, getNodeName } from '../src/renderer/src/model/grid';
 import type { Diagram, DiagramNode, GridCell } from '../src/renderer/src/model/types';
@@ -18,9 +18,10 @@ const HELP = [
 
 const INDENT = '    ';
 
+/** Reads a sample. Each sample has one page, and a page is read on its own like a separate diagram. */
 function readSample(name: 'class' | 'ttc'): { file: string; diagram: Diagram } {
     const file = join('samples', `${name}${FILE_EXTENSION}`);
-    return { file, diagram: parseDiagram(readFileSync(file, 'utf8')) };
+    return { file, diagram: parseDocument(readFileSync(file, 'utf8')).pages[0].diagram };
 }
 
 /** Prints the boxes in their containment tree and the lines between boxes, without reading their meaning. */

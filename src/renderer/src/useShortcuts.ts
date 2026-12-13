@@ -24,6 +24,7 @@ import {
     setSelection,
     setTool,
     startEditing,
+    switchPageBy,
     toggleStyle,
     undo,
     useEditorStore,
@@ -78,6 +79,12 @@ export function useShortcuts(): void {
 
             if (isTypingTarget(event.target) || event.isComposing || state.editingNodeId !== null)
                 return;
+
+            if (hasModifier && (event.key === 'PageUp' || event.key === 'PageDown')) {
+                event.preventDefault();
+                switchPageBy(event.key === 'PageUp' ? -1 : 1);
+                return;
+            }
 
             if (hasModifier) {
                 if (!runModifierShortcut(event))
