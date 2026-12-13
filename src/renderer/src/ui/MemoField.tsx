@@ -3,10 +3,20 @@ import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-mar
 import { Annotation, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
+import { joinClassNames } from '../dom';
 import { updateNode } from '../model/diagram';
 import type { DiagramNode } from '../model/types';
-import { beginGesture, commitDiagram, endGesture, openLinkTarget, useEditorStore } from '../store/editorStore';
+import {
+    beginGesture,
+    commitDiagram,
+    endGesture,
+    openLinkTarget,
+    setMemoHeight,
+    useEditorStore,
+} from '../store/editorStore';
+import { MEMO_HEIGHT } from '../store/preferences';
 import { livePreview } from './livePreview';
+import { ResizeHandle } from './ResizeHandle';
 
 // Memo of a box, edited in a live preview of its Markdown as in Obsidian. Typing with the focus in the memo is one
 // step to undo when the focus leaves it, as in the other fields. A change made without the focus, such as a click on
@@ -43,6 +53,7 @@ interface MemoFieldProps {
 export function MemoField({ node, editLive }: MemoFieldProps) {
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const memoHeight = useEditorStore((state) => state.memoHeight);
     const isEditingRef = useRef(false);
     const latest = useRef({ node, editLive });
     latest.current = { node, editLive };
@@ -126,7 +137,23 @@ export function MemoField({ node, editLive }: MemoFieldProps) {
             <label id="node-memo-label" className="field-label" onClick={() => viewRef.current?.focus()}>
                 메모
             </label>
-            <div ref={hostRef} className="memo-editor" />
+            <div className="memo-frame">
+                <div
+                    ref={hostRef}
+                    className={joinClassNames('memo-editor', memoHeight !== null && 'is-sized')}
+                    style={memoHeight === null ? undefined : { height: memoHeight }}
+                />
+                <ResizeHandle
+                    dimension="height"
+                    label="메모 높이"
+                    className="memo-resize-handle"
+                    getSize={() => hostRef.current?.getBoundingClientRect().height ?? MEMO_HEIGHT.min}
+                    getMaxSize={() => MEMO_HEIGHT.max}
+                    minSize={MEMO_HEIGHT.min}
+                    onResize={setMemoHeight}
+                    onReset={() => setMemoHeight(null, true)}
+                />
+            </div>
         </section>
     );
 }

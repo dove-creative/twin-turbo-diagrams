@@ -34,10 +34,11 @@ import type {
     TextStyle,
 } from '../src/renderer/src/model/types';
 import {
-    addPage, closeExportDialog, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
+    addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
     deleteSelection, hasUndoneOriginAlignment, insertPaletteItem, setDefaultLineStyle, toggleGrid,
     duplicatePage, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
-    movePage, openNodeLink, pastePage, redo, renamePage, selectCells, setFontSize, setLineSpacing, setNodeFill,
+    movePage, openHelp, openNodeLink, pastePage, redo, renamePage, selectCells, setMemoHeight, setPropertyPanelWidth,
+    setFontSize, setLineSpacing, setNodeFill,
     setSelection, setTextAlign, setTextColor, setVerticalAlign, stepFontSize, switchPage, switchPageBy, toggleStyle,
     undo, updateGesture, useEditorStore,
 } from '../src/renderer/src/store/editorStore';
@@ -46,10 +47,13 @@ import {
     writeExport,
 } from '../src/renderer/src/store/fileActions';
 import { reloadFromDisk, startFileSync } from '../src/renderer/src/store/fileSync';
-import { DEFAULT_LINE_STYLE, loadPreferences } from '../src/renderer/src/store/preferences';
+import { DEFAULT_LINE_STYLE, loadPreferences, PROPERTY_PANEL_WIDTH } from '../src/renderer/src/store/preferences';
+import { HelpDialog } from '../src/renderer/src/ui/HelpDialog';
 import { buildPreviewDecorations } from '../src/renderer/src/ui/livePreview';
 import { MemoField } from '../src/renderer/src/ui/MemoField';
 import { OriginNotice } from '../src/renderer/src/ui/OriginNotice';
+import { PropertyPanel } from '../src/renderer/src/ui/PropertyPanel';
+import { ShapePanel } from '../src/renderer/src/ui/ShapePanel';
 import { TopBar } from '../src/renderer/src/ui/TopBar';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorState } from '@codemirror/state';
@@ -2059,6 +2063,125 @@ tests.set('The file buttons copy the path of a saved file and open its folder', 
     check(copied.join() === 'C:/work/plan.ttd' && status === '경로를 복사했습니다.', `copied ${copied} ${status}`);
     root.unmount();
     container.remove();
+});
+
+tests.set('The property panel and the memo box resize by dragging their edges and keep their size', async () => {
+    window.desktopApi = {} as Window['desktopApi'];
+    setPropertyPanelWidth(PROPERTY_PANEL_WIDTH.default, true);
+    setMemoHeight(null, true);
+    loadDocument(toDocument({ nodes: [box('a', 0, 0)], lines: [] }), null);
+    setSelection({ nodeIds: ['a'], lineIds: [] });
+    const container = document.createElement('div');
+    container.style.cssText = 'display: flex; width: 1200px; height: 800px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(PropertyPanel));
+    await settle();
+
+    const pointer = (target: Element, type: string, x: number, y: number) => {
+        const init = { bubbles: true, button: 0, pointerId: 7, clientX: x, clientY: y };
+        target.dispatchEvent(new PointerEvent(type, init));
+    };
+
+    try {
+        const panel = container.querySelector('.property-panel') as HTMLElement;
+        const handle = container.querySelector('.panel-resize-handle')!;
+        // A function, so that one check of the width does not narrow its type for the next.
+        const width = () => panel.style.width;
+        check(panel.getBoundingClientRect().width === 300, 'default width ' + width());
+        pointer(handle, 'pointerdown', 900, 100);
+        pointer(handle, 'pointermove', 800, 100);
+        await settle();
+        check(panel.getBoundingClientRect().width === 400, 'dragged left ' + width());
+        check(loadPreferences().propertyPanelWidth === 300, 'kept only once the drag ends');
+        pointer(handle, 'pointermove', 0, 100);
+        pointer(handle, 'pointerup', 0, 100);
+        await settle();
+        // The canvas keeps half of the room beside the panel.
+        const saved = loadPreferences().propertyPanelWidth;
+        check(width() === '600px' && saved === 600, `limit ${width()} ${saved}`);
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        await settle();
+        check(width() === '584px', 'narrowed by a key ' + width());
+        handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        await settle();
+        check(width() === '300px' && loadPreferences().propertyPanelWidth === 300, 'reset by a double click');
+
+        const memo = container.querySelector('.memo-editor') as HTMLElement;
+        const memoHandle = container.querySelector('.memo-resize-handle')!;
+        const grownHeight = memo.getBoundingClientRect().height;
+        check(!memo.classList.contains('is-sized') && grownHeight > 150, 'grows with its text ' + grownHeight);
+        pointer(memoHandle, 'pointerdown', 100, 500);
+        pointer(memoHandle, 'pointermove', 100, 600);
+        pointer(memoHandle, 'pointerup', 100, 600);
+        await settle();
+        const height = Math.round(grownHeight + 100);
+        check(memo.classList.contains('is-sized') && memo.getBoundingClientRect().height === height, 'dragged down');
+        check(loadPreferences().memoHeight === height, 'memo height kept');
+        const editor = memo.querySelector('.cm-editor') as HTMLElement;
+        check(Math.abs(editor.getBoundingClientRect().height - (height - 2)) < 1, 'editor fills the box');
+        memoHandle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        await settle();
+        check(!memo.classList.contains('is-sized') && loadPreferences().memoHeight === null, 'grows again');
+    } finally {
+        root.unmount();
+        container.remove();
+        setPropertyPanelWidth(PROPERTY_PANEL_WIDTH.default, true);
+        setMemoHeight(null, true);
+    }
+});
+
+tests.set('The shape panel shows the shapes on keys 1 to 3 and the text in a row below them', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    root.render(createElement(ShapePanel));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const describe = (item: Element) => [item.querySelector('kbd'), item.querySelector('span')]
+        .map((part) => part?.textContent).join(' ');
+    const groups = [...container.querySelectorAll('.shape-grid')]
+        .map((grid) => [...grid.querySelectorAll('.shape-item')].map(describe).join(', '));
+    root.unmount();
+    container.remove();
+    check(groups.join(' / ') === '1 상자, 2 제목 상자, 3 선 / T 텍스트', groups.join(' / '));
+});
+
+tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears the search', async () => {
+    openHelp('shortcuts');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    root.render(createElement(HelpDialog));
+    await settle();
+
+    try {
+        const input = container.querySelector('.shortcut-search input') as HTMLInputElement;
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        const search = async (query: string) => {
+            setValue.call(input, query);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await settle();
+            return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
+        };
+        const allRows = container.querySelectorAll('.shortcut-table tr').length;
+        check(document.activeElement === input && allRows === 35, `focused search over ${allRows} rows`);
+        check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,복사해서 옮기기', 'by action');
+        check((await search('ctrl+d')).join() === '복제', 'by key');
+        check((await search('shift 휠')).join() === '가로로 화면 이동', 'by every word');
+        check((await search('파일과 화면 격자')).join() === '격자 보이기·숨기기 (맞춤은 유지)', 'by group');
+        await search('없는 기능');
+        check(container.querySelector('.empty-state')?.textContent === '‘없는 기능’에 맞는 단축키가 없습니다.', 'none');
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await settle();
+        const rows = container.querySelectorAll('.shortcut-table tr').length;
+        check(input.value === '' && rows === 35 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+    } finally {
+        root.unmount();
+        container.remove();
+        closeHelp();
+    }
 });
 
 tests.set('Pages save in order with their names and paper, and older files open as one page', async () => {

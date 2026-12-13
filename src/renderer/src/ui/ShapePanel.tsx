@@ -19,6 +19,9 @@ const SHAPE_TEXTS: Record<PaletteItem, { label: string; description: string }> =
     line: { label: '선', description: '가로선. 양 끝을 끌어 길이와 방향을 바꿉니다.' },
 };
 
+/** Items in the upper group of the panel. The text has a row of its own below them. */
+const SHAPE_ITEMS = PALETTE_ITEMS.filter((item) => item !== 'text');
+
 function insertShape(item: PaletteItem): void {
     if (item === 'line')
         insertLine(getViewportCenter());
@@ -37,37 +40,40 @@ export function ShapePanel() {
             </div>
             <div className="panel-body">
                 <div className="shape-grid">
-                    {PALETTE_ITEMS.map((item) => {
-                        const { label, description } = SHAPE_TEXTS[item];
-                        const key = PALETTE_KEYS[item];
-
-                        return (
-                            <button
-                                key={item}
-                                type="button"
-                                className="shape-item"
-                                title={`${description}\n끌어서 놓거나 눌러서 추가합니다. 캔버스에서 ${key} 키를 누르면 `
-                                    + '마우스 위치에 추가합니다.'}
-                                draggable
-                                onDragStart={(event) => {
-                                    event.dataTransfer.setData(NODE_DRAG_TYPE, item);
-
-                                    if (item === 'line')
-                                        event.dataTransfer.setData(LINE_DRAG_TYPE, '');
-
-                                    event.dataTransfer.effectAllowed = 'copy';
-                                }}
-                                onClick={() => insertShape(item)}
-                            >
-                                <kbd className="shape-key">{key}</kbd>
-                                <ShapePreview item={item} />
-                                <span>{label}</span>
-                            </button>
-                        );
-                    })}
+                    {SHAPE_ITEMS.map((item) => <ShapeItem key={item} item={item} />)}
+                </div>
+                <div className="shape-grid">
+                    <ShapeItem item="text" />
                 </div>
             </div>
         </aside>
+    );
+}
+
+function ShapeItem({ item }: { item: PaletteItem }) {
+    const { label, description } = SHAPE_TEXTS[item];
+    const key = PALETTE_KEYS[item];
+
+    return (
+        <button
+            type="button"
+            className="shape-item"
+            title={`${description}\n끌어서 놓거나 눌러서 추가합니다. 캔버스에서 ${key} 키를 누르면 마우스 위치에 추가합니다.`}
+            draggable
+            onDragStart={(event) => {
+                event.dataTransfer.setData(NODE_DRAG_TYPE, item);
+
+                if (item === 'line')
+                    event.dataTransfer.setData(LINE_DRAG_TYPE, '');
+
+                event.dataTransfer.effectAllowed = 'copy';
+            }}
+            onClick={() => insertShape(item)}
+        >
+            <kbd className="shape-key">{key}</kbd>
+            <ShapePreview item={item} />
+            <span>{label}</span>
+        </button>
     );
 }
 

@@ -46,6 +46,7 @@ import {
     setDefaultLineStyle,
     setLineSpacing,
     setNodeFill,
+    setPropertyPanelWidth,
     setStyle,
     setTextAlign,
     setTextColor,
@@ -58,8 +59,10 @@ import {
     updateLineProperties,
     useEditorStore,
 } from '../store/editorStore';
+import { PROPERTY_PANEL_WIDTH } from '../store/preferences';
 import { IconButton } from './IconButton';
 import { MemoField } from './MemoField';
+import { ResizeHandle } from './ResizeHandle';
 import {
     AlignBottomIcon,
     AlignCenterIcon,
@@ -80,6 +83,8 @@ export function PropertyPanel() {
     const selection = useEditorStore((state) => state.selection);
     const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id));
     const lines = diagram.lines.filter((line) => selection.lineIds.includes(line.id));
+    const width = useEditorStore((state) => state.propertyPanelWidth);
+    const panelRef = useRef<HTMLElement>(null);
 
     let content;
 
@@ -95,7 +100,22 @@ export function PropertyPanel() {
         content = <EmptyProperties />;
 
     return (
-        <aside className="side-panel property-panel">
+        <aside ref={panelRef} className="side-panel property-panel" style={{ width }}>
+            <ResizeHandle
+                dimension="width"
+                direction={-1}
+                label="속성 패널 너비"
+                className="panel-resize-handle"
+                getSize={() => panelRef.current?.getBoundingClientRect().width ?? width}
+                // The canvas keeps at least half of the space beside the panel.
+                getMaxSize={() => Math.min(
+                    PROPERTY_PANEL_WIDTH.max,
+                    Math.max(PROPERTY_PANEL_WIDTH.min, (panelRef.current?.parentElement?.clientWidth ?? 0) / 2),
+                )}
+                minSize={PROPERTY_PANEL_WIDTH.min}
+                onResize={setPropertyPanelWidth}
+                onReset={() => setPropertyPanelWidth(PROPERTY_PANEL_WIDTH.default, true)}
+            />
             <div className="panel-header">
                 <h2>속성</h2>
                 <IconButton label="속성 패널 닫기" onClick={togglePropertyPanel}>

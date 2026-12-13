@@ -1,23 +1,14 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
-// Writes the licenses of the packages that a build bundles into one text file of the build, because their licenses
-// ask that copies of the software keep their notices. The list comes from the modules of the build, so it follows
-// the dependencies without upkeep.
+// Keeps a folder of Markdown files with the licenses of the packages that a build bundles, because their licenses
+// ask that copies of the software keep their notices. The folder holds an index and one file per package with its
+// license text. The list comes from the modules of the build, so it follows the dependencies without upkeep.
 
-export const NOTICES_FILE_NAME = 'THIRD_PARTY_NOTICES.txt';
-
+const INDEX_FILE_NAME = 'README.md';
 const NODE_MODULES = '/node_modules/';
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying)(\.(md|txt))?$/i;
-const RULE = '='.repeat(80);
-
-const HEADER = [
-    'Third-party software in Twin Turbo Diagrams',
-    '',
-    'Twin Turbo Diagrams includes the open source packages below, each under its own license.',
-    'Electron and Chromium list their licenses in LICENSE.electron.txt and LICENSES.chromium.html.',
-].join('\n');
 
 interface PackageJson {
     name: string;
@@ -25,6 +16,14 @@ interface PackageJson {
     license?: string | { type: string };
     homepage?: string;
     repository?: string | { url: string };
+}
+
+interface PackageNotice {
+    name: string;
+    version: string;
+    license: string;
+    fileName: string;
+    text: string;
 }
 
 /** Folder of the package that holds a module, or `null` for a module of the app itself. */
@@ -42,41 +41,114 @@ function getPackageFolder(moduleId: string): string | null {
     return path.slice(0, start + NODE_MODULES.length) + name;
 }
 
-function describePackage(folder: string): { name: string; text: string } {
-    const json = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as PackageJson;
-    const license = typeof json.license === 'object' ? json.license.type : json.license ?? 'unknown';
+function getSource(json: PackageJson): string | undefined {
     const repository = typeof json.repository === 'object' ? json.repository.url : json.repository;
-    const source = json.homepage ?? repository?.replace(/^git\+/, '');
-    const licenseFile = readdirSync(folder).find((file) => LICENSE_FILE_PATTERN.test(file));
-    const licenseText = licenseFile === undefined
-        ? `The package has no license file. Its package.json gives the license as ${license}.`
-        : readFileSync(join(folder, licenseFile), 'utf8').replace(/\r\n/g, '\n').trim();
-    const lines = [`${json.name} ${json.version}`, `License: ${license}`];
+    const source = json.homepage ?? repository;
 
-    if (source !== undefined)
-        lines.push(source);
+    if (source === undefined)
+        return undefined;
 
-    return { name: json.name, text: [...lines, '', licenseText].join('\n') };
+    // package.json may give a repository as git+https://... or as the GitHub shorthand owner/name.
+    const url = source.replace(/^git\+/, '').replace(/^github:/, '').replace(/\.git$/, '');
+    return /^[\w.-]+\/[\w.-]+$/.test(url) ? `https://github.com/${url}` : url;
 }
 
-/** Vite plugin that adds the notices of the bundled packages to the build as `THIRD_PARTY_NOTICES.txt`. */
-export function thirdPartyNotices(): Plugin {
+/** Fence that no run of backticks in the text can close. */
+function getFence(text: string): string {
+    const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+    return '`'.repeat(Math.max(3, longest + 1));
+}
+
+function describePackage(folder: string): PackageNotice {
+    const json = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as PackageJson;
+    const license = typeof json.license === 'object' ? json.license.type : json.license ?? '알 수 없음';
+    const source = getSource(json);
+    const licenseFile = readdirSync(folder).find((file) => LICENSE_FILE_PATTERN.test(file));
+    const lines = [`# ${json.name} ${json.version}`, '', `- 라이선스: ${license}`];
+
+    if (source !== undefined)
+        lines.push(`- 출처: ${source}`);
+
+    lines.push('');
+
+    if (licenseFile === undefined) {
+        lines.push(`패키지에 라이선스 파일이 없다. package.json은 라이선스를 ${license}(으)로 밝힌다.`);
+    } else {
+        const licenseText = readFileSync(join(folder, licenseFile), 'utf8').replace(/\r\n/g, '\n').trim();
+        const fence = getFence(licenseText);
+        lines.push(`${fence}text`, licenseText, fence);
+    }
+
+    return {
+        name: json.name,
+        version: json.version,
+        license,
+        fileName: `${json.name.replace(/^@/, '').replace('/', '-')}.md`,
+        text: `${lines.join('\n')}\n`,
+    };
+}
+
+function describeIndex(notices: PackageNotice[]): string {
+    const rows = notices.map(({ name, fileName, version, license }) =>
+        `| [${name}](${fileName}) | ${version} | ${license} |`);
+    return [
+        '# 서드파티 라이선스',
+        '',
+        'Twin Turbo Diagrams는 아래 오픈소스 패키지를 포함해 배포한다. '
+            + '각 패키지는 자신의 라이선스를 따르며, 패키지 이름을 누르면 그 라이선스 전문을 볼 수 있다.',
+        '',
+        '| 패키지 | 버전 | 라이선스 |',
+        '| --- | --- | --- |',
+        ...rows,
+        '',
+        'Electron과 Chromium의 라이선스는 설치 폴더의 LICENSE.electron.txt와 '
+            + 'LICENSES.chromium.html에 있다.',
+        '',
+    ].join('\n');
+}
+
+/** Writes a file only when its text changed, so a build leaves the folder untouched while the packages stay. */
+function writeIfChanged(path: string, text: string): void {
+    let current: string | null = null;
+
+    try {
+        current = readFileSync(path, 'utf8');
+    } catch {
+        // The file does not exist yet.
+    }
+
+    if (current !== text)
+        writeFileSync(path, text);
+}
+
+/** Vite plugin that keeps `folder` as the license notices of the packages that the build bundles. */
+export function thirdPartyNotices(folder: string): Plugin {
     return {
         name: 'third-party-notices',
         apply: 'build',
-        generateBundle() {
+        writeBundle() {
             const folders = new Set<string>();
 
             for (const moduleId of this.getModuleIds()) {
-                const folder = getPackageFolder(moduleId);
+                const packageFolder = getPackageFolder(moduleId);
 
-                if (folder !== null)
-                    folders.add(folder);
+                if (packageFolder !== null)
+                    folders.add(packageFolder);
             }
 
-            const packages = [...folders].map(describePackage).sort((a, b) => a.name.localeCompare(b.name));
-            const source = [HEADER, ...packages.map((entry) => `${RULE}\n${entry.text}`)].join('\n\n') + '\n';
-            this.emitFile({ type: 'asset', fileName: NOTICES_FILE_NAME, source });
+            const notices = [...folders].map(describePackage).sort((a, b) => a.name.localeCompare(b.name));
+            const files = new Map(notices.map((notice) => [notice.fileName, notice.text]));
+            files.set(INDEX_FILE_NAME, describeIndex(notices));
+            mkdirSync(folder, { recursive: true });
+
+            // The folder belongs to this plugin, so a file of a package that the build no longer bundles goes.
+            for (const file of readdirSync(folder)) {
+                if (!files.has(file))
+                    rmSync(join(folder, file), { recursive: true, force: true });
+            }
+
+            for (const [file, text] of files)
+                writeIfChanged(join(folder, file), text);
         },
     };
 }

@@ -13,7 +13,7 @@
     "start:hidden": "electron tests/launch-hidden.cjs",
     "test": "tsc -p tests && vite build tests --base ./ --outDir ../dist/tests --emptyOutDir && electron tests/run.cjs",
     "sample": "tsc -p samples && node dist/samples/index.js",
-    "package": "npm run build && electron-builder --win && node -e \"require('node:fs').copyFileSync('dist/TwinTurboDiagrams-Setup.exe', 'TwinTurboDiagrams-Setup.exe')\"",
+    "package": "npm run build && electron-builder --win && node scripts/checkInstaller.mts",
     "typecheck": "tsc --noEmit --composite false -p tsconfig.node.json && tsc --noEmit --composite false -p tsconfig.web.json && tsc --noEmit -p samples"
   },
   "build": {
@@ -33,8 +33,8 @@
         "to": "LICENSE.txt"
       },
       {
-        "from": "out/renderer/THIRD_PARTY_NOTICES.txt",
-        "to": "THIRD_PARTY_NOTICES.txt"
+        "from": "licenses",
+        "to": "licenses"
       }
     ],
     "win": {

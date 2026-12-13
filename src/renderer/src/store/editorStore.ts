@@ -69,7 +69,14 @@ import type {
     TextStyle,
     VerticalAlign,
 } from '../model/types';
-import { loadPreferences, savePreferences, type Preferences } from './preferences';
+import {
+    clampSize,
+    loadPreferences,
+    MEMO_HEIGHT,
+    PROPERTY_PANEL_WIDTH,
+    savePreferences,
+    type Preferences,
+} from './preferences';
 
 export type Tool = 'select' | 'hand' | 'arrow' | 'line';
 export type ToggleStyle = TextStyleName | 'dashed';
@@ -109,11 +116,11 @@ export type FileNotice =
 export type PaletteItem = NodeType | 'titled-box' | 'line';
 export type NodeItem = Exclude<PaletteItem, 'line'>;
 
-/** Shape panel items in order. The number keys from 1 add them. */
-export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'text', 'line'];
+/** Shape panel items in order: the shapes, then the text below them. */
+export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'line', 'text'];
 
 /** Keys that add shape panel items under the pointer. `T` starts a text with its editor open. */
-export const PALETTE_KEYS: Record<PaletteItem, string> = { box: '1', 'titled-box': '2', text: 'T', line: '4' };
+export const PALETTE_KEYS: Record<PaletteItem, string> = { box: '1', 'titled-box': '2', line: '3', text: 'T' };
 
 /** Cells selected inside a box, from the first clicked cell to the last. */
 export interface CellSelection {
@@ -179,6 +186,9 @@ export interface EditorState {
     lineStyle: LineStyle;
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
     isGridVisible: boolean;
+    propertyPanelWidth: number;
+    /** Height of the memo box, or `null` while it grows with its text. */
+    memoHeight: number | null;
 }
 
 export const EMPTY_SELECTION: Selection = { nodeIds: [], lineIds: [] };
@@ -1236,6 +1246,26 @@ export function toggleGrid(): void {
     applyPreferences({ isGridVisible: !getState().isGridVisible });
 }
 
+/** Sets the width of the property panel. A drag keeps the width only once it ends, with `isDone`. */
+export function setPropertyPanelWidth(width: number, isDone: boolean): void {
+    const propertyPanelWidth = clampSize(width, PROPERTY_PANEL_WIDTH);
+
+    if (isDone)
+        applyPreferences({ propertyPanelWidth });
+    else
+        setState({ propertyPanelWidth });
+}
+
+/** Sets the height of the memo box, where `null` lets it grow with its text. A drag keeps it once it ends. */
+export function setMemoHeight(height: number | null, isDone: boolean): void {
+    const memoHeight = height === null ? null : clampSize(height, MEMO_HEIGHT);
+
+    if (isDone)
+        applyPreferences({ memoHeight });
+    else
+        setState({ memoHeight });
+}
+
 /** Takes preferences that another window of the app saved. */
 export function receivePreferences(preferences: Preferences): void {
     setState(preferences);
@@ -1243,8 +1273,8 @@ export function receivePreferences(preferences: Preferences): void {
 
 function applyPreferences(patch: Partial<Preferences>): void {
     setState(patch);
-    const { lineStyle, isGridVisible } = getState();
-    savePreferences({ lineStyle, isGridVisible });
+    const { lineStyle, isGridVisible, propertyPanelWidth, memoHeight } = getState();
+    savePreferences({ lineStyle, isGridVisible, propertyPanelWidth, memoHeight });
 }
 
 // Selection editing

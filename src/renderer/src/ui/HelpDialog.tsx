@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { Fragment, useState } from 'react';
+import { joinClassNames } from '../dom';
 import { closeHelp, useEditorStore, type HelpTopic } from '../store/editorStore';
 import { IconButton } from './IconButton';
 import { CloseIcon } from './icons';
@@ -8,60 +9,61 @@ const HELP_TITLES: Record<HelpTopic, string> = {
     shortcuts: '단축키',
 };
 
-const SHORTCUT_GROUPS: { title: string; rows: [string, ReactNode][] }[] = [
+/** Shortcuts by group, each row an action and the keys that do it. */
+const SHORTCUT_GROUPS: { title: string; rows: [string, string[]][] }[] = [
     {
         title: '도형과 도구',
         rows: [
-            ['상자, 제목 상자, 선 추가', <><kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd></>],
-            ['마우스 위치에 텍스트 입력', <kbd>T</kbd>],
-            ['선택 도구', <kbd>V</kbd>],
-            ['화면 이동 도구', <kbd>H</kbd>],
-            ['화살표 도구', <kbd>A</kbd>],
-            ['선 도구', <kbd>L</kbd>],
+            ['상자, 제목 상자, 선 추가', ['1', '2', '3']],
+            ['마우스 위치에 텍스트 입력', ['T']],
+            ['선택 도구', ['V']],
+            ['화면 이동 도구', ['H']],
+            ['화살표 도구', ['A']],
+            ['선 도구', ['L']],
         ],
     },
     {
         title: '편집',
         rows: [
-            ['실행 취소', <kbd>Ctrl+Z</kbd>],
-            ['다시 실행', <><kbd>Ctrl+Y</kbd> <kbd>Ctrl+Shift+Z</kbd></>],
-            ['모두 선택', <kbd>Ctrl+A</kbd>],
-            ['복사, 잘라내기, 붙여넣기', <><kbd>Ctrl+C</kbd> <kbd>Ctrl+X</kbd> <kbd>Ctrl+V</kbd></>],
-            ['복제', <kbd>Ctrl+D</kbd>],
-            ['삭제', <><kbd>Delete</kbd> <kbd>Backspace</kbd></>],
-            ['글자 고치기', <><kbd>Enter</kbd> <kbd>F2</kbd></>],
-            ['굵게, 기울임, 밑줄', <><kbd>Ctrl+B</kbd> <kbd>Ctrl+I</kbd> <kbd>Ctrl+U</kbd></>],
-            ['글자 크게, 작게', <><kbd>Ctrl+Shift+&gt;</kbd> <kbd>Ctrl+Shift+&lt;</kbd></>],
-            ['1픽셀씩 옮기기, 1칸씩 옮기기', <><kbd>방향키</kbd> <kbd>Shift+방향키</kbd></>],
-            ['칸 선택에서 상자 선택으로, 선택 해제', <kbd>Esc</kbd>],
+            ['실행 취소', ['Ctrl+Z']],
+            ['다시 실행', ['Ctrl+Y', 'Ctrl+Shift+Z']],
+            ['모두 선택', ['Ctrl+A']],
+            ['복사, 잘라내기, 붙여넣기', ['Ctrl+C', 'Ctrl+X', 'Ctrl+V']],
+            ['복제', ['Ctrl+D']],
+            ['삭제', ['Delete', 'Backspace']],
+            ['글자 고치기', ['Enter', 'F2']],
+            ['굵게, 기울임, 밑줄', ['Ctrl+B', 'Ctrl+I', 'Ctrl+U']],
+            ['글자 크게, 작게', ['Ctrl+Shift+>', 'Ctrl+Shift+<']],
+            ['1픽셀씩 옮기기, 1칸씩 옮기기', ['방향키', 'Shift+방향키']],
+            ['칸 선택에서 상자 선택으로, 선택 해제', ['Esc']],
         ],
     },
     {
         title: '마우스',
         rows: [
-            ['부모 밖이나 다른 칸으로 옮기기', <kbd>Ctrl+끌기</kbd>],
-            ['선택한 상자에서 여러 칸 고르기', <kbd>Shift+누르기</kbd>],
-            ['링크 열기', <kbd>Ctrl+누르기</kbd>],
-            ['선택에 더하거나 빼기', <kbd>Shift+누르기</kbd>],
-            ['복사해서 옮기기', <kbd>Alt+끌기</kbd>],
-            ['반대쪽 변도 함께 움직여 크기 바꾸기', <kbd>Alt+조절점 끌기</kbd>],
-            ['칸 비율을 유지하며 크기 바꾸기', <kbd>Shift+조절점 끌기</kbd>],
-            ['수평·수직 선', <kbd>Shift+끌기</kbd>],
-            ['확대·축소', <kbd>휠</kbd>],
-            ['가로로 화면 이동', <kbd>Shift+휠</kbd>],
-            ['화면 이동', <><kbd>Space+끌기</kbd> <kbd>휠 버튼 끌기</kbd></>],
+            ['부모 밖이나 다른 칸으로 옮기기', ['Ctrl+끌기']],
+            ['선택한 상자에서 여러 칸 고르기', ['Shift+누르기']],
+            ['링크 열기', ['Ctrl+누르기']],
+            ['선택에 더하거나 빼기', ['Shift+누르기']],
+            ['복사해서 옮기기', ['Alt+끌기']],
+            ['반대쪽 변도 함께 움직여 크기 바꾸기', ['Alt+조절점 끌기']],
+            ['칸 비율을 유지하며 크기 바꾸기', ['Shift+조절점 끌기']],
+            ['수평·수직 선', ['Shift+끌기']],
+            ['확대·축소', ['휠']],
+            ['가로로 화면 이동', ['Shift+휠']],
+            ['화면 이동', ['Space+끌기', '휠 버튼 끌기']],
         ],
     },
     {
         title: '파일과 화면',
         rows: [
-            ['새로 만들기, 열기', <><kbd>Ctrl+N</kbd> <kbd>Ctrl+O</kbd></>],
-            ['저장, 다른 이름으로 저장', <><kbd>Ctrl+S</kbd> <kbd>Ctrl+Shift+S</kbd></>],
-            ['확대, 축소, 100%', <><kbd>Ctrl+=</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd></>],
-            ['전체 보기', <kbd>Ctrl+Shift+H</kbd>],
-            ['격자 보이기·숨기기 (맞춤은 유지)', <kbd>Ctrl+Shift+G</kbd>],
-            ['이전 페이지, 다음 페이지', <><kbd>Ctrl+PageUp</kbd> <kbd>Ctrl+PageDown</kbd></>],
-            ['도움말', <kbd>F1</kbd>],
+            ['새로 만들기, 열기', ['Ctrl+N', 'Ctrl+O']],
+            ['저장, 다른 이름으로 저장', ['Ctrl+S', 'Ctrl+Shift+S']],
+            ['확대, 축소, 100%', ['Ctrl+=', 'Ctrl+-', 'Ctrl+0']],
+            ['전체 보기', ['Ctrl+Shift+H']],
+            ['격자 보이기·숨기기 (맞춤은 유지)', ['Ctrl+Shift+G']],
+            ['이전 페이지, 다음 페이지', ['Ctrl+PageUp', 'Ctrl+PageDown']],
+            ['도움말', ['F1']],
         ],
     },
 ];
@@ -80,16 +82,19 @@ export function HelpDialog() {
                     closeHelp();
             }}
         >
-            <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="help-dialog-title">
+            <section
+                className={joinClassNames('dialog', topic === 'shortcuts' && 'shortcuts-dialog')}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="help-dialog-title"
+            >
                 <div className="panel-header">
                     <h2 id="help-dialog-title">{HELP_TITLES[topic]}</h2>
                     <IconButton label="닫기 (Esc)" onClick={closeHelp}>
                         <CloseIcon size={16} />
                     </IconButton>
                 </div>
-                <div className="dialog-body">
-                    {topic === 'usage' ? <Usage /> : <Shortcuts />}
-                </div>
+                {topic === 'usage' ? <div className="dialog-body"><Usage /></div> : <Shortcuts />}
             </section>
         </div>
     );
@@ -100,7 +105,7 @@ function Usage() {
         <ul className="help-list">
             <li>
                 위쪽 막대의 도형 패널 버튼으로 왼쪽 도형 패널을 열고, 도형을 끌어 놓거나 눌러서 추가합니다.
-                캔버스에서 <kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd>를 누르면 마우스 위치에 상자, 제목 상자, 선을
+                캔버스에서 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>을 누르면 마우스 위치에 상자, 제목 상자, 선을
                 추가하고, <kbd>T</kbd>를 누르면 마우스 위치에 텍스트를 만들어 바로 입력합니다.
             </li>
             <li>상자를 다른 상자 안에 놓으면 그 안으로 들어갑니다.</li>
@@ -157,6 +162,10 @@ function Usage() {
                 보여 줍니다. 체크박스를 누르면 원문의 [ ]와 [x]가 바뀝니다. 서식이 입혀진 링크는 누르면 열리고, 기호가
                 보이는 링크는 <kbd>Ctrl</kbd>을 누른 채 누릅니다.
             </li>
+            <li>
+                메모 칸의 아래쪽 테두리를 끌어 높이를, 속성 패널의 왼쪽 가장자리를 끌어 너비를 바꿉니다. 두 번 누르면
+                원래 크기로 돌아갑니다.
+            </li>
             <li>선을 그릴 때 <kbd>Shift</kbd>를 누르면 수평·수직으로 맞춥니다.</li>
             <li>휠로 확대·축소하고, <kbd>Space</kbd>나 휠 버튼을 누른 채 끌어 화면을 옮깁니다.</li>
             <li>
@@ -205,24 +214,76 @@ function Usage() {
     );
 }
 
+/** Text of a shortcut that a search looks through, without case or spaces. */
+function normalize(text: string): string {
+    return text.toLowerCase().replace(/\s+/g, '');
+}
+
+/** Groups with the rows that hold every word of the query in their group, action or keys. */
+function findShortcuts(query: string): typeof SHORTCUT_GROUPS {
+    const words = query.split(/\s+/).filter(Boolean).map(normalize);
+
+    return SHORTCUT_GROUPS
+        .map(({ title, rows }) => ({
+            title,
+            rows: rows.filter(([action, keys]) => {
+                const text = normalize([title, action, ...keys].join(' '));
+                return words.every((word) => text.includes(word));
+            }),
+        }))
+        .filter(({ rows }) => rows.length > 0);
+}
+
 function Shortcuts() {
+    const [query, setQuery] = useState('');
+    const groups = findShortcuts(query);
+
     return (
-        <div className="shortcut-groups">
-            {SHORTCUT_GROUPS.map(({ title, rows }) => (
-                <section key={title} className="panel-section">
-                    <h3 className="panel-section-title">{title}</h3>
-                    <table className="shortcut-table">
-                        <tbody>
-                            {rows.map(([action, keys]) => (
-                                <tr key={action}>
-                                    <td>{action}</td>
-                                    <td>{keys}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </section>
-            ))}
-        </div>
+        <>
+            <div className="shortcut-search">
+                <input
+                    type="search"
+                    className="text-input"
+                    aria-label="단축키 검색"
+                    placeholder="기능이나 키로 찾기 (예: 복사, Ctrl+D)"
+                    value={query}
+                    autoFocus
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                        // Esc first clears the search, and closes the dialog once the search is empty.
+                        if (event.key === 'Escape' && query !== '') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setQuery('');
+                        }
+                    }}
+                />
+            </div>
+            <div className="dialog-body shortcut-groups">
+                {groups.length === 0 && <p className="empty-state">‘{query.trim()}’에 맞는 단축키가 없습니다.</p>}
+                {groups.map(({ title, rows }) => (
+                    <section key={title} className="panel-section">
+                        <h3 className="panel-section-title">{title}</h3>
+                        <table className="shortcut-table">
+                            <tbody>
+                                {rows.map(([action, keys]) => (
+                                    <tr key={action}>
+                                        <td>{action}</td>
+                                        <td>
+                                            {keys.map((key, index) => (
+                                                <Fragment key={key}>
+                                                    {index > 0 && ' '}
+                                                    <kbd>{key}</kbd>
+                                                </Fragment>
+                                            ))}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </section>
+                ))}
+            </div>
+        </>
     );
 }

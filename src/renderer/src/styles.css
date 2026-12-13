@@ -339,8 +339,48 @@ kbd {
 }
 
 .property-panel {
-  width: 300px;
+  position: relative;
+  /* The width comes from the panel, which the user sets by dragging its left edge. */
+  max-width: 50%;
   margin-left: 0;
+}
+
+/* Edge that resizes a box when dragged. It shows an accent line while it is pointed at or dragged. */
+.resize-handle {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.resize-handle::after {
+  position: absolute;
+  border-radius: 2px;
+  content: "";
+  transition: background-color 0.12s;
+}
+
+.resize-handle:focus-visible {
+  outline: none;
+}
+
+.resize-handle:hover::after,
+.resize-handle:active::after,
+.resize-handle:focus-visible::after {
+  background: var(--accent);
+}
+
+.panel-resize-handle {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+}
+
+.panel-resize-handle::after {
+  top: 12px;
+  bottom: 12px;
+  left: 1px;
+  width: 3px;
 }
 
 .panel-header {
@@ -378,6 +418,12 @@ kbd {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
+}
+
+.shape-grid + .shape-grid {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
 .shape-item {
@@ -465,6 +511,15 @@ kbd {
 .dialog-body {
   overflow-y: auto;
   padding: 4px 20px 20px;
+}
+
+/* The shortcuts dialog keeps its height while a search narrows the list, so the search box stays in place. */
+.shortcuts-dialog {
+  height: min(680px, calc(100vh - 80px));
+}
+
+.shortcut-search {
+  padding: 4px 20px 6px;
 }
 
 .file-dialog {
@@ -615,6 +670,26 @@ kbd {
   resize: vertical;
 }
 
+.memo-frame {
+  position: relative;
+}
+
+/* The grip sits on the bottom border, so the box shows where to drag it. */
+.memo-resize-handle {
+  right: 0;
+  bottom: -5px;
+  left: 0;
+  height: 11px;
+}
+
+.memo-resize-handle::after {
+  top: 4px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 3px;
+  background: #d1d5db;
+}
+
 .memo-editor {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -625,6 +700,16 @@ kbd {
 .memo-editor:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+/* A memo box with a height that the user set scrolls its text instead of growing with it. */
+.memo-editor.is-sized .cm-editor {
+  height: 100%;
+  max-height: none;
+}
+
+.memo-editor.is-sized .cm-content {
+  min-height: 100%;
 }
 
 /* Live preview of Markdown in a memo. Marks show dimmed where the cursor is, and are hidden elsewhere. */
