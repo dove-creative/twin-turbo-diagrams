@@ -149,13 +149,13 @@ npm run sample -- ttc
 | 페이지 바꾸기 | 탭 누르기, `Ctrl+PageUp` / `Ctrl+PageDown` |
 | 편집 | `Ctrl+Z` / `Ctrl+Y`, `Ctrl+C` / `Ctrl+V`, `Ctrl+D`, `Delete`, 방향키 |
 
-전체 사용법과 단축키는 앱의 도움말 메뉴에서 볼 수 있다. `F1`을 눌러도 사용법이 열린다.
+앱의 도움말 → 사용법을 누르면 브라우저에서 이 문서가 열린다. 인터넷 연결 없이도 도움말 → 단축키를 누르면 앱 안에서 단축키를, `F1`을 누르면 간단한 사용법을 볼 수 있다.
 
 ## 문서
 
 - [파일 형식](docs/파일%20형식.md) — 저장 파일의 구조와 다이어그램 표기를 읽는 방법
-- [Rack](guidelines/blackthunder-conventions/conventions/03.1.%20Rack.md) — 의존관계에 따라 구획을 나누는 기준
-- [Twin Turbo Composition (TTC)](guidelines/blackthunder-conventions/conventions/03.2.%20Twin%20Turbo%20Composition%20%28TTC%29.md) — Unit과 Component의 배치와 화살표의 의미
+- [Rack](https://github.com/dove-creative/blackthunder-conventions/blob/main/conventions/03.1.%20Rack.md) — 의존관계에 따라 구획을 나누는 기준
+- [Twin Turbo Composition (TTC)](https://github.com/dove-creative/blackthunder-conventions/blob/main/conventions/03.2.%20Twin%20Turbo%20Composition%20%28TTC%29.md) — Unit과 Component의 배치와 화살표의 의미
 
 ## 테스트
 
@@ -165,3 +165,7 @@ npm run sample -- ttc
 npm run typecheck
 npm test
 ```
+
+## 라이선스
+
+MIT 라이선스로 배포한다. 자세한 내용은 [LICENSE.md](LICENSE.md)를 참고한다.

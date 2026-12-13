@@ -50,8 +50,19 @@ const FILE_MENU_ITEMS: MenuItems = [
     { label: '다른 이름으로 저장...', shortcut: 'Ctrl+Shift+S', action: () => saveDocument(true) },
 ];
 
+/** The project's README on GitHub, which is the full usage guide. */
+const USAGE_PAGE_URL = 'https://github.com/dove-creative/twin-turbo-diagrams#readme';
+
+/** Opens the usage guide in the browser. F1 still opens the usage in the help dialog, which works offline. */
+async function openUsagePage(): Promise<void> {
+    const error = await window.desktopApi.openLink(USAGE_PAGE_URL, null);
+
+    if (error !== null)
+        await window.desktopApi.showError(error);
+}
+
 const HELP_MENU_ITEMS: MenuItems = [
-    { label: '사용법', shortcut: 'F1', action: () => openHelp('usage') },
+    { label: '사용법', action: () => void openUsagePage() },
     { label: '단축키', action: () => openHelp('shortcuts') },
 ];
 
