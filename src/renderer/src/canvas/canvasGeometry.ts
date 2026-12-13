@@ -1,9 +1,9 @@
-import { LINE_SIDES } from '../model/constants';
 import { getBottom, getCenter, getRight } from '../model/geometry';
-import { getColumnCount, getColumnEdges, getRowCount, getRowEdges } from '../model/grid';
+import { getColumnCount, getColumnEdges, getRowCount, getRowEdges, isSameCell } from '../model/grid';
 import type { GridAxis } from '../model/gridEditing';
-import { getSideAnchor, SIDE_DIRECTIONS } from '../model/routing';
-import type { DiagramNode, LineSide, Point, Rect } from '../model/types';
+import { getCellAnchors, type CellAnchor } from '../model/lineCells';
+import { SIDE_DIRECTIONS } from '../model/routing';
+import type { CellRef, DiagramNode, LineSide, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 
 // Screen-space helpers shared by hit testing and the overlay.
@@ -75,9 +75,26 @@ export function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
     ];
 }
 
-/** Screen positions of the connection anchors in the middle of each side, where a fixed line end attaches. */
-export function getAnchorPoints(node: DiagramNode, viewport: Viewport): [LineSide, Point][] {
-    return LINE_SIDES.map((side) => [side, toScreen(getSideAnchor(node, side), viewport)]);
+/** A connection anchor: the side of an outer cell that a fixed line end stays on. */
+export interface AnchorRef {
+    cell: CellRef;
+    side: LineSide;
+}
+
+export function isSameAnchor(first: AnchorRef | null, second: AnchorRef | null): boolean {
+    return first !== null && second !== null && first.side === second.side && isSameCell(first.cell, second.cell);
+}
+
+export function getAnchorKey({ cell, side }: AnchorRef): string {
+    return `${cell.row}-${cell.column}-${side}`;
+}
+
+/**
+ * Screen positions of the connection anchors, where a fixed line end attaches: the middle of each side of each cell
+ * on the outline.
+ */
+export function getAnchorPoints(node: DiagramNode, viewport: Viewport): CellAnchor[] {
+    return getCellAnchors(node).map((anchor) => ({ ...anchor, point: toScreen(anchor.point, viewport) }));
 }
 
 /** A single selected box shows resize handles on the same points, and they take precedence over its anchors. */
@@ -86,15 +103,17 @@ export function hasResizeHandles(node: DiagramNode, selection: Selection): boole
         && selection.nodeIds.length === 1 && selection.nodeIds[0] === node.id;
 }
 
-/** Screen positions of the four handles that start a new arrow from a node, just outside each side's anchor. */
-export function getConnectionHandlePoints(node: DiagramNode, viewport: Viewport): [LineSide, Point][] {
-    return LINE_SIDES.map((side) => {
-        const anchor = toScreen(getSideAnchor(node, side), viewport);
-        const direction = SIDE_DIRECTIONS[side];
-        return [side, {
-            x: anchor.x + direction.x * CONNECTION_HANDLE_OFFSET,
-            y: anchor.y + direction.y * CONNECTION_HANDLE_OFFSET,
-        }];
+/** Screen positions of the handles that start a new arrow from a node, just outside each anchor. */
+export function getConnectionHandlePoints(node: DiagramNode, viewport: Viewport): CellAnchor[] {
+    return getAnchorPoints(node, viewport).map((anchor) => {
+        const direction = SIDE_DIRECTIONS[anchor.side];
+        return {
+            ...anchor,
+            point: {
+                x: anchor.point.x + direction.x * CONNECTION_HANDLE_OFFSET,
+                y: anchor.point.y + direction.y * CONNECTION_HANDLE_OFFSET,
+            },
+        };
     });
 }
 

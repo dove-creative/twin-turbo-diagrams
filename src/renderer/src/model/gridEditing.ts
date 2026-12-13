@@ -16,11 +16,14 @@ import {
     transposeNode,
     type CellRange,
 } from './grid';
+import { findAttachCell, getCellSides, getSideMiddle, resolveEndCell } from './lineCells';
 import { joinTextLines, TEXT_STYLE_NAMES, withTextRuns, type TextStyleName } from './richText';
-import type { Diagram, DiagramNode, GridCell, Point } from './types';
+import { SIDE_DIRECTIONS } from './routing';
+import type { Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, LineSide, Point, Rect } from './types';
 
-// Changes to the grid of a box. Each change also keeps the children in their cells, moving them with their cells.
-// Rows are handled as the columns of the transposed box, so every change is written once for columns.
+// Changes to the grid of a box. Each change also keeps the children in their cells, moving them with their cells, and
+// the line ends on its cells. Rows are handled as the columns of the transposed box, so every change is written once
+// for columns.
 
 export type GridAxis = 'column' | 'row';
 
@@ -54,11 +57,17 @@ function editGrid(
 
     const isRow = axis === 'row';
     const children = diagram.nodes.filter((node) => node.parentId === nodeId);
-    const childCells = children.map((child) => getChildCellIndex(original, child));
-    const childCenters = children.map((child) => {
-        const center = getCenter(child);
-        return isRow ? { x: center.y, y: center.x } : center;
+    const ends = diagram.lines.flatMap((line) => [line.start, line.end]).filter((end) => end.nodeId === nodeId);
+
+    // Line ends go along as if they were children in their cells, at their anchors or at the middle of their cells.
+    const endCells = ends.map((end) => resolveEndCell(original, end));
+    const endCenters = ends.map((end, index) => {
+        const rect = getCellRect(original, original.cells[endCells[index]]);
+        return end.side === undefined ? getCenter(rect) : getInnerAnchor(rect, end.side);
     });
+    const childCells = [...children.map((child) => getChildCellIndex(original, child)), ...endCells];
+    const childCenters = [...children.map(getCenter), ...endCenters]
+        .map((center) => isRow ? { x: center.y, y: center.x } : center);
     const result = edit(isRow ? transposeNode(original) : original, childCells, childCenters);
 
     if (result === null)
@@ -88,7 +97,49 @@ function editGrid(
             settlingIds.push(child.id);
     }
 
+    next = moveLineEnds(next, edited, ends, result.plans.slice(children.length).map((plan) => edited.cells[plan.cell]));
     return growContainers(settleIntoContainers(next, settlingIds), [nodeId]);
+}
+
+/** A point just inside the middle of a cell's part of a side, which lies in that cell rather than on its edge. */
+function getInnerAnchor(rect: Rect, side: LineSide): Point {
+    const point = getSideMiddle(rect, side);
+    const direction = SIDE_DIRECTIONS[side];
+    return { x: point.x - direction.x * 0.5, y: point.y - direction.y * 0.5 };
+}
+
+/**
+ * Attaches each end to the cell that its old cell became. When that cell is no longer on the outline, or no longer on
+ * the end's fixed side, the end goes to the outer cell on that side at the same position.
+ */
+function moveLineEnds(diagram: Diagram, node: DiagramNode, ends: LineEnd[], cells: GridCell[]): Diagram {
+    if (ends.length === 0)
+        return diagram;
+
+    const targets = new Map<LineEnd, LineEnd>();
+
+    for (const [index, end] of ends.entries()) {
+        const cell = cells[index];
+        const sides = getCellSides(node, cell);
+        let target = cell;
+
+        if (end.side === undefined ? sides.length === 0 : !sides.includes(end.side)) {
+            const rect = getCellRect(node, cell);
+            const point = end.side === undefined ? getCenter(rect) : getSideMiddle(rect, end.side);
+            target = node.cells[findAttachCell(node, point, end.side)];
+        }
+
+        targets.set(end, { ...end, cell: { row: target.row, column: target.column } });
+    }
+
+    const lines = diagram.lines.map((line): DiagramLine => {
+        const start = targets.get(line.start);
+        const end = targets.get(line.end);
+        return start === undefined && end === undefined
+            ? line
+            : { ...line, start: start ?? line.start, end: end ?? line.end };
+    });
+    return { ...diagram, lines };
 }
 
 /**
@@ -268,14 +319,7 @@ export function mergeGridCells(diagram: Diagram, nodeId: string, range: CellRang
 
 /** Splits every merged cell of a block back into single cells. The top left cell keeps the text. */
 export function splitGridCells(diagram: Diagram, nodeId: string, range: CellRange): Diagram {
-    const original = diagram.nodes.find((node) => node.id === nodeId);
-
-    if (original === undefined)
-        return diagram;
-
-    const children = diagram.nodes.filter((node) => node.parentId === nodeId);
-
-    return editGrid(diagram, nodeId, 'column', (node, childCells) => {
+    return editGrid(diagram, nodeId, 'column', (node, childCells, childCenters) => {
         const indexes = getCellIndexesInRange(node, range)
             .filter((index) => node.cells[index].rowSpan > 1 || node.cells[index].columnSpan > 1);
 
@@ -307,7 +351,7 @@ export function splitGridCells(diagram: Diagram, nodeId: string, range: CellRang
             if (!indexes.includes(cellIndex))
                 return { cell: cells.indexOf(node.cells[cellIndex]), shift: 0, settles: false };
 
-            return { cell: getCellIndexAt(split, getCenter(children[childIndex])), shift: 0, settles: true };
+            return { cell: getCellIndexAt(split, childCenters[childIndex]), shift: 0, settles: true };
         });
 
         return { node: split, plans };

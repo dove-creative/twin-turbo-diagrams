@@ -6,6 +6,22 @@ export interface DrawioPage {
 }
 
 export const A4: Paper = { width: 827, height: 1169, scale: 1, visible: true };
+
+/** Marker size that draw.io uses when a style sets none. */
+export const DRAWIO_MARKER_SIZE = 6;
+
+/**
+ * Marker size in the editor's percent for a draw.io marker size. draw.io draws a marker of size `size` as long as the
+ * size and the 1 pixel stroke together, and an editor marker is 20 pixels long at 100%.
+ */
+export function fromDrawioMarkerSize(size: number): number {
+    return Math.round((size + 1) * 5);
+}
+
+/** draw.io marker size for a marker size in the editor's percent. */
+export function toDrawioMarkerSize(percent: number): number {
+    return Math.max(1, percent / 5 - 1);
+}
 const MAX_PAGE_BYTES = 64 * 1024 * 1024;
 
 export function readDrawioPages(content: string): DrawioPage[] {

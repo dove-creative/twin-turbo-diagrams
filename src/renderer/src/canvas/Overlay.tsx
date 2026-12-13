@@ -1,7 +1,8 @@
 import { getRangeRect, type CellRange } from '../model/grid';
-import type { DiagramNode, LineSide, Point, Rect } from '../model/types';
+import type { DiagramNode, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 import {
+    getAnchorKey,
     getAnchorPoints,
     getConnectionHandlePoints,
     getGridEditNode,
@@ -10,8 +11,10 @@ import {
     getSegmentHandlePoints,
     getShapedLineId,
     hasResizeHandles,
+    isSameAnchor,
     toScreen,
     toScreenRect,
+    type AnchorRef,
 } from './canvasGeometry';
 import { formatPoints } from './LinesLayer';
 
@@ -21,11 +24,11 @@ export interface OverlayState {
     highlightId: string | null;
     /** Shows the side anchors of the highlighted node while a line end is dragged. */
     showsAnchors: boolean;
-    /** Side that the dragged line end stays on, or `null` for an automatic side. */
-    anchorSide: LineSide | null;
+    /** Anchor that the dragged line end stays on, or `null` for an automatic side. */
+    anchor: AnchorRef | null;
 }
 
-export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null, showsAnchors: false, anchorSide: null };
+export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null, showsAnchors: false, anchor: null };
 
 interface OverlayProps {
     nodeMap: ReadonlyMap<string, DiagramNode>;
@@ -36,7 +39,7 @@ interface OverlayProps {
     hoveredNode: DiagramNode | null;
     showConnectionHandles: boolean;
     /** Anchor of the hovered node under the pointer, which starts a fixed line when dragged. */
-    hoveredAnchor: LineSide | null;
+    hoveredAnchor: AnchorRef | null;
     isPickingLink: boolean;
     /** Selected block of cells of the only selected box. */
     cellRange: CellRange | null;
@@ -66,17 +69,20 @@ export function Overlay(props: OverlayProps) {
         && !hasResizeHandles(hoveredNode, selection);
 
     // Anchors look like draw.io connection points. A circle marks the one a dragged line end will stay on.
-    const renderAnchors = (node: DiagramNode, activeSide: LineSide | null) => (
-        getAnchorPoints(node, viewport).map(([side, { x, y }]) => (
-            <g key={side}>
-                <path
-                    className="overlay-anchor"
-                    d={`M${x - ANCHOR_SIZE} ${y - ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y + ANCHOR_SIZE}`
-                        + `M${x - ANCHOR_SIZE} ${y + ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y - ANCHOR_SIZE}`}
-                />
-                {side === activeSide && <circle className="overlay-anchor-active" cx={x} cy={y} r={7} />}
-            </g>
-        ))
+    const renderAnchors = (node: DiagramNode, active: AnchorRef | null) => (
+        getAnchorPoints(node, viewport).map((anchor) => {
+            const { x, y } = anchor.point;
+            return (
+                <g key={getAnchorKey(anchor)}>
+                    <path
+                        className="overlay-anchor"
+                        d={`M${x - ANCHOR_SIZE} ${y - ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y + ANCHOR_SIZE}`
+                            + `M${x - ANCHOR_SIZE} ${y + ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y - ANCHOR_SIZE}`}
+                    />
+                    {isSameAnchor(anchor, active) && <circle className="overlay-anchor-active" cx={x} cy={y} r={7} />}
+                </g>
+            );
+        })
     );
 
     const renderRect = (rect: Rect, className: string, key?: string) => {
@@ -159,13 +165,19 @@ export function Overlay(props: OverlayProps) {
 
             {highlighted !== null && renderRect(highlighted, 'overlay-highlight')}
 
-            {highlighted !== null && overlay.showsAnchors && renderAnchors(highlighted, overlay.anchorSide)}
+            {highlighted !== null && overlay.showsAnchors && renderAnchors(highlighted, overlay.anchor)}
 
             {props.isPickingLink && hoveredNode !== null && renderRect(hoveredNode, 'overlay-link-target')}
 
             {props.showConnectionHandles && hoveredNode !== null && getConnectionHandlePoints(hoveredNode, viewport)
-                .map(([side, point]) => (
-                    <circle key={side} className="overlay-connection-handle" cx={point.x} cy={point.y} r={5} />
+                .map((handle) => (
+                    <circle
+                        key={getAnchorKey(handle)}
+                        className="overlay-connection-handle"
+                        cx={handle.point.x}
+                        cy={handle.point.y}
+                        r={5}
+                    />
                 ))}
 
             {showsHoverAnchors && renderAnchors(hoveredNode, props.hoveredAnchor)}

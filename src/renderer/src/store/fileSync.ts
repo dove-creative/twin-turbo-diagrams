@@ -1,6 +1,14 @@
-import { parseDocument } from '../model/fileFormat';
+import { parseDocument, serializeDocument } from '../model/fileFormat';
 import type { OpenedFile } from '../../../shared/desktopApi';
-import { isDirty, reloadDocument, setFileNotice, useEditorStore, type EditorState } from './editorStore';
+import {
+    getPages,
+    isDirty,
+    markSaved,
+    reloadDocument,
+    setFileNotice,
+    useEditorStore,
+    type EditorState,
+} from './editorStore';
 import { autoSaveDocument, getErrorMessage, isSaveInProgress, settleUnsavedChanges } from './fileActions';
 
 // Keeps the editor and its file in step, as an editor with auto save does: changes are saved a moment after the last
@@ -91,6 +99,14 @@ function handleFileChanged({ path, content }: OpenedFile): void {
     if (state.filePath !== path)
         return;
 
+    // A file that holds what the editor shows changes nothing, so the editor only takes it as saved. Another window
+    // that made the same edit, such as aligning the origin of the same file, saves such a file.
+    if (state.gestureBase === null && !isSaveInProgress() && holdsDocument(state, content)) {
+        markSaved(getPages(state), path);
+        window.desktopApi.acceptFileChange(content);
+        return;
+    }
+
     // Unsaved work in the editor is never replaced without asking.
     const hasOwnWork = isDirty(state)
         || state.gestureBase !== null
@@ -101,6 +117,15 @@ function handleFileChanged({ path, content }: OpenedFile): void {
         setFileNotice({ kind: 'conflict', content });
     else
         reloadFromDisk(content);
+}
+
+/** Whether a file's text holds the pages that the editor shows, however the text is laid out. */
+function holdsDocument(state: EditorState, content: string): boolean {
+    try {
+        return serializeDocument(parseDocument(content)) === serializeDocument({ pages: getPages(state) });
+    } catch {
+        return false;
+    }
 }
 
 async function closeWindow(): Promise<void> {

@@ -61,6 +61,11 @@ export interface DesktopApi {
     /** Opens a Twin Turbo document, or reads a draw.io file to import. Only a Twin Turbo document is confirmed. */
     openFile(source: OpenFileSource): Promise<OpenedFile | null>;
     /**
+     * Opens a file dropped on the window as `openFile` does a chosen file. Only the preload takes the path, from the
+     * dropped file itself, so the renderer cannot name a path.
+     */
+    openDroppedFile(file: File): Promise<OpenedFile>;
+    /**
      * Asks for a Twin Turbo document or a draw.io file, as opening does, to bring into the open document. The file
      * never becomes the document.
      */
@@ -97,6 +102,7 @@ export interface DesktopApi {
 
 export const IpcChannel = {
     OpenFile: 'file:open',
+    OpenDroppedFile: 'file:open-dropped',
     ChooseImportFile: 'file:choose-import',
     ChooseExportFile: 'file:choose-export',
     ExportFile: 'file:export',

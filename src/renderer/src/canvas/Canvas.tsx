@@ -15,7 +15,6 @@ import {
     buildNodeMap,
     collectWithDescendants,
     copyFragment,
-    createLine,
     findTopmostNodeAt,
     getAncestorIds,
     getRenderOrder,
@@ -36,11 +35,11 @@ import {
     snapToGrid,
     unionRects,
 } from '../model/geometry';
-import { LINE_SIDES } from '../model/constants';
 import { findCellIndex, getCellIndexAt, hasGrid } from '../model/grid';
 import { moveGridLine, resizeBox, type GridAxis } from '../model/gridEditing';
-import { getSideAnchor, moveSegment, routeLine } from '../model/routing';
-import type { Diagram, DiagramNode, LineEnd, LineMarker, LineSide, Point, Rect } from '../model/types';
+import { findAttachCell, type CellAnchor } from '../model/lineCells';
+import { moveSegment, routeLine } from '../model/routing';
+import type { CellRef, Diagram, DiagramNode, LineEnd, LineSide, Point, Rect } from '../model/types';
 import { isTypingTarget } from '../dom';
 import {
     beginGesture,
@@ -48,6 +47,7 @@ import {
     cancelLinkPick,
     clearSelection,
     completeLinkPick,
+    createNewLine,
     createTextAndEdit,
     EMPTY_SELECTION,
     endGesture,
@@ -82,6 +82,7 @@ import {
     hasResizeHandles,
     RESIZE_CURSORS,
     toScreen,
+    type AnchorRef,
     type ResizeHandle,
 } from './canvasGeometry';
 import { LinesLayer } from './LinesLayer';
@@ -180,10 +181,33 @@ type Gesture =
     | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean }
     | { kind: 'segment'; lineId: string; index: number; baseRoute: Point[]; startClient: Point; hasMoved: boolean };
 
-/** Node that a line end attaches to, and the side it stays on, or `null` for an automatic side. */
+/** Cell that a line end attaches to, and the side it stays on, or `null` for an automatic side. */
 interface Attachment {
     node: DiagramNode;
+    cell: CellRef;
     side: LineSide | null;
+}
+
+/** The anchor nearest a screen point within a distance. Anchors of stacked rows can lie close together. */
+function findNearestAnchor(anchors: CellAnchor[], screen: Point, distance: number): CellAnchor | null {
+    let nearest: CellAnchor | null = null;
+    let nearestDistance = distance;
+
+    for (const anchor of anchors) {
+        const current = Math.hypot(anchor.point.x - screen.x, anchor.point.y - screen.y);
+
+        if (current <= nearestDistance) {
+            nearest = anchor;
+            nearestDistance = current;
+        }
+    }
+
+    return nearest;
+}
+
+/** A line end attached as the pointer found it, at a canvas point. */
+function toLineEnd({ node, cell, side }: Attachment, point: Point): LineEnd {
+    return { nodeId: node.id, x: point.x, y: point.y, cell, ...(side === null ? {} : { side }) };
 }
 
 type HandleHit =
@@ -202,12 +226,13 @@ export function Canvas() {
     const hoveredNodeIdRef = useRef<string | null>(null);
     const isSpaceHeldRef = useRef(false);
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-    const [hoveredAnchor, setHoveredAnchor] = useState<LineSide | null>(null);
+    const [hoveredAnchor, setHoveredAnchor] = useState<AnchorRef | null>(null);
     const [overlay, setOverlay] = useState<OverlayState>(EMPTY_OVERLAY);
     const [isGestureActive, setIsGestureActive] = useState(false);
 
     const diagram = useEditorStore((state) => state.diagram);
     const viewport = useEditorStore((state) => state.viewport);
+    const isGridVisible = useEditorStore((state) => state.isGridVisible);
     const selection = useEditorStore((state) => state.selection);
     const tool = useEditorStore((state) => state.tool);
     const editingNodeId = useEditorStore((state) => state.editingNodeId);
@@ -300,23 +325,25 @@ export function Canvas() {
         if (node === undefined)
             return null;
 
-        const handle = getConnectionHandlePoints(node, state.viewport)
-            .find(([, point]) => Math.hypot(point.x - screen.x, point.y - screen.y) <= CONNECTION_HIT_DISTANCE);
-        const side = handle?.[0] ?? hitTestAnchor(state, node, screen);
-        return side === null ? null : { node, side };
+        const handles = getConnectionHandlePoints(node, state.viewport);
+        const handle = findNearestAnchor(handles, screen, CONNECTION_HIT_DISTANCE);
+        const anchor = handle ?? hitTestAnchor(state, node, screen);
+        return anchor === null ? null : { node, cell: anchor.cell, side: anchor.side };
     };
 
     /** Anchor on the outline of a node, like a draw.io connection point. */
-    const hitTestAnchor = (state: EditorState, node: DiagramNode, screen: Point): LineSide | null => {
+    const hitTestAnchor = (state: EditorState, node: DiagramNode, screen: Point): AnchorRef | null => {
         if (hasResizeHandles(node, state.selection))
             return null;
 
-        const hit = getAnchorPoints(node, state.viewport)
-            .find(([, point]) => Math.hypot(point.x - screen.x, point.y - screen.y) <= ANCHOR_START_DISTANCE);
-        return hit?.[0] ?? null;
+        const hit = findNearestAnchor(getAnchorPoints(node, state.viewport), screen, ANCHOR_START_DISTANCE);
+        return hit === null ? null : { cell: hit.cell, side: hit.side };
     };
 
-    /** A point near a side's anchor fixes the end on that side. Elsewhere on a node, the route picks the side. */
+    /**
+     * A point near an anchor fixes the end on that side of its cell. Elsewhere on a node, the end attaches to the outer
+     * cell under the point, or the nearest one, and the route picks the side.
+     */
     const hitTestAttachment = (
         state: EditorState,
         screen: Point,
@@ -331,19 +358,26 @@ export function Canvas() {
             if (excludedIds.has(node.id))
                 continue;
 
-            for (const side of LINE_SIDES) {
-                const anchor = toScreen(getSideAnchor(node, side), state.viewport);
-                const distance = Math.hypot(anchor.x - screen.x, anchor.y - screen.y);
+            for (const { cell, side, point } of getAnchorPoints(node, state.viewport)) {
+                const distance = Math.hypot(point.x - screen.x, point.y - screen.y);
 
                 if (distance <= nearestDistance) {
-                    nearest = { node, side };
+                    nearest = { node, cell, side };
                     nearestDistance = distance;
                 }
             }
         }
 
-        const node = nearest === null ? findTopmostNodeAt(state.diagram, world, { excludedIds }) : null;
-        return nearest ?? (node === null ? null : { node, side: null });
+        if (nearest !== null)
+            return nearest;
+
+        const node = findTopmostNodeAt(state.diagram, world, { excludedIds });
+
+        if (node === null)
+            return null;
+
+        const { row, column } = node.cells[findAttachCell(node, world)];
+        return { node, cell: { row, column }, side: null };
     };
 
     const hitTestLine = (state: EditorState, world: Point): string | null => {
@@ -372,14 +406,14 @@ export function Canvas() {
         event: ReactPointerEvent<HTMLDivElement>,
         start: Attachment | null,
         world: Point,
-        endMarker: LineMarker,
+        kind: 'arrow' | 'line',
     ): void => {
         const { diagram: current } = useEditorStore.getState();
         const point = start === null ? snapPointToGrid(world) : world;
-        const line = createLine(
-            { nodeId: start?.node.id ?? null, x: point.x, y: point.y, ...(start?.side ? { side: start.side } : {}) },
+        const line = createNewLine(
+            start === null ? { nodeId: null, x: point.x, y: point.y } : toLineEnd(start, point),
             { nodeId: null, x: point.x, y: point.y },
-            endMarker,
+            kind,
         );
 
         beginGesture();
@@ -458,8 +492,8 @@ export function Canvas() {
         }
 
         if (state.tool === 'arrow' || state.tool === 'line') {
-            const endMarker = state.tool === 'arrow' ? 'arrow' : 'none';
-            startNewLine(event, hitTestAttachment(state, screen, world, new Set()), world, endMarker);
+            const kind = state.tool === 'arrow' ? 'arrow' : 'line';
+            startNewLine(event, hitTestAttachment(state, screen, world, new Set()), world, kind);
             return;
         }
 
@@ -689,10 +723,7 @@ export function Canvas() {
                 let end: LineEnd;
 
                 if (target !== null) {
-                    end = { nodeId: target.node.id, x: world.x, y: world.y };
-
-                    if (target.side !== null)
-                        end.side = target.side;
+                    end = toLineEnd(target, world);
                 } else {
                     let point = snapPointToGrid(world);
 
@@ -715,7 +746,7 @@ export function Canvas() {
                     ...EMPTY_OVERLAY,
                     highlightId: target?.node.id ?? null,
                     showsAnchors: true,
-                    anchorSide: target?.side ?? null,
+                    anchor: target === null || target.side === null ? null : { cell: target.cell, side: target.side },
                 });
                 break;
             }
@@ -1060,7 +1091,7 @@ export function Canvas() {
         <div
             ref={containerRef}
             className="canvas"
-            style={getGridStyle(viewport)}
+            style={isGridVisible ? getGridStyle(viewport) : undefined}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishGesture}

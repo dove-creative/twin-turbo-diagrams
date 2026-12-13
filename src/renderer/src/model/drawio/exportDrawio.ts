@@ -10,7 +10,7 @@ import {
     TEXT_STYLE_NAMES,
 } from '../richText';
 import type { Diagram, DiagramNode, DiagramPage, GridCell, LineMarker, Point } from '../types';
-import { A4 } from './xml';
+import { A4, toDrawioMarkerSize } from './xml';
 
 const MARGIN = 60;
 const ARROWS: Record<LineMarker, string> = {
@@ -265,7 +265,7 @@ function cellStyle(cell: GridCell): string {
 
 function markerStyle(side: 'start' | 'end', marker: LineMarker, size: number): string {
     const fill = marker === 'arrow' || marker.startsWith('hollow-') ? 0 : 1;
-    return `${side}Arrow=${ARROWS[marker]};${side}Fill=${fill};${side}Size=${size / 10};`;
+    return `${side}Arrow=${ARROWS[marker]};${side}Fill=${fill};${side}Size=${toDrawioMarkerSize(size)};`;
 }
 
 /**

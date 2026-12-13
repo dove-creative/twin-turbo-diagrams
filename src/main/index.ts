@@ -138,6 +138,20 @@ function registerIpcHandlers(): void {
     const launchPath = args.find((arg) => !arg.startsWith('-') && hasDiagramExtension(arg));
     let pendingFile: OpenedFile | null = null;
 
+    /** Reads a file that the user chose or dropped. Only a Twin Turbo document waits to be confirmed. */
+    const readChosenFile = async (path: string): Promise<OpenedFile> => {
+        // Interchange files never become the watched document or a recent Twin Turbo document.
+        if (hasDrawioExtension(path))
+            return { path, content: await readFile(path, 'utf8') };
+
+        if (!hasDiagramExtension(path))
+            throw new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일만 열 수 있습니다.`);
+
+        const content = await readFile(path, 'utf8');
+        pendingFile = { path, content };
+        return { path, content };
+    };
+
     ipcMain.handle(IpcChannel.GetRecentFiles, () => getRecentFiles());
     ipcMain.handle(IpcChannel.RemoveRecentFile, (_, id: string | null) => removeRecentFile(id));
 
@@ -242,14 +256,7 @@ function registerIpcHandlers(): void {
             if (result.canceled || result.filePaths.length === 0)
                 return null;
 
-            path = result.filePaths[0];
-
-            // Interchange files never become the watched document or a recent Twin Turbo document.
-            if (hasDrawioExtension(path))
-                return { path, content: await readFile(path, 'utf8') };
-
-            if (!hasDiagramExtension(path))
-                throw new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일을 선택해 주세요.`);
+            return readChosenFile(result.filePaths[0]);
         } else if (source === 'launch' && launchPath !== undefined) {
             path = resolve(launchPath);
         } else {
@@ -281,6 +288,14 @@ function registerIpcHandlers(): void {
 
             throw error;
         }
+    });
+
+    // The preload takes the path from the dropped file, and an empty path means that the file is not on the disk.
+    ipcMain.handle(IpcChannel.OpenDroppedFile, async (_, path: string): Promise<OpenedFile> => {
+        if (typeof path !== 'string' || !isAbsolute(path))
+            throw new Error('끌어다 놓은 항목은 디스크의 파일이 아닙니다.');
+
+        return readChosenFile(path);
     });
 
     // Only remember and follow files that the renderer successfully parsed.

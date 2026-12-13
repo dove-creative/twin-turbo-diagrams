@@ -4,15 +4,19 @@ import {
     closeExportDialog,
     closeImportDialog,
     isDirty,
+    receivePreferences,
     useEditorStore,
     type EditorState,
 } from './store/editorStore';
 import { getDocumentName } from './store/fileActions';
 import { startFileSync } from './store/fileSync';
+import { watchPreferences } from './store/preferences';
 import { ExportDialog } from './ui/ExportDialog';
+import { FileDropOverlay } from './ui/FileDropOverlay';
 import { FileNoticeBanner } from './ui/FileNoticeBanner';
 import { HelpDialog } from './ui/HelpDialog';
 import { ImportDialog } from './ui/ImportDialog';
+import { OriginNotice } from './ui/OriginNotice';
 import { PageTabs } from './ui/PageTabs';
 import { PropertyPanel } from './ui/PropertyPanel';
 import { ShapePanel } from './ui/ShapePanel';
@@ -32,6 +36,7 @@ export function App() {
     useShortcuts();
     useDocumentStatusSync();
     useEffect(startFileSync, []);
+    useEffect(() => watchPreferences(receivePreferences), []);
 
     return (
         <div className="app">
@@ -44,6 +49,7 @@ export function App() {
                         <div className="canvas-banner">연결할 상자를 누르세요. Esc를 누르면 취소합니다.</div>
                     )}
                     <FileNoticeBanner />
+                    <OriginNotice />
                     <PageTabs />
                     <ZoomControls />
                 </main>
@@ -52,6 +58,7 @@ export function App() {
             <HelpDialog />
             {importRequest && <ImportDialog request={importRequest} onClose={closeImportDialog} />}
             {exportTarget && <ExportDialog target={exportTarget} onClose={closeExportDialog} />}
+            <FileDropOverlay />
         </div>
     );
 }

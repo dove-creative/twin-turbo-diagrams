@@ -6,7 +6,8 @@ import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
 import { FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
 import {
-    buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment, moveItems, removeItems,
+    alignOrigin, buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment,
+    measureDiagram, moveItems, ORIGIN_MARGIN, removeItems,
 } from '../src/renderer/src/model/diagram';
 import { exportDrawio } from '../src/renderer/src/model/drawio/exportDrawio';
 import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
@@ -20,26 +21,35 @@ import {
 } from '../src/renderer/src/model/richText';
 import { measureTextNode, measureWidestWord } from '../src/renderer/src/model/textMeasure';
 import {
-    createCell, getBorderSegments, getColumnCount, getNodeName, getRowCount,
+    createCell, getBorderSegments, getCellRect, getColumnCount, getNodeName, getRowCount,
 } from '../src/renderer/src/model/grid';
+import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
 import {
     insertGridLine, mergeGridCells, moveGridLine, removeGridLines, resizeBox, splitGridCells, updateCells,
     type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
-import { getSideAnchor, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
+import { moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
-    Diagram, DiagramDocument, DiagramLine, DiagramNode, LineSide, NodeType, Point, TextRun, TextStyle,
+    CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, LineEnd, LineSide, NodeType, Point, TextRun,
+    TextStyle,
 } from '../src/renderer/src/model/types';
 import {
-    addPage, closeExportDialog, closeImportDialog, commitDiagram, commitNodeText, deletePage, deleteSelection,
+    addPage, closeExportDialog, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
+    deleteSelection, hasUndoneOriginAlignment, insertPaletteItem, setDefaultLineStyle, toggleGrid,
     duplicatePage, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
     movePage, openNodeLink, pastePage, redo, renamePage, selectCells, setFontSize, setLineSpacing, setNodeFill,
     setSelection, setTextAlign, setTextColor, setVerticalAlign, stepFontSize, switchPage, switchPageBy, toggleStyle,
     undo, useEditorStore,
 } from '../src/renderer/src/store/editorStore';
 import {
-    autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, saveDocument, writeExport,
+    autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
+    writeExport,
 } from '../src/renderer/src/store/fileActions';
+import { reloadFromDisk, startFileSync } from '../src/renderer/src/store/fileSync';
+import { DEFAULT_LINE_STYLE, loadPreferences } from '../src/renderer/src/store/preferences';
+import { OriginNotice } from '../src/renderer/src/ui/OriginNotice';
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import '../src/renderer/src/styles.css';
 
 const tests = new Map<string, () => Promise<void>>();
@@ -133,7 +143,8 @@ function checkRoute(line: DiagramLine, diagram: Diagram, label: string): Point[]
             continue;
 
         const direction = SIDE_DIRECTIONS[end.side];
-        check(same(point, getSideAnchor(node, end.side)), `${label}: anchor`);
+        const anchor = getSideMiddle(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
+        check(same(point, anchor), `${label}: anchor`);
         check(sign(next.x - point.x) === direction.x && sign(next.y - point.y) === direction.y, `${label}: head-on`);
     }
 
@@ -217,8 +228,172 @@ tests.set('draw.io connection points on a side become fixed sides', async () => 
     const { diagram, changes } = importDrawio(model, IMPORT);
     const sides = diagram.lines.map((line) => `${line.start.side ?? '-'}/${line.end.side ?? '-'}`);
     check(sides.join(' ') === 'bottom/left top/- -/- -/-', 'sides ' + sides.join(' '));
-    check(changes.get('변 위의 연결점을 변의 가운데로 옮깁니다.') === 1, 'moved point');
+    check(changes.get('변 위의 연결점을 그 칸이 차지한 변의 가운데로 옮깁니다.') === 1, 'moved point');
     check(changes.get('변 위에 있지 않은 연결점을 자동 연결로 바꿉니다.') === 1, 'corner point');
+});
+
+/** A box of stacked rows, 20 high, like a TTC card with several name rows. */
+function stack(id: string, x: number, y: number, rows: number): DiagramNode {
+    return {
+        ...box(id, x, y),
+        height: rows * 20,
+        rowLines: Array.from({ length: rows - 1 }, (_, index) => (index + 1) * 20),
+        cells: Array.from({ length: rows }, (_, row) => createCell(row, 0, `r${row}`)),
+    };
+}
+
+/** A box with a grid of equal cells. */
+function grid(id: string, x: number, y: number, rows: number, columns: number): DiagramNode {
+    return {
+        ...box(id, x, y),
+        width: columns * 40,
+        height: rows * 20,
+        columnLines: Array.from({ length: columns - 1 }, (_, index) => (index + 1) * 40),
+        rowLines: Array.from({ length: rows - 1 }, (_, index) => (index + 1) * 20),
+        cells: Array.from({ length: rows }, (_, row) => Array.from({ length: columns }, (_, column) => {
+            return createCell(row, column);
+        })).flat(),
+    };
+}
+
+function attach(line: DiagramLine, start?: CellRef, end?: CellRef): DiagramLine {
+    return {
+        ...line,
+        start: start === undefined ? line.start : { ...line.start, cell: start },
+        end: end === undefined ? line.end : { ...line.end, cell: end },
+    };
+}
+
+function formatEndCells(diagram: Diagram): string {
+    const format = (end: LineEnd) => end.cell === undefined ? '-' : `${end.cell.row}${end.cell.column}`;
+    return diagram.lines.map((line) => `${format(line.start)}>${format(line.end)}`).join(' ');
+}
+
+tests.set('Only cells on the outline take line ends, with a connection point on each side they lie on', async () => {
+    const format = (node: DiagramNode) => getCellAnchors(node)
+        .map(({ cell, side, point }) => `${cell.row}${cell.column}${side[0]}@${point.x},${point.y}`).join(' ');
+    check(format(box('b', 0, 0)) === '00t@60,0 00r@120,20 00b@60,40 00l@0,20', 'one cell, four sides');
+    check(format(stack('a', 0, 0, 3)) === '00t@60,0 00r@120,10 00l@0,10 10r@120,30 10l@0,30'
+        + ' 20r@120,50 20b@60,60 20l@0,50', 'stacked rows ' + format(stack('a', 0, 0, 3)));
+
+    const cells = grid('g', 0, 0, 3, 3);
+    const anchors = getCellAnchors(cells);
+    check(anchors.length === 12 && !anchors.some(({ cell }) => cell.row === 1 && cell.column === 1), 'inner cell');
+
+    // A point on the inner cell goes to the nearest outer cell, the first in reading order on a tie.
+    check(findAttachCell(cells, { x: 60, y: 30 }) === 1, 'nearest outer cell');
+    check(findAttachCell(cells, { x: 60, y: 30 }, 'bottom') === 7, 'nearest cell on a fixed side');
+    check(resolveEndCell(cells, { x: 0, y: 0, cell: { row: 1, column: 1 } }) === 0, 'recorded inner cell');
+    check(resolveEndCell(cells, { x: 0, y: 0, cell: { row: 2, column: 1 } }) === 7, 'recorded outer cell');
+    check(resolveEndCell(cells, { x: 50, y: 0, cell: { row: 2, column: 1 }, side: 'top' }) === 1, 'not on the side');
+});
+
+tests.set('Lines leave from the part of the outline that their cell covers', async () => {
+    const a = stack('a', 0, 0, 3);
+    const wide = (id: string, x: number, y: number) => ({ ...grid(id, x, y, 1, 2), width: 120, columnLines: [60] });
+    const diagram: Diagram = {
+        nodes: [a, box('b', 300, 0), stack('c', 300, 100, 3), wide('w', 0, 200), wide('d', 300, 200)],
+        lines: [],
+    };
+    const nodes = buildNodeMap(diagram);
+    const route = (line: DiagramLine) => formatRoute(routeLine(line, nodes));
+
+    const fixed = checkRoute(attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }), diagram, 'fixed');
+    check(formatRoute(fixed.slice(0, 1)) === '120,50', 'fixed end at the middle of its cell ' + formatRoute(fixed));
+
+    // Cells whose rows do not overlap join through their middles; overlapping rows join straight across.
+    const zigzag = attach(link('l', 'a', undefined, 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 0 });
+    check(route(zigzag) === '120,50 210,50 210,20 300,20', 'through the middles ' + route(zigzag));
+    const across = attach(link('l', 'a', undefined, 'c', undefined), { row: 2, column: 0 }, { row: 0, column: 0 });
+    check(route(across) === '120,50 210,50 210,110 300,110', 'rows apart ' + route(across));
+    const straight = attach(link('l', 'c', undefined, 'd', undefined), { row: 2, column: 0 }, { row: 0, column: 1 });
+    check(route(straight) === '390,160 390,200', 'straight down ' + route(straight));
+
+    // A cell that does not lie on the facing side leaves from a side it lies on and goes around the box.
+    const side = attach(link('l', 'w', undefined, 'b', undefined), { row: 0, column: 0 });
+    const around = checkRoute(side, diagram, 'side');
+    check(around[0].x === 30 && (around[0].y === 200 || around[0].y === 240), 'around ' + formatRoute(around));
+    const free = attach({ ...link('l', 'w', undefined, 'w', undefined), end: { nodeId: null, x: 400, y: 220 } },
+        { row: 0, column: 0 });
+    const loose = checkRoute(free, diagram, 'free');
+    check(loose[0].x === 30 && formatRoute(loose.slice(-1)) === '400,220', 'free end ' + formatRoute(loose));
+});
+
+tests.set('Line ends save their cells, and older files attach them to the cell at their point', async () => {
+    const two = { ...grid('b', 300, 200, 1, 2), width: 120, columnLines: [60] };
+    const diagram: Diagram = {
+        nodes: [stack('a', 0, 0, 3), two],
+        lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
+    };
+    const text = serializeDiagram(diagram);
+    check(text.includes('"version": 5') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"toCell": [0, 1]'), 'saved end cell');
+    check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
+
+    const old = JSON.parse(text);
+    old.version = 4;
+    const sides = { id: 'side', from: 'a', fromSide: 'right', to: 'b', toSide: 'top' };
+    old.pages[0].lines = [
+        { ...sides, points: [[120, 10], [360, 10], [360, 200]] },
+        { id: 'auto', from: 'a', to: 'b', points: [[60, 60], [60, 250], [390, 250], [390, 240]] },
+    ].map((line) => ({ ...line, startMarker: 'none', endMarker: 'arrow' }));
+    const opened = parseDiagram(JSON.stringify(old));
+    check(formatEndCells(opened) === '00>00 20>01', 'cells at the saved points ' + formatEndCells(opened));
+});
+
+tests.set('Line ends follow their cells as rows and columns change', async () => {
+    const base: Diagram = {
+        nodes: [stack('a', 0, 0, 3), box('b', 300, 0), grid('g', 0, 200, 3, 3)],
+        lines: [
+            attach(link('right', 'a', 'right', 'b', 'right'), { row: 2, column: 0 }, { row: 0, column: 0 }),
+            attach(link('top', 'a', 'top', 'b', undefined), { row: 0, column: 0 }, { row: 0, column: 0 }),
+            attach(link('inner', 'g', undefined, 'b', undefined), { row: 0, column: 1 }, { row: 0, column: 0 }),
+            attach(link('left', 'g', 'left', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 0 }),
+        ],
+    };
+
+    // Merging the rows of a one-column box removes the line between them, so the grid splits back in a wider box.
+    const range = { row: 1, column: 0, rowEnd: 3, columnEnd: 1 };
+    const merged = mergeGridCells(base, 'g', range);
+    const cases: [string, Diagram, string][] = [
+        ['row added above', insertGridLine(base, 'a', 'row', 0), '30>00 00>00 01>00 20>00'],
+        ['last row removed', removeGridLines(base, 'a', 'row', 2, 3), '10>00 00>00 01>00 20>00'],
+        ['column added on the right', insertGridLine(base, 'b', 'column', 1), '20>01 00>01 01>01 20>01'],
+        ['stacked rows merged', mergeGridCells(base, 'a', range), '10>00 00>00 01>00 20>00'],
+        ['rows merged', merged, '20>00 00>00 01>00 10>00'],
+        ['rows split', splitGridCells(merged, 'g', range), '20>00 00>00 01>00 20>00'],
+        ['row added above an outer cell', insertGridLine(base, 'g', 'row', 0), '20>00 00>00 01>00 30>00'],
+    ];
+
+    for (const [label, diagram, expected] of cases)
+        check(formatEndCells(diagram) === expected, `${label}: ${formatEndCells(diagram)}`);
+});
+
+tests.set('draw.io line ends attach to the cell at their connection point, and round trips keep the cell', async () => {
+    await roundTrip({
+        nodes: [stack('a', 0, 0, 3), box('b', 300, 0)],
+        lines: [
+            attach(link('fixed', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 0 }),
+            attach(link('auto', 'a', undefined, 'b', undefined), { row: 1, column: 0 }, { row: 0, column: 0 }),
+        ],
+    });
+
+    // Lines drawn to touching boxes keep the cells that the boxes become.
+    const vertex = (id: string, y: number) => `<mxCell id="${id}" value="${id}" vertex="1" parent="1"`
+        + ` style="rounded=0;"><mxGeometry y="${y}" width="120" height="20" as="geometry"/></mxCell>`;
+    const model = await read(`<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        ${vertex('t1', 0)}${vertex('t2', 20)}${vertex('t3', 40)}
+        <mxCell id="b" vertex="1" parent="1"><mxGeometry x="300" width="120" height="40" as="geometry"/></mxCell>
+        <mxCell id="last" edge="1" source="t3" target="b" parent="1"><mxGeometry relative="1"/></mxCell>
+        <mxCell id="middle" edge="1" source="t2" target="b" parent="1" style="exitX=1;exitY=0.5;">
+            <mxGeometry relative="1"/>
+        </mxCell>
+    </root></mxGraphModel>`);
+    const { diagram } = importDrawio(model, IMPORT);
+    const card = diagram.nodes.find((node) => node.cells.length === 3);
+    check(card !== undefined && diagram.lines.every((line) => line.start.nodeId === card.id), 'merged card');
+    check(formatEndCells(diagram) === '20>00 10>00', 'cells of the merged boxes ' + formatEndCells(diagram));
+    check(diagram.lines[1].start.side === 'right', 'fixed side');
 });
 
 function formatRoute(points: Point[]): string {
@@ -396,7 +571,7 @@ tests.set('Paper survives edits, TTD save, undo, redo and content outside page b
     check(saved.paper?.scale === 0.5 && !saved.paper.visible, 'scale and visibility');
     const model = await roundTrip(saved);
     check(model.getAttribute('pageWidth') === '100', 'size changed');
-    check(model.querySelector('[id="request"] mxGeometry')?.getAttribute('x') === '-760', 'position changed');
+    check(model.querySelector('[id="request"] mxGeometry')?.getAttribute('x') === '-740', 'position changed');
 });
 
 tests.set('Compressed page and draw.io edits to geometry, text, hierarchy and connections', async () => {
@@ -412,7 +587,7 @@ tests.set('Compressed page and draw.io edits to geometry, text, hierarchy and co
     const encoded = btoa(String.fromCharCode(...new Uint8Array(await new Response(stream).arrayBuffer())));
     const xml = '<mxfile><diagram>!!</diagram><diagram>' + encoded + '</diagram></mxfile>';
     const changed = importDrawio(await read(xml, 1), IMPORT).diagram;
-    check(changed.nodes.some((item) => getNodeName(item) === '수정' && item.x === 75), 'label and position');
+    check(changed.nodes.some((item) => getNodeName(item) === '수정' && item.x === 95), 'label and position');
     check(changed.nodes.find((item) => item.id === 'request-member')?.parentId === null, 'parent');
     check(changed.lines.some((line) => line.start.nodeId === 'checkout-action' && line.end.nodeId === 'loan'), 'edge');
 });
@@ -619,7 +794,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 4') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 5') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -834,6 +1009,63 @@ function vertex(id: string, style: string, x: number, y: number, width: number, 
     return `<mxCell id="${id}" ${attributes}${parent} style="${style}" vertex="1">`
         + `<mxGeometry x="${x}" y="${y}" width="${width}" height="${height}" as="geometry"/></mxCell>`;
 }
+
+tests.set('draw.io marker sizes keep their drawn length both ways', async () => {
+    const edge = (id: string, style: string) => `<mxCell id="${id}" edge="1" parent="1" style="${style}">`
+        + `<mxGeometry relative="1" as="geometry"><mxPoint x="0" y="${id.length * 40}" as="sourcePoint"/>`
+        + `<mxPoint x="200" y="${id.length * 40}" as="targetPoint"/></mxGeometry></mxCell>`;
+    const xml = page(edge('a', 'endArrow=open;endSize=12;') + edge('bb', 'endArrow=open;')
+        + edge('ccc', 'startArrow=diamond;startSize=9;endArrow=none;'));
+    const { diagram } = importDrawio(await read(xml), IMPORT);
+    const sizes = diagram.lines.map((line) => line.markerSize).join();
+    check(sizes === '65,35,50', `size 12 is 65%, the default 6 is 35%, and 9 is 50%: ${sizes}`);
+
+    const line = {
+        ...createLine({ nodeId: null, x: 0, y: 0 }, { nodeId: null, x: 200, y: 0 }, 'arrow'),
+        markerSize: 50,
+    };
+    const model = await read(exportDrawio([{ name: 'Page', diagram: { nodes: [], lines: [line] } }]));
+    const style = model.querySelector('mxCell[edge="1"]')?.getAttribute('style') ?? '';
+    check(style.includes('endSize=9;') && style.includes('startSize=9;'), `50% exports as draw.io size 9: ${style}`);
+});
+
+tests.set('New arrows take the default line style, and plain lines only its marker size', async () => {
+    const get = useEditorStore.getState;
+    const free = (x: number) => ({ nodeId: null, x, y: 0 });
+
+    try {
+        setDefaultLineStyle(DEFAULT_LINE_STYLE);
+        const arrow = createNewLine(free(0), free(100), 'arrow');
+        check(arrow.endMarker === 'arrow' && arrow.markerSize === 100 && !arrow.dashed, 'starts as a plain arrow');
+
+        const style = { startMarker: 'hollow-diamond', endMarker: 'triangle', markerSize: 50, dashed: true } as const;
+        setDefaultLineStyle({ ...style, extra: 1 } as typeof style);
+        check(JSON.stringify(get().lineStyle) === JSON.stringify(style), 'only the style is kept');
+        check(JSON.stringify(loadPreferences().lineStyle) === JSON.stringify(style), 'kept for the next start');
+        const styled = createNewLine(free(0), free(100), 'arrow');
+        check(styled.startMarker === 'hollow-diamond' && styled.endMarker === 'triangle', 'arrow markers');
+        check(styled.markerSize === 50 && styled.dashed, 'arrow size and dash');
+        const plain = createNewLine(free(0), free(100), 'line');
+        check(plain.startMarker === 'none' && plain.endMarker === 'none', 'plain line has no markers');
+        check(plain.markerSize === 50 && !plain.dashed, 'plain line takes only the size');
+
+        loadDocument(createDocument(), null);
+        useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
+        insertPaletteItem('line', { x: 100, y: 100 });
+        check(get().diagram.lines[0]?.markerSize === 50, 'shape panel line takes the size');
+
+        setDefaultLineStyle({ ...style, startMarker: 'none', endMarker: 'none' });
+        check(get().lineStyle.endMarker === 'triangle', 'a line without markers is no arrow style');
+
+        const grid = get().isGridVisible;
+        toggleGrid();
+        check(get().isGridVisible === !grid && loadPreferences().isGridVisible === !grid, 'grid hidden and kept');
+        toggleGrid();
+        check(get().isGridVisible === grid, 'grid shown again');
+    } finally {
+        setDefaultLineStyle(DEFAULT_LINE_STYLE);
+    }
+});
 
 tests.set('Touching draw.io boxes merge into one box, and its name rows stack', async () => {
     const xml = page(vertex('base', 'dashed=1;fillColor=#fff2cc;', 0, 0, 200, 30, 'value="IRenewable"')
@@ -1454,6 +1686,177 @@ tests.set('Open shows draw.io files in the import dialog and settles changes onc
     check(useEditorStore.getState().diagram === diagram, 'kept after canceling');
 });
 
+tests.set('Dropped files open as a chosen file does, and only Twin Turbo or draw.io files open', async () => {
+    const dropped: string[] = [];
+    const errors: string[] = [];
+    let confirmed = '';
+    const contents = new Map([
+        ['plan.ttd', ttcSample],
+        ['drawing.drawio', exportDrawio([{ name: 'TTC', diagram: parseDiagram(ttcSample) }])],
+    ]);
+    window.desktopApi = {
+        openDroppedFile: async (file: File) => {
+            dropped.push(file.name);
+            return { path: `C:/work/${file.name}`, content: contents.get(file.name)! };
+        },
+        askUnsavedChanges: async () => 'discard',
+        confirmOpened: (path) => { confirmed = path; },
+        showError: async (message) => { errors.push(message); },
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+    const files = (...names: string[]) => names.map((name) => new File([''], name));
+    const get = useEditorStore.getState;
+
+    loadDocument(toDocument(parseDiagram(classSample)), null);
+    await openDroppedFiles(files('notes.txt', 'picture.png'));
+    check(!dropped.length && errors.length === 1 && errors[0].includes('.ttd 또는 .drawio'), 'other files refused');
+
+    await openDroppedFiles(files('notes.txt', 'plan.ttd', 'drawing.drawio'));
+    check(dropped.join() === 'plan.ttd', `first document opens: ${dropped.join()}`);
+    check(get().filePath === 'C:/work/plan.ttd' && confirmed === 'C:/work/plan.ttd', 'opened and confirmed');
+    check(get().pages[0].name === 'TTC', 'document read');
+
+    await openDroppedFiles(files('drawing.drawio'));
+    const request = get().importRequest;
+    check(request?.mode === 'open' && request.source.kind === 'drawio', 'draw.io file shows the import dialog');
+    check(get().filePath === 'C:/work/plan.ttd', 'document kept until the import');
+    closeImportDialog();
+});
+
+tests.set('Aligning the origin starts the content 40 from it on the grid, except on pages with paper', async () => {
+    const parent = { ...box('parent', -300, 520), width: 300, height: 200 };
+    const child = { ...box('child', -280, 560, 'text'), parentId: 'parent' };
+    const target = box('target', 200, 900);
+    const shaped = {
+        ...link('shaped', 'parent', 'right', 'target', 'left'),
+        manualRoute: [{ x: 0, y: 620 }, { x: 100, y: 620 }, { x: 100, y: 920 }, { x: 200, y: 920 }],
+    };
+    const free = {
+        ...createLine({ nodeId: null, x: -350, y: 800 }, { nodeId: null, x: -310, y: 800 }, 'none'),
+        id: 'f',
+    };
+    const diagram: Diagram = { nodes: [parent, child, target], lines: [shaped, free] };
+    const aligned = alignOrigin(diagram);
+    const at = (id: string) => aligned.nodes.find((node) => node.id === id)!;
+    const bounds = measureDiagram(aligned).bounds!;
+    check(bounds.x === ORIGIN_MARGIN && bounds.y === ORIGIN_MARGIN, `top left ${bounds.x},${bounds.y}`);
+    check(at('parent').x === 90 && at('parent').y === 40 && at('child').x === 110 && at('child').y === 80, 'boxes');
+    check(formatRoute(aligned.lines[0].manualRoute!) === '390,140 490,140 490,440 590,440', 'shaped route');
+    check(aligned.lines[1].start.x === 40 && aligned.lines[1].end.y === 320, 'free line');
+
+    // Content off the grid keeps its offset within a grid step, so boxes on the grid stay on it.
+    const loose = alignOrigin({ nodes: [box('a', 13.5, 207), box('b', 100, 300)], lines: [] });
+    check(loose.nodes[0].x === 43.5 && loose.nodes[0].y === 47 && loose.nodes[1].x === 130, 'off the grid');
+
+    check(alignOrigin(aligned) === aligned, 'aligned content stays');
+    check(alignOrigin(createEmptyDiagram()).nodes.length === 0, 'empty page');
+    const paper = { ...diagram, paper: { width: 500, height: 300, scale: 1, visible: true } };
+    check(alignOrigin(paper) === paper, 'page with paper');
+});
+
+tests.set('Opening aligns the origin in one step, and undoing it shows a notice that aligns it again', async () => {
+    const far: Diagram = {
+        nodes: [box('a', 500, 300), box('b', 800, 600)],
+        lines: [link('l', 'a', 'right', 'b', undefined)],
+    };
+    const paper: Diagram = {
+        nodes: [box('p', 500, 300)],
+        lines: [],
+        paper: { width: 900, height: 600, scale: 1, visible: true },
+    };
+    const content = serializeDocument({
+        pages: [
+            { id: 'far', name: '먼 페이지', diagram: far },
+            { id: 'paper', name: '용지', diagram: paper },
+            { id: 'aligned', name: '맞춘 페이지', diagram: alignOrigin(far) },
+        ],
+    });
+    window.desktopApi = {
+        openFile: async () => ({ path: 'C:/work/far.ttd', content }),
+        askUnsavedChanges: async () => 'discard',
+        confirmOpened: () => undefined,
+        acceptFileChange: () => undefined,
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+    const get = useEditorStore.getState;
+    const topLeft = (pageId: string) => {
+        const bounds = measureDiagram(getPages(get()).find((page) => page.id === pageId)!.diagram).bounds!;
+        return `${bounds.x},${bounds.y}`;
+    };
+
+    loadDocument(toDocument(createEmptyDiagram()), null);
+    await openDocument();
+    check(topLeft('far') === '40,40' && topLeft('paper') === '500,300', 'aligned except on paper');
+    check(topLeft('aligned') === '40,40', 'aligned page');
+    check(get().past.length === 1 && get().past[0].isOriginAlignment === true && isDirty(get()), 'one edit');
+    check(get().diagram.lines[0].start.cell !== undefined, 'line cells kept');
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    root.render(createElement(OriginNotice));
+    await settle();
+    check(container.textContent === '', 'no notice before undo');
+
+    undo();
+    await settle();
+    check(topLeft('far') === '500,300' && !isDirty(get()) && hasUndoneOriginAlignment(get()), 'undone');
+    check(container.textContent?.includes('원점 맞추기를 취소했습니다') === true, 'notice ' + container.textContent);
+    [...container.querySelectorAll('button')].find((button) => button.textContent === '다시 맞추기')!.click();
+    await settle();
+    check(topLeft('far') === '40,40' && !hasUndoneOriginAlignment(get()) && container.textContent === '', 'redone');
+
+    undo();
+    commitDiagram(alignOrigin(get().diagram));
+    await settle();
+    check(!hasUndoneOriginAlignment(get()) && container.textContent === '', 'the next edit ends the notice');
+    root.unmount();
+    container.remove();
+
+    // A file changed by another program reads as it is.
+    reloadFromDisk(content);
+    check(topLeft('far') === '500,300' && !get().past.at(-1)!.isOriginAlignment, 'reload keeps the coordinates');
+});
+
+tests.set('A changed file that holds what the editor shows counts as saved, with no reload or conflict', async () => {
+    const path = 'C:/work/twin.ttd';
+    const content = serializeDocument(toDocument({ nodes: [box('a', 500, 300), box('b', 800, 300)], lines: [] }));
+    const accepted: string[] = [];
+    let listener: ((file: OpenedFile) => void) | null = null;
+    window.desktopApi = {
+        openFile: async () => ({ path, content }),
+        askUnsavedChanges: async () => 'discard',
+        confirmOpened: () => undefined,
+        acceptFileChange: (text) => { accepted.push(text); },
+        onFileChanged: (callback) => {
+            listener = callback;
+            return () => { listener = null; };
+        },
+        onCloseRequested: () => () => undefined,
+        saveFile: async () => ({ status: 'saved', path }),
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+    const get = useEditorStore.getState;
+    const stop = startFileSync();
+
+    try {
+        loadDocument(toDocument(createEmptyDiagram()), null);
+        await openDocument();
+        const aligned = get().diagram;
+        check(isDirty(get()) && get().past.length === 1, 'origin aligned and not saved yet');
+
+        // Another window that opened the same file saves the same alignment, laid out differently.
+        const same = JSON.stringify(JSON.parse(serializeDocument({ pages: getPages(get()) })));
+        listener!({ path, content: same });
+        check(!isDirty(get()) && get().fileNotice === null && accepted.at(-1) === same, 'taken as saved');
+        check(get().diagram === aligned && get().past.length === 1, 'no reload');
+
+        commitDiagram(moveItems(aligned, ['a'], [], 10, 0));
+        listener!({ path, content });
+        check(get().fileNotice?.kind === 'conflict', 'a different file still asks');
+    } finally {
+        stop();
+    }
+});
+
 tests.set('Pages save in order with their names and paper, and older files open as one page', async () => {
     const paper = { width: 500, height: 300, scale: 1, visible: true };
     const document: DiagramDocument = {
@@ -1465,7 +1868,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 4 && file.pages.length === 3 && !('nodes' in file), 'version 4 with pages');
+    check(file.version === 5 && file.pages.length === 3 && !('nodes' in file), 'version 5 with pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
     check(read.pages.every((page, i) => serializeDiagram(page.diagram) === serializeDiagram(document.pages[i].diagram)),

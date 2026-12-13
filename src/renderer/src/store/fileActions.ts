@@ -1,5 +1,5 @@
-import type { ExportFormat, ExportPage, ExportTarget, OpenFileSource } from '../../../shared/desktopApi';
-import { FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../../../shared/diagramFile';
+import type { ExportFormat, ExportPage, ExportTarget, OpenedFile, OpenFileSource } from '../../../shared/desktopApi';
+import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../../../shared/diagramFile';
 import { drawDiagram, toPdfSvg, toPng } from '../canvas/imageExport';
 import { isTypingTarget } from '../dom';
 import { exportDrawio } from '../model/drawio/exportDrawio';
@@ -8,6 +8,7 @@ import { parseDocument, serializeDocument } from '../model/fileFormat';
 import { createDocument } from '../model/pages';
 import type { DiagramDocument, DiagramPage } from '../model/types';
 import {
+    alignPageOrigins,
     getActivePage,
     getPages,
     isDirty,
@@ -58,11 +59,31 @@ export async function newDocument(): Promise<void> {
  * file is chosen and read, and for a draw.io file once its import is confirmed.
  */
 export async function openDocument(source: OpenFileSource = 'dialog'): Promise<void> {
+    await openFrom(() => window.desktopApi.openFile(source));
+}
+
+/**
+ * Opens a file dropped on the window as a chosen file opens. Of several files the first Twin Turbo document or draw.io
+ * file opens.
+ */
+export async function openDroppedFiles(files: readonly File[]): Promise<void> {
+    const file = files.find((candidate) => hasDiagramExtension(candidate.name) || hasDrawioExtension(candidate.name));
+
+    if (file === undefined) {
+        await reportError('파일을 열 수 없습니다.',
+            new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일만 열 수 있습니다.`));
+        return;
+    }
+
+    await openFrom(() => window.desktopApi.openDroppedFile(file));
+}
+
+async function openFrom(read: () => Promise<OpenedFile | null>): Promise<void> {
     commitActiveField();
     let isDrawio = false;
 
     try {
-        const opened = await window.desktopApi.openFile(source);
+        const opened = await read();
 
         if (opened === null)
             return;
@@ -80,6 +101,7 @@ export async function openDocument(source: OpenFileSource = 'dialog'): Promise<v
             return;
 
         loadDocument(document, opened.path);
+        alignPageOrigins();
         window.desktopApi.confirmOpened(opened.path);
     } catch (error) {
         await reportError(isDrawio ? 'draw.io 파일을 열 수 없습니다.' : '파일을 열 수 없습니다.', error);
@@ -91,6 +113,7 @@ export async function importDrawioDocument(document: DiagramDocument, sourcePath
         return false;
 
     loadDocument(document, null, sourcePath.replace(/\.drawio$/i, FILE_EXTENSION));
+    alignPageOrigins();
     window.desktopApi.closeFile();
     return true;
 }

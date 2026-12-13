@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import { IpcChannel, type DesktopApi, type OpenedFile } from '../shared/desktopApi';
 
 function listen<T extends unknown[]>(channel: string, listener: (...args: T) => void): () => void {
@@ -9,6 +9,8 @@ function listen<T extends unknown[]>(channel: string, listener: (...args: T) => 
 
 const desktopApi: DesktopApi = {
     openFile: (source) => ipcRenderer.invoke(IpcChannel.OpenFile, source),
+    // A file that did not come from the disk, such as one made in the page, has no path.
+    openDroppedFile: (file) => ipcRenderer.invoke(IpcChannel.OpenDroppedFile, webUtils.getPathForFile(file)),
     chooseImportFile: () => ipcRenderer.invoke(IpcChannel.ChooseImportFile),
     chooseExportFile: (suggestedPath, format) => ipcRenderer.invoke(IpcChannel.ChooseExportFile, suggestedPath, format),
     exportFile: (request) => ipcRenderer.invoke(IpcChannel.ExportFile, request),

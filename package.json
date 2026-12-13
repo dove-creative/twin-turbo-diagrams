@@ -10,6 +10,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "start:hidden": "electron tests/launch-hidden.cjs",
     "test": "tsc -p tests && vite build tests --base ./ --outDir ../dist/tests --emptyOutDir && electron tests/run.cjs",
     "sample": "tsc -p samples && node dist/samples/index.js",
     "package": "npm run build && electron-builder --win && node -e \"require('node:fs').copyFileSync('dist/TwinTurboDiagrams-Setup.exe', 'TwinTurboDiagrams-Setup.exe')\"",

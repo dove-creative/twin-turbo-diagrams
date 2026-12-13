@@ -1,6 +1,6 @@
 {
   "format": "twin-turbo-diagrams",
-  "version": 4,
+  "version": 5,
   "pages": [
     {
       "id": "class",
@@ -9,8 +9,8 @@
         {
           "id": "member",
           "type": "box",
-          "x": 80,
-          "y": 60,
+          "x": 40,
+          "y": 40,
           "width": 240,
           "height": 150,
           "rows": [30, 120],
@@ -34,8 +34,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "- memberId: String\n- activeLoans: Integer",
-              "x": 90,
-              "y": 100,
+              "x": 50,
+              "y": 80,
               "width": 220,
               "height": 50
             },
@@ -44,8 +44,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "+ canBorrow(): Boolean",
-              "x": 90,
-              "y": 170,
+              "x": 50,
+              "y": 150,
               "width": 220,
               "height": 30
             }
@@ -54,8 +54,8 @@
         {
           "id": "library-item",
           "type": "box",
-          "x": 480,
-          "y": 60,
+          "x": 440,
+          "y": 40,
           "width": 240,
           "height": 150,
           "rows": [30, 120],
@@ -79,8 +79,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "- itemId: String\n- title: String",
-              "x": 490,
-              "y": 100,
+              "x": 450,
+              "y": 80,
               "width": 220,
               "height": 50
             },
@@ -89,8 +89,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "+ isAvailable(): Boolean",
-              "x": 490,
-              "y": 170,
+              "x": 450,
+              "y": 150,
               "width": 220,
               "height": 30
             }
@@ -99,8 +99,8 @@
         {
           "id": "loan",
           "type": "box",
-          "x": 80,
-          "y": 350,
+          "x": 40,
+          "y": 330,
           "width": 240,
           "height": 150,
           "rows": [30, 120],
@@ -124,8 +124,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "- borrowedOn: Date\n- dueDate: Date",
-              "x": 90,
-              "y": 390,
+              "x": 50,
+              "y": 370,
               "width": 220,
               "height": 50
             },
@@ -134,8 +134,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "+ extend(days: Integer): void",
-              "x": 90,
-              "y": 460,
+              "x": 50,
+              "y": 440,
               "width": 220,
               "height": 30
             }
@@ -144,8 +144,8 @@
         {
           "id": "book-copy",
           "type": "box",
-          "x": 480,
-          "y": 350,
+          "x": 440,
+          "y": 330,
           "width": 240,
           "height": 150,
           "rows": [30, 120],
@@ -169,8 +169,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "- isbn: String\n- shelfCode: String",
-              "x": 490,
-              "y": 390,
+              "x": 450,
+              "y": 370,
               "width": 220,
               "height": 50
             },
@@ -179,8 +179,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "+ checkOut(): void",
-              "x": 490,
-              "y": 460,
+              "x": 450,
+              "y": 440,
               "width": 220,
               "height": 30
             }
@@ -190,8 +190,8 @@
           "id": "member-count",
           "type": "text",
           "text": "1",
-          "x": 200,
-          "y": 220,
+          "x": 160,
+          "y": 200,
           "width": 40,
           "height": 30
         },
@@ -199,8 +199,8 @@
           "id": "member-loans",
           "type": "text",
           "text": "0..*",
-          "x": 200,
-          "y": 310,
+          "x": 160,
+          "y": 290,
           "width": 40,
           "height": 30
         },
@@ -208,8 +208,8 @@
           "id": "copy-loans",
           "type": "text",
           "text": "0..*",
-          "x": 320,
-          "y": 330,
+          "x": 280,
+          "y": 310,
           "width": 40,
           "height": 30
         },
@@ -217,8 +217,8 @@
           "id": "copy-count",
           "type": "text",
           "text": "1",
-          "x": 440,
-          "y": 330,
+          "x": 400,
+          "y": 310,
           "width": 40,
           "height": 30
         }
@@ -229,8 +229,8 @@
           "startMarker": "none",
           "endMarker": "none",
           "points": [
-            [80, 160],
-            [320, 160]
+            [40, 140],
+            [280, 140]
           ]
         },
         {
@@ -238,8 +238,8 @@
           "startMarker": "none",
           "endMarker": "none",
           "points": [
-            [480, 160],
-            [720, 160]
+            [440, 140],
+            [680, 140]
           ]
         },
         {
@@ -247,8 +247,8 @@
           "startMarker": "none",
           "endMarker": "none",
           "points": [
-            [80, 450],
-            [320, 450]
+            [40, 430],
+            [280, 430]
           ]
         },
         {
@@ -256,41 +256,47 @@
           "startMarker": "none",
           "endMarker": "none",
           "points": [
-            [480, 450],
-            [720, 450]
+            [440, 430],
+            [680, 430]
           ]
         },
         {
           "id": "member-history",
           "from": "member",
+          "fromCell": [1, 0],
           "to": "loan",
+          "toCell": [0, 0],
           "startMarker": "none",
           "endMarker": "none",
           "points": [
-            [200, 210],
-            [200, 350]
+            [160, 190],
+            [160, 330]
           ]
         },
         {
           "id": "copy-history",
           "from": "loan",
+          "fromCell": [0, 0],
           "to": "book-copy",
+          "toCell": [0, 0],
           "startMarker": "none",
           "endMarker": "none",
           "points": [
-            [320, 365],
-            [480, 365]
+            [280, 345],
+            [440, 345]
           ]
         },
         {
           "id": "generalization",
           "from": "book-copy",
+          "fromCell": [0, 0],
           "to": "library-item",
+          "toCell": [1, 0],
           "startMarker": "none",
           "endMarker": "hollow-triangle",
           "points": [
-            [600, 350],
-            [600, 210]
+            [560, 330],
+            [560, 190]
           ]
         }
       ]

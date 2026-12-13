@@ -1,6 +1,6 @@
 import { getBottom, getRight } from '../geometry';
 import { compareCells, getChildCellIndex, getNodeName, getRowCount, transposeNode } from '../grid';
-import type { CellRef, Diagram, DiagramNode, GridCell } from '../types';
+import type { CellRef, Diagram, DiagramNode, GridCell, LineEnd } from '../types';
 import type { Cell, Report } from './cells';
 
 // Boxes drawn edge to edge in draw.io become one box with a cell for each of them. A card attached right below
@@ -44,11 +44,15 @@ export function mergeTouchingBoxes(diagram: Diagram, cells: ReadonlyMap<string, 
             const part = parts.find((candidate) => candidate.id === item.parentId);
             return part === undefined ? item : { ...item, parentId: first.id, parentCell: cellOf(item, part) };
         });
-        lines = lines.map((line) => ({
-            ...line,
-            start: line.start.nodeId === second.id ? { ...line.start, nodeId: first.id } : line.start,
-            end: line.end.nodeId === second.id ? { ...line.end, nodeId: first.id } : line.end,
-        }));
+        // The cells of both boxes change, so an end finds its cell again from its point, which the merged box covers.
+        const moveEnd = (end: LineEnd): LineEnd => {
+            if (end.nodeId !== first.id && end.nodeId !== second.id)
+                return end;
+
+            const { cell: _cell, ...rest } = end;
+            return { ...rest, nodeId: first.id };
+        };
+        lines = lines.map((line) => ({ ...line, start: moveEnd(line.start), end: moveEnd(line.end) }));
         report('붙어 있는 상자를 한 상자의 칸으로 합칩니다.');
     }
 

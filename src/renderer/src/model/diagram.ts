@@ -4,6 +4,7 @@ import {
     DEFAULT_NODE_TEXTS,
     DEFAULT_TITLE_TEXT,
     DEFAULT_TITLED_BOX_SIZE,
+    GRID_SIZE,
     TITLE_HEIGHT,
 } from './constants';
 import { containsPoint, unionRects } from './geometry';
@@ -91,6 +92,26 @@ export function measureDiagram(diagram: Diagram) {
     ]);
 
     return { nodes, routes, bounds };
+}
+
+/** Distance from the origin to the top left of a page's content once its origin is aligned. */
+export const ORIGIN_MARGIN = 40;
+
+/**
+ * Moves the content of a page so that its top left lies `ORIGIN_MARGIN` from the origin on both axes. The content
+ * moves by whole grid steps, so content off the grid starts up to a step further. A page with paper keeps its place,
+ * because the paper starts at the origin. Returns the same diagram when nothing moves.
+ */
+export function alignOrigin(diagram: Diagram): Diagram {
+    const { bounds } = measureDiagram(diagram);
+
+    if (diagram.paper || bounds === null)
+        return diagram;
+
+    const getShift = (value: number) => ORIGIN_MARGIN - Math.floor(value / GRID_SIZE) * GRID_SIZE;
+    const nodeIds = diagram.nodes.map((node) => node.id);
+    const lineIds = diagram.lines.map((line) => line.id);
+    return moveItems(diagram, nodeIds, lineIds, getShift(bounds.x), getShift(bounds.y));
 }
 
 export function buildChildrenMap(diagram: Diagram): Map<string | null, DiagramNode[]> {

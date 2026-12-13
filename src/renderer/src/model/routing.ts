@@ -1,8 +1,11 @@
-import { GRID_SIZE, LINE_SIDES } from './constants';
+import { GRID_SIZE } from './constants';
 import { containsPoint, containsRect, getBottom, getCenter, getRight } from './geometry';
+import { getCellRect } from './grid';
+import { getCellSides, getSideMiddle, resolveEndCell } from './lineCells';
 import type { DiagramLine, DiagramNode, LineEnd, LineSide, Point, Rect } from './types';
 
-// Orthogonal routes for lines. Routes are derived data: they are recomputed whenever nodes move.
+// Orthogonal routes for lines. Routes are derived data: they are recomputed whenever nodes move. An attached end
+// leaves its box through the part of the outline that its cell covers.
 
 /** Distance a detour keeps from the boxes it goes around. */
 const DETOUR_MARGIN = 20;
@@ -23,6 +26,11 @@ export const SIDE_DIRECTIONS: Record<LineSide, Point> = {
 
 interface Terminal {
     node: DiagramNode | undefined;
+    /** Cell that an attached end attaches to, or an empty rectangle at a free end. */
+    cell: Rect;
+    /** Sides of the node that the cell lies on, which an automatic end chooses from. */
+    sides: readonly LineSide[];
+    /** Fixed side, one of `sides`. */
     side: LineSide | undefined;
     point: Point;
 }
@@ -39,56 +47,28 @@ export function routeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, Diagra
     if (manualRoute !== null)
         return manualRoute;
 
-    const startNode = line.start.nodeId === null ? undefined : nodeMap.get(line.start.nodeId);
-    const endNode = line.end.nodeId === null ? undefined : nodeMap.get(line.end.nodeId);
-    const startPoint = { x: line.start.x, y: line.start.y };
-    const endPoint = { x: line.end.x, y: line.end.y };
-    const hasFixedSide = (startNode && line.start.side) || (endNode && line.end.side);
+    const start = getTerminal(line.start, nodeMap);
+    const end = getTerminal(line.end, nodeMap);
+    const hasFixedSide = (start.node && start.side) || (end.node && end.side);
 
-    if (hasFixedSide && startNode !== endNode) {
-        return routeFromSides(
-            { node: startNode, side: line.start.side, point: startPoint },
-            { node: endNode, side: line.end.side, point: endPoint },
-        );
-    }
+    if (hasFixedSide && start.node !== end.node)
+        return routeFromSides(start, end);
 
-    if (startNode && endNode)
-        return routeBetweenNodes(startNode, endNode);
+    if (start.node && end.node)
+        return routeBetweenNodes(start, end);
 
-    if (startNode)
-        return routeNodeToPoint(startNode, endPoint);
+    if (start.node)
+        return routeNodeToPoint(start, end.point);
 
-    if (endNode)
-        return routeNodeToPoint(endNode, startPoint).reverse();
+    if (end.node)
+        return routeNodeToPoint(end, start.point).reverse();
 
-    return [startPoint, endPoint];
+    return [start.point, end.point];
 }
 
-/** Vertical range used for side connections. A box with several rows, such as a titled box, connects at its first. */
-function getSideBand(node: DiagramNode): [number, number] {
-    if (node.rowLines.length > 0)
-        return [node.y, node.y + node.rowLines[0]];
-
-    return [node.y, getBottom(node)];
-}
-
-function getSideAnchorY(node: DiagramNode): number {
-    const [top, bottom] = getSideBand(node);
-    return (top + bottom) / 2;
-}
-
-/** Middle of a side, where a line end on that side attaches. A box with several rows connects at its first row. */
-export function getSideAnchor(node: DiagramNode, side: LineSide): Point {
-    switch (side) {
-        case 'top':
-            return { x: getCenter(node).x, y: node.y };
-        case 'right':
-            return { x: getRight(node), y: getSideAnchorY(node) };
-        case 'bottom':
-            return { x: getCenter(node).x, y: getBottom(node) };
-        case 'left':
-            return { x: node.x, y: getSideAnchorY(node) };
-    }
+/** Point where an end fixed on a side attaches: the middle of the part of that side that its cell covers. */
+function getAnchor(terminal: Terminal, side: LineSide): Point {
+    return getSideMiddle(terminal.cell, side);
 }
 
 // Routes shaped by the user
@@ -166,25 +146,39 @@ export function moveSegment(
 }
 
 function getTerminal(end: LineEnd, nodeMap: ReadonlyMap<string, DiagramNode>): Terminal {
+    const node = end.nodeId === null ? undefined : nodeMap.get(end.nodeId);
+    const point = { x: end.x, y: end.y };
+
+    if (!node)
+        return getFreeTerminal(point);
+
+    const cell = node.cells[resolveEndCell(node, end)];
+    const sides = getCellSides(node, cell);
     return {
-        node: end.nodeId === null ? undefined : nodeMap.get(end.nodeId),
-        side: end.side,
-        point: { x: end.x, y: end.y },
+        node,
+        cell: getCellRect(node, cell),
+        sides,
+        side: end.side !== undefined && sides.includes(end.side) ? end.side : undefined,
+        point,
     };
 }
 
-/** Range of a node's outline that an automatic end segment running across `axis` may attach to. */
-function getAttachRange(node: DiagramNode, axis: Axis): [number, number] {
-    return axis === 'x' ? [node.x, getRight(node)] : getSideBand(node);
+function getFreeTerminal(point: Point): Terminal {
+    return { node: undefined, cell: { ...point, width: 0, height: 0 }, sides: [], side: undefined, point };
 }
 
-/** Whether an end segment can move to `value` and keep its end on the box, or keep it as a free end. */
-function slides({ node, side }: Terminal, axis: Axis, value: number): boolean {
-    if (!node)
+/** Range of the cell's part of the outline that an automatic end segment running across `axis` may attach to. */
+function getAttachRange({ cell }: Terminal, axis: Axis): [number, number] {
+    return axis === 'x' ? [cell.x, getRight(cell)] : [cell.y, getBottom(cell)];
+}
+
+/** Whether an end segment can move to `value` and keep its end on its cell, or keep it as a free end. */
+function slides(terminal: Terminal, axis: Axis, value: number): boolean {
+    if (!terminal.node)
         return true;
 
-    const [min, max] = getAttachRange(node, axis);
-    return !side && value >= min - EPSILON && value <= max + EPSILON;
+    const [min, max] = getAttachRange(terminal, axis);
+    return !terminal.side && value >= min - EPSILON && value <= max + EPSILON;
 }
 
 /**
@@ -231,42 +225,49 @@ function fitManualRoute(route: Point[], start: Terminal, end: Terminal): Point[]
     return simplifyPath(path);
 }
 
-function getAcrossValue({ node, side, point }: Terminal, axis: Axis, current: Point): number | null {
+function getAcrossValue(terminal: Terminal, axis: Axis, current: Point): number | null {
+    const { node, side, point } = terminal;
+
     if (!node)
         return point[axis];
 
     if (side) {
         const isVerticalSide = side === 'top' || side === 'bottom';
-        return isVerticalSide === (axis === 'x') ? getSideAnchor(node, side)[axis] : null;
+        return isVerticalSide === (axis === 'x') ? getAnchor(terminal, side)[axis] : null;
     }
 
-    const [min, max] = getAttachRange(node, axis);
+    const [min, max] = getAttachRange(terminal, axis);
     return Math.min(max, Math.max(min, current[axis]));
 }
 
-function getReference({ node, side, point }: Terminal): Point {
-    if (!node)
-        return point;
+function getReference(terminal: Terminal): Point {
+    if (!terminal.node)
+        return terminal.point;
 
-    return side ? getSideAnchor(node, side) : getCenter(node);
+    return terminal.side ? getAnchor(terminal, terminal.side) : getCenter(terminal.cell);
 }
 
-/** Position of an end. An automatic end attaches to the side of its box that faces the next point. */
-function getEndPoint({ node, side, point }: Terminal, across: Axis, current: Point, next: Point): Point | null {
+/**
+ * Position of an end. An automatic end attaches to the side of its box that faces the next point, if its cell lies on
+ * that side.
+ */
+function getEndPoint(terminal: Terminal, across: Axis, current: Point, next: Point): Point | null {
+    const { node, side, sides, point } = terminal;
+
     if (!node)
         return point;
 
     if (side)
-        return getSideAnchor(node, side);
+        return getAnchor(terminal, side);
 
     const along: Axis = across === 'x' ? 'y' : 'x';
     const min = along === 'x' ? node.x : node.y;
     const max = along === 'x' ? getRight(node) : getBottom(node);
 
-    if (next[along] > max + EPSILON)
+    if (next[along] > max + EPSILON && sides.includes(along === 'x' ? 'right' : 'bottom'))
         return { ...current, [along]: max };
 
-    if (next[along] < min - EPSILON)
+    if (next[along] < min - EPSILON && sides.includes(along === 'x' ? 'left' : 'top'))
         return { ...current, [along]: min };
 
     return null;
@@ -300,15 +301,15 @@ function isOrthogonal(path: Point[]): boolean {
 
 /**
  * Tries straight, L and Z shapes first, then detours around the boxes, and keeps the cheapest route that leaves
- * and enters each side head-on without crossing either box. An end without a fixed side tries all four sides.
+ * and enters each side head-on without crossing either box. An end without a fixed side tries every side of its cell.
  */
 function routeFromSides(start: Terminal, end: Terminal): Point[] {
-    const getPorts = ({ node, side, point }: Terminal): Port[] => {
-        if (!node)
-            return [{ point, direction: null }];
+    const getPorts = (terminal: Terminal): Port[] => {
+        if (!terminal.node)
+            return [{ point: terminal.point, direction: null }];
 
-        return (side ? [side] : LINE_SIDES).map((item) => ({
-            point: getSideAnchor(node, item),
+        return (terminal.side ? [terminal.side] : terminal.sides).map((item) => ({
+            point: getAnchor(terminal, item),
             direction: SIDE_DIRECTIONS[item],
         }));
     };
@@ -496,83 +497,107 @@ function getPathLength(path: Point[]): number {
 
 // Automatic routes
 
-function routeBetweenNodes(source: DiagramNode, target: DiagramNode): Point[] {
+/**
+ * Joins two boxes across the gap between them, through the parts of the facing sides that the cells cover: straight
+ * across where the cells overlap, otherwise through their middles. When a cell does not lie on the facing side, the
+ * route goes around from the sides it lies on.
+ */
+function routeBetweenNodes(start: Terminal, end: Terminal): Point[] {
+    const source = start.node!;
+    const target = end.node!;
+
     if (source.id === target.id)
-        return [getCenter(source), getCenter(source)];
+        return [getCenter(start.cell), getCenter(end.cell)];
 
     const gapX = Math.max(target.x - getRight(source), source.x - getRight(target));
     const gapY = Math.max(target.y - getBottom(source), source.y - getBottom(target));
 
     // Overlapping nodes, such as a node and its container.
     if (gapX <= 0 && gapY <= 0)
-        return [getCenter(source), getCenter(target)];
+        return [getCenter(start.cell), getCenter(end.cell)];
 
     const isVertical = gapY > 0 && (gapX <= 0 || gapY > gapX);
 
     if (isVertical) {
         const isDownward = target.y >= getBottom(source);
+
+        if (!start.sides.includes(isDownward ? 'bottom' : 'top') || !end.sides.includes(isDownward ? 'top' : 'bottom'))
+            return routeFromSides(start, end);
+
         const startY = isDownward ? getBottom(source) : source.y;
         const endY = isDownward ? target.y : getBottom(target);
+        const left = Math.max(start.cell.x, end.cell.x);
+        const right = Math.min(getRight(start.cell), getRight(end.cell));
 
-        if (gapX <= 0) {
-            const x = (Math.max(source.x, target.x) + Math.min(getRight(source), getRight(target))) / 2;
+        if (left < right) {
+            const x = (left + right) / 2;
             return [{ x, y: startY }, { x, y: endY }];
         }
 
-        const startX = getCenter(source).x;
-        const endX = getCenter(target).x;
+        const startX = getCenter(start.cell).x;
+        const endX = getCenter(end.cell).x;
         const middleY = (startY + endY) / 2;
         return [{ x: startX, y: startY }, { x: startX, y: middleY }, { x: endX, y: middleY }, { x: endX, y: endY }];
     }
 
     const isRightward = target.x >= getRight(source);
+
+    if (!start.sides.includes(isRightward ? 'right' : 'left') || !end.sides.includes(isRightward ? 'left' : 'right'))
+        return routeFromSides(start, end);
+
     const startX = isRightward ? getRight(source) : source.x;
     const endX = isRightward ? target.x : getRight(target);
+    const top = Math.max(start.cell.y, end.cell.y);
+    const bottom = Math.min(getBottom(start.cell), getBottom(end.cell));
 
-    if (gapY <= 0) {
-        const [sourceTop, sourceBottom] = getSideBand(source);
-        const [targetTop, targetBottom] = getSideBand(target);
-        let top = Math.max(sourceTop, targetTop);
-        let bottom = Math.min(sourceBottom, targetBottom);
-
-        if (bottom < top) {
-            top = Math.max(source.y, target.y);
-            bottom = Math.min(getBottom(source), getBottom(target));
-        }
-
+    if (top < bottom) {
         const y = (top + bottom) / 2;
         return [{ x: startX, y }, { x: endX, y }];
     }
 
-    const startY = getSideAnchorY(source);
-    const endY = getSideAnchorY(target);
+    const startY = getCenter(start.cell).y;
+    const endY = getCenter(end.cell).y;
     const middleX = (startX + endX) / 2;
     return [{ x: startX, y: startY }, { x: middleX, y: startY }, { x: middleX, y: endY }, { x: endX, y: endY }];
 }
 
-function routeNodeToPoint(node: DiagramNode, point: Point): Point[] {
+/** Joins a box to a free point from the side of its cell that faces the point. */
+function routeNodeToPoint(terminal: Terminal, point: Point): Point[] {
+    const node = terminal.node!;
+    const { cell, sides } = terminal;
+
     if (containsPoint(node, point))
-        return [getCenter(node), point];
+        return [getCenter(cell), point];
 
-    const isWithinX = point.x >= node.x && point.x <= getRight(node);
-    const isWithinY = point.y >= node.y && point.y <= getBottom(node);
+    const right = getRight(node);
+    const bottom = getBottom(node);
+    const isBelow = point.y > bottom;
+    const isAbove = point.y < node.y;
+    const isRight = point.x > right;
+    const isLeft = point.x < node.x;
+    const canLeaveVertically = (isBelow && sides.includes('bottom')) || (isAbove && sides.includes('top'));
+    const canLeaveHorizontally = (isRight && sides.includes('right')) || (isLeft && sides.includes('left'));
+    const sideY = isBelow ? bottom : node.y;
+    const sideX = isRight ? right : node.x;
 
-    if (isWithinX)
-        return [{ x: point.x, y: point.y > getBottom(node) ? getBottom(node) : node.y }, point];
+    if (canLeaveVertically && point.x >= cell.x && point.x <= getRight(cell))
+        return [{ x: point.x, y: sideY }, point];
 
-    if (isWithinY)
-        return [{ x: point.x > getRight(node) ? getRight(node) : node.x, y: point.y }, point];
+    if (canLeaveHorizontally && point.y >= cell.y && point.y <= getBottom(cell))
+        return [{ x: sideX, y: point.y }, point];
 
-    const distanceX = point.x < node.x ? node.x - point.x : point.x - getRight(node);
-    const distanceY = point.y < node.y ? node.y - point.y : point.y - getBottom(node);
+    const distanceX = isLeft ? node.x - point.x : isRight ? point.x - right : 0;
+    const distanceY = isAbove ? node.y - point.y : isBelow ? point.y - bottom : 0;
 
-    if (distanceY >= distanceX) {
-        const x = getCenter(node).x;
-        const y = point.y > getBottom(node) ? getBottom(node) : node.y;
-        return [{ x, y }, { x, y: point.y }, point];
+    if (canLeaveVertically && (distanceY >= distanceX || !canLeaveHorizontally)) {
+        const x = getCenter(cell).x;
+        return [{ x, y: sideY }, { x, y: point.y }, point];
     }
 
-    const x = point.x > getRight(node) ? getRight(node) : node.x;
-    const y = getSideAnchorY(node);
-    return [{ x, y }, { x: point.x, y }, point];
+    if (canLeaveHorizontally) {
+        const y = getCenter(cell).y;
+        return [{ x: sideX, y }, { x: point.x, y }, point];
+    }
+
+    return routeFromSides(terminal, getFreeTerminal(point));
 }

@@ -1,9 +1,19 @@
 import { TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
-import { compareCells, createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from '../grid';
+import {
+    compareCells,
+    createCell,
+    findCellIndex,
+    getCellIndexAt,
+    getCellRect,
+    getChildCellIndex,
+    hasGrid,
+    isValidGrid,
+} from '../grid';
+import { assignLineCells, getSideMiddle, resolveEndCell } from '../lineCells';
 import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
-import { getManualRoute, getSideAnchor, routeLine } from '../routing';
+import { getManualRoute, routeLine } from '../routing';
 import { measureWidestWord } from '../textMeasure';
 import type {
     CellRef,
@@ -30,7 +40,7 @@ import {
 } from './cells';
 import { mergeTouchingBoxes } from './mergeBoxes';
 import { restoreTtc } from './restoreTtc';
-import { A4, numberAttribute } from './xml';
+import { A4, DRAWIO_MARKER_SIZE, fromDrawioMarkerSize, numberAttribute } from './xml';
 
 export interface DrawioImport {
     diagram: Diagram;
@@ -125,15 +135,22 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
             continue;
         }
 
+        // An attached end keeps its connection point, or the middle of the shape it was drawn to, which picks its
+        // cell once the boxes are final.
         const endPoint = (key: 'source' | 'target'): LineEnd | null => {
             const cellId = item.cell.getAttribute(key);
-            const id = cellId === null ? null : cellOwners.get(cellId)?.gridId ?? cellId;
+            const owner = cellId === null ? undefined : cellOwners.get(cellId);
+            const id = cellId === null ? null : owner?.gridId ?? cellId;
             const point = item.geometry?.querySelector(`mxPoint[as="${key}Point"]`) ?? null;
             const node = id === null ? undefined : nodes.get(id);
 
             if (node) {
-                const side = readSide(item.style, key === 'source' ? 'exit' : 'entry', node, report);
-                return side ? { nodeId: node.id, x: 0, y: 0, side } : { nodeId: node.id, x: 0, y: 0 };
+                const prefix = key === 'source' ? 'exit' : 'entry';
+                const side = readSide(item.style, prefix, report);
+                const ownerCell = owner?.cell ? findCellIndex(node, owner.cell) : -1;
+                const at = readConnectionPoint(item.style, prefix, node)
+                    ?? getCenter(ownerCell >= 0 ? getCellRect(node, node.cells[ownerCell]) : node);
+                return { nodeId: node.id, ...at, ...(side ? { side } : {}) };
             }
 
             if (!point)
@@ -159,7 +176,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         const size = Number(endMarker === 'none' ? style.startSize ?? style.endSize : style.endSize);
         const line: DiagramLine = {
             id: item.id, start, end, startMarker, endMarker, dashed: style.dashed === '1',
-            markerSize: Number.isFinite(size) && size > 0 ? size * 10 : 100,
+            markerSize: fromDrawioMarkerSize(Number.isFinite(size) && size > 0 ? size : DRAWIO_MARKER_SIZE),
         };
         const points = Array.from(item.geometry?.querySelectorAll('Array[as="points"] > mxPoint') ?? []);
         const route = routeLine(line, nodes).slice(1, -1);
@@ -199,7 +216,52 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
     }
 
     const merged = options.mergeTouching || options.recoverTtc ? mergeTouchingBoxes(diagram, cells, report) : diagram;
-    return { diagram: orderByCell(options.recoverTtc ? restoreTtc(merged, cells, report) : merged), changes };
+    const restored = options.recoverTtc ? restoreTtc(merged, cells, report) : merged;
+    return { diagram: orderByCell(attachLineCells(restored, report)), changes };
+}
+
+/**
+ * Gives each attached end the outer cell at its connection point, once merging has made the boxes final. A line drawn
+ * to one of the merged boxes keeps the cell that the box became. A fixed end moves to the middle of the part of its
+ * side that its cell covers. A path kept as drawn becomes automatic again if the final boxes route it the same way.
+ */
+function attachLineCells(diagram: Diagram, report: Report): Diagram {
+    const nodes = buildNodeMap(diagram);
+
+    for (const end of diagram.lines.flatMap((line) => [line.start, line.end])) {
+        const node = end.nodeId === null ? undefined : nodes.get(end.nodeId);
+
+        if (node === undefined || end.side === undefined)
+            continue;
+
+        const anchor = getSideMiddle(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
+
+        if (Math.abs(anchor.x - end.x) > 0.01 || Math.abs(anchor.y - end.y) > 0.01)
+            report('변 위의 연결점을 그 칸이 차지한 변의 가운데로 옮깁니다.');
+    }
+
+    const attached = assignLineCells(diagram, nodes);
+    const isSamePath = (first: Point[], second: Point[]) => first.length === second.length
+        && first.every((point, index) => Math.hypot(point.x - second[index].x, point.y - second[index].y) < 0.01);
+    const lines = attached.lines.map((line) => {
+        if (line.manualRoute === undefined)
+            return line;
+
+        const { manualRoute: _, ...automatic } = line;
+        return isSamePath(routeLine(line, nodes), routeLine(automatic, nodes)) ? automatic : line;
+    });
+    return { ...attached, lines };
+}
+
+/** Canvas position of an end's connection point, whether draw.io fixes the end there or not. */
+function readConnectionPoint(style: Cell['style'], prefix: 'exit' | 'entry', node: DiagramNode): Point | null {
+    const x = Number(style[`${prefix}X`] ?? NaN);
+    const y = Number(style[`${prefix}Y`] ?? NaN);
+
+    if (!Number.isFinite(x) || !Number.isFinite(y))
+        return null;
+
+    return { x: node.x + x * node.width, y: node.y + y * node.height };
 }
 
 /**
@@ -517,7 +579,7 @@ function hasCustomStroke(style: Cell['style']): boolean {
 }
 
 /** draw.io fixes an end that has a connection point. A point on a side keeps the end on that side. */
-function readSide(style: Cell['style'], prefix: 'exit' | 'entry', node: DiagramNode, report: Report) {
+function readSide(style: Cell['style'], prefix: 'exit' | 'entry', report: Report) {
     const xText = style[`${prefix}X`];
     const yText = style[`${prefix}Y`];
     const x = Number(xText);
@@ -538,15 +600,8 @@ function readSide(style: Cell['style'], prefix: 'exit' | 'entry', node: DiagramN
         return Math.abs(distance) < 0.000001 && along > 0.000001 && along < 0.999999;
     })?.[0];
 
-    if (!side) {
+    if (!side)
         report('변 위에 있지 않은 연결점을 자동 연결로 바꿉니다.');
-        return undefined;
-    }
-
-    const anchor = getSideAnchor(node, side);
-
-    if (Math.abs(node.x + x * node.width - anchor.x) > 0.01 || Math.abs(node.y + y * node.height - anchor.y) > 0.01)
-        report('변 위의 연결점을 변의 가운데로 옮깁니다.');
 
     return side;
 }

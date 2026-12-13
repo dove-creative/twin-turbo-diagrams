@@ -90,10 +90,18 @@ export type LineSide = 'top' | 'right' | 'bottom' | 'left';
 export interface LineEnd {
     /** Attached node, or `null` for a free end. */
     nodeId: string | null;
-    /** Position of a free end. */
+    /**
+     * Position of a free end. For an attached end, the point it was attached at, which picks its cell when it records
+     * none.
+     */
     x: number;
     y: number;
-    /** Side of the attached node that the end stays on. Without it, the route picks the side. */
+    /**
+     * Cell of the attached node that the end attaches to, one on the node's outline. Ends read from a file or attached
+     * in the editor always record it.
+     */
+    cell?: CellRef;
+    /** Side of the attached cell that the end stays on. Without it, the route picks among the cell's outer sides. */
     side?: LineSide;
 }
 
@@ -112,6 +120,9 @@ export interface DiagramLine {
      */
     manualRoute?: Point[];
 }
+
+/** Look of a line apart from its ends and route. */
+export type LineStyle = Pick<DiagramLine, 'startMarker' | 'endMarker' | 'markerSize' | 'dashed'>;
 
 /** Optional source paper settings for interchange. They never constrain the canvas. */
 export interface Paper {

@@ -13,6 +13,7 @@ import { growParentsOf, settleIntoContainers } from '../model/containment';
 import {
     addLine,
     addNodes,
+    alignOrigin,
     copyFragment,
     createLine,
     createNode,
@@ -52,6 +53,8 @@ import { getNextFontSize, hasSameStyle, hasSameText, withTextRuns, type TextStyl
 import { createDocument, createPage, getNewPageName, isEmptyDiagram } from '../model/pages';
 import { measureTextNode } from '../model/textMeasure';
 import type {
+    LineEnd,
+    LineStyle,
     CellRef,
     Diagram,
     DiagramDocument,
@@ -66,6 +69,7 @@ import type {
     TextStyle,
     VerticalAlign,
 } from '../model/types';
+import { loadPreferences, savePreferences, type Preferences } from './preferences';
 
 export type Tool = 'select' | 'hand' | 'arrow' | 'line';
 export type ToggleStyle = TextStyleName | 'dashed';
@@ -89,6 +93,8 @@ export interface HistoryEntry {
     pageId: string;
     /** Page to show on the other side of the step. */
     otherPageId: string;
+    /** The step moved the content of the pages to the origin when the file was opened. */
+    isOriginAlignment?: boolean;
 }
 
 /** Problem with keeping the editor and its file in step, shown above the canvas. */
@@ -169,6 +175,10 @@ export interface EditorState {
     /** Chosen image file whose export waits for the choice between the active page and all pages. */
     exportTarget: ExportTarget | null;
     fileNotice: FileNotice | null;
+    /** Style of new arrows, which the user sets from a line. */
+    lineStyle: LineStyle;
+    /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
+    isGridVisible: boolean;
 }
 
 export const EMPTY_SELECTION: Selection = { nodeIds: [], lineIds: [] };
@@ -202,6 +212,7 @@ export const useEditorStore = create<EditorState>(() => ({
     importRequest: null,
     exportTarget: null,
     fileNotice: null,
+    ...loadPreferences(),
 }));
 
 const getState = useEditorStore.getState;
@@ -247,7 +258,12 @@ function pushHistory(state: EditorState, diagram: Diagram, nextPageId: string): 
 
 /** The current side of a step that `entry` is the other side of. */
 function reverseEntry(state: EditorState, entry: HistoryEntry): HistoryEntry {
-    return { pages: getPages(state), pageId: entry.otherPageId, otherPageId: entry.pageId };
+    return {
+        pages: getPages(state),
+        pageId: entry.otherPageId,
+        otherPageId: entry.pageId,
+        ...(entry.isOriginAlignment ? { isOriginAlignment: true } : {}),
+    };
 }
 
 /**
@@ -311,6 +327,36 @@ export function loadDocument(
         fileNotice: null,
     });
     fitToContent();
+}
+
+/**
+ * Moves the content of every page to the origin, as `alignOrigin` does, in one history step that undo can take back.
+ * Opening a file does it, so that coordinates in files start at the same place. It is an edit like any other, so the
+ * document gets saved with the new coordinates.
+ */
+export function alignPageOrigins(): void {
+    const state = getState();
+    const pages = getPages(state);
+    const aligned = pages.map((page) => {
+        const diagram = alignOrigin(page.diagram);
+        return diagram === page.diagram ? page : { ...page, diagram };
+    });
+
+    if (aligned.every((page, index) => page === pages[index]))
+        return;
+
+    const entry: HistoryEntry = { pages, pageId: state.pageId, otherPageId: state.pageId, isOriginAlignment: true };
+    setState({ past: [...state.past, entry].slice(-HISTORY_LIMIT), future: [] });
+    showPages(aligned, state.pageId);
+
+    // Views kept for other pages show the content where it was.
+    pageViewports.clear();
+    fitToContent();
+}
+
+/** Whether undo has just taken back the alignment of a file's origin, which redo would do again. */
+export function hasUndoneOriginAlignment(state: EditorState): boolean {
+    return state.future[0]?.isOriginAlignment === true;
 }
 
 /**
@@ -1157,14 +1203,48 @@ export function insertLine(center: Point): string {
         start = { x: start.x, y: start.y + GRID_SIZE * 2 };
     }
 
-    const line = createLine(
+    const line = createNewLine(
         { nodeId: null, x: start.x, y: start.y },
         { nodeId: null, x: start.x + DEFAULT_LINE_LENGTH, y: start.y },
-        'none',
+        'line',
     );
     commitDiagram(addLine(diagram, line));
     setState({ selection: { nodeIds: [], lineIds: [line.id] } });
     return line.id;
+}
+
+/** A new line in the default style. An arrow takes the whole style, and a plain line only its marker size. */
+export function createNewLine(start: LineEnd, end: LineEnd, kind: 'arrow' | 'line'): DiagramLine {
+    const { lineStyle } = getState();
+    const line = createLine(start, end, 'none');
+    return kind === 'arrow' ? { ...line, ...lineStyle } : { ...line, markerSize: lineStyle.markerSize };
+}
+
+// Preferences
+
+/** Makes the style of a line the style of new arrows. A line without end markers is no arrow and is ignored. */
+export function setDefaultLineStyle(style: LineStyle): void {
+    if (style.startMarker === 'none' && style.endMarker === 'none')
+        return;
+
+    const { startMarker, endMarker, markerSize, dashed } = style;
+    applyPreferences({ lineStyle: { startMarker, endMarker, markerSize, dashed } });
+}
+
+/** Shows or hides the canvas grid. Shapes keep snapping to it. */
+export function toggleGrid(): void {
+    applyPreferences({ isGridVisible: !getState().isGridVisible });
+}
+
+/** Takes preferences that another window of the app saved. */
+export function receivePreferences(preferences: Preferences): void {
+    setState(preferences);
+}
+
+function applyPreferences(patch: Partial<Preferences>): void {
+    setState(patch);
+    const { lineStyle, isGridVisible } = getState();
+    savePreferences({ lineStyle, isGridVisible });
 }
 
 // Selection editing

@@ -393,6 +393,35 @@ kbd {
 
 /* Help dialog */
 
+/* Covers the window while files are dragged over it. */
+.file-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px dashed var(--accent);
+  background: rgba(37, 99, 235, 0.08);
+}
+
+.file-drop-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  padding: 18px 28px;
+  border-radius: 10px;
+  background: var(--panel-bg);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  pointer-events: none;
+}
+
+.file-drop-message span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -882,6 +911,34 @@ kbd {
 
 .file-notice .button-row {
   margin-top: 4px;
+}
+
+/* Sits above the page tabs and the zoom controls, so that it covers neither. */
+.canvas-notice {
+  position: absolute;
+  bottom: 64px;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: calc(100% - 32px);
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-bg);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+
+.canvas-notice p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.canvas-notice .button {
+  flex: none;
 }
 
 .zoom-controls {

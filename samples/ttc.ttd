@@ -1,6 +1,6 @@
 {
   "format": "twin-turbo-diagrams",
-  "version": 4,
+  "version": 5,
   "pages": [
     {
       "id": "ttc",
@@ -10,8 +10,8 @@
           "id": "loan-desk",
           "type": "text",
           "text": "Loan Desk",
-          "x": 40,
-          "y": 20,
+          "x": 60,
+          "y": 40,
           "width": 78,
           "height": 28,
           "bold": true
@@ -19,8 +19,8 @@
         {
           "id": "request",
           "type": "box",
-          "x": 40,
-          "y": 60,
+          "x": 60,
+          "y": 80,
           "width": 440,
           "height": 170,
           "columns": [220, 220],
@@ -50,8 +50,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Member",
-              "x": 60,
-              "y": 110,
+              "x": 80,
+              "y": 130,
               "width": 180,
               "height": 40,
               "bold": true,
@@ -62,8 +62,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "BookCopy",
-              "x": 60,
-              "y": 170,
+              "x": 80,
+              "y": 190,
               "width": 180,
               "height": 40,
               "bold": true,
@@ -74,8 +74,8 @@
               "type": "box",
               "cell": [1, 1],
               "text": "Checkout",
-              "x": 280,
-              "y": 140,
+              "x": 300,
+              "y": 160,
               "width": 180,
               "height": 40,
               "memo": "대출을 처리한다. 아래 Checkout Unit에서 처리 순서를 확인할 수 있다.",
@@ -86,8 +86,8 @@
         {
           "id": "checkout",
           "type": "box",
-          "x": 40,
-          "y": 290,
+          "x": 60,
+          "y": 310,
           "width": 620,
           "height": 120,
           "rows": [30, 90],
@@ -110,8 +110,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Check Member",
-              "x": 60,
-              "y": 340,
+              "x": 80,
+              "y": 360,
               "width": 160,
               "height": 50,
               "memo": "회원의 Active Loans가 LoanPolicy의 Max Loans보다 적은지 확인한다."
@@ -121,8 +121,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Check Book Copy",
-              "x": 270,
-              "y": 340,
+              "x": 290,
+              "y": 360,
               "width": 160,
               "height": 50,
               "memo": "회원 확인을 통과한 뒤 소장본의 Status가 Available인지 확인한다."
@@ -132,8 +132,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Create Loan",
-              "x": 480,
-              "y": 340,
+              "x": 500,
+              "y": 360,
               "width": 160,
               "height": 50,
               "memo": "LoanPolicy의 Loan Days로 반납 기한을 정해 Loan을 만든다."
@@ -143,8 +143,8 @@
         {
           "id": "loan",
           "type": "box",
-          "x": 820,
-          "y": 60,
+          "x": 840,
+          "y": 80,
           "width": 320,
           "height": 200,
           "columns": [160, 160],
@@ -182,8 +182,8 @@
               "type": "box",
               "cell": [2, 0],
               "text": "Borrowed On",
-              "x": 840,
-              "y": 140,
+              "x": 860,
+              "y": 160,
               "width": 120,
               "height": 40,
               "memo": "대출한 날짜이다."
@@ -193,8 +193,8 @@
               "type": "box",
               "cell": [2, 0],
               "text": "Due Date",
-              "x": 840,
-              "y": 200,
+              "x": 860,
+              "y": 220,
               "width": 120,
               "height": 40,
               "memo": "반납 기한이다."
@@ -204,8 +204,8 @@
               "type": "box",
               "cell": [2, 1],
               "text": "Renew",
-              "x": 1000,
-              "y": 170,
+              "x": 1020,
+              "y": 190,
               "width": 120,
               "height": 40,
               "memo": "반납 기한을 LoanPolicy의 Loan Days만큼 늦춘다. IRenewable의 Renew를 구현한다."
@@ -216,8 +216,8 @@
           "id": "library-core",
           "type": "text",
           "text": "Library Core",
-          "x": 40,
-          "y": 470,
+          "x": 60,
+          "y": 490,
           "width": 91,
           "height": 28,
           "bold": true
@@ -225,8 +225,8 @@
         {
           "id": "member",
           "type": "box",
-          "x": 40,
-          "y": 510,
+          "x": 60,
+          "y": 530,
           "width": 320,
           "height": 170,
           "columns": [160, 160],
@@ -256,8 +256,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Member Id",
-              "x": 60,
-              "y": 560,
+              "x": 80,
+              "y": 580,
               "width": 120,
               "height": 40,
               "memo": "회원을 구분하는 번호이다."
@@ -267,8 +267,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Active Loans",
-              "x": 60,
-              "y": 620,
+              "x": 80,
+              "y": 640,
               "width": 120,
               "height": 40,
               "memo": "반납하지 않은 대출 수이다."
@@ -278,8 +278,8 @@
               "type": "box",
               "cell": [1, 1],
               "text": "Can Borrow",
-              "x": 220,
-              "y": 590,
+              "x": 240,
+              "y": 610,
               "width": 120,
               "height": 40,
               "memo": "Active Loans가 LoanPolicy의 Max Loans보다 적으면 대출할 수 있다."
@@ -289,8 +289,8 @@
         {
           "id": "library-item",
           "type": "box",
-          "x": 420,
-          "y": 510,
+          "x": 440,
+          "y": 530,
           "width": 320,
           "height": 170,
           "columns": [160, 160],
@@ -320,8 +320,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Title",
-              "x": 440,
-              "y": 560,
+              "x": 460,
+              "y": 580,
               "width": 120,
               "height": 40,
               "memo": "자료의 제목이다."
@@ -331,8 +331,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Status",
-              "x": 440,
-              "y": 620,
+              "x": 460,
+              "y": 640,
               "width": 120,
               "height": 40,
               "memo": "자료의 현재 상태이다. 아래 ItemStatus Unit에서 가질 수 있는 값을 확인할 수 있다.",
@@ -343,8 +343,8 @@
               "type": "box",
               "cell": [1, 1],
               "text": "Is Available",
-              "x": 600,
-              "y": 590,
+              "x": 620,
+              "y": 610,
               "width": 120,
               "height": 40,
               "memo": "Status가 Available이면 대출할 수 있다고 알려 준다."
@@ -354,8 +354,8 @@
         {
           "id": "book-copy",
           "type": "box",
-          "x": 820,
-          "y": 510,
+          "x": 840,
+          "y": 530,
           "width": 320,
           "height": 170,
           "columns": [160, 160],
@@ -385,8 +385,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "ISBN",
-              "x": 840,
-              "y": 560,
+              "x": 860,
+              "y": 580,
               "width": 120,
               "height": 40,
               "memo": "책의 국제 표준 도서 번호이다."
@@ -396,8 +396,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Shelf Code",
-              "x": 840,
-              "y": 620,
+              "x": 860,
+              "y": 640,
               "width": 120,
               "height": 40,
               "memo": "소장본이 꽂힌 서가의 위치이다."
@@ -407,8 +407,8 @@
               "type": "box",
               "cell": [1, 1],
               "text": "Check Out",
-              "x": 1000,
-              "y": 590,
+              "x": 1020,
+              "y": 610,
               "width": 120,
               "height": 40,
               "memo": "소장본의 Status를 On Loan으로 바꾼다."
@@ -418,8 +418,8 @@
         {
           "id": "loan-policy",
           "type": "box",
-          "x": 40,
-          "y": 730,
+          "x": 60,
+          "y": 750,
           "width": 160,
           "height": 170,
           "rows": [30, 140],
@@ -443,8 +443,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Max Loans",
-              "x": 60,
-              "y": 780,
+              "x": 80,
+              "y": 800,
               "width": 120,
               "height": 40,
               "memo": "회원 한 명이 동시에 빌릴 수 있는 최대 권수이다."
@@ -454,8 +454,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Loan Days",
-              "x": 60,
-              "y": 840,
+              "x": 80,
+              "y": 860,
               "width": 120,
               "height": 40,
               "memo": "대출 기간과 연장 기간의 일수이다."
@@ -465,8 +465,8 @@
         {
           "id": "item-status-values",
           "type": "box",
-          "x": 420,
-          "y": 730,
+          "x": 440,
+          "y": 750,
           "width": 160,
           "height": 140,
           "rows": [30, 110],
@@ -489,8 +489,8 @@
               "type": "text",
               "cell": [1, 0],
               "text": "Available\nOn Loan\nReserved\nLost",
-              "x": 430,
-              "y": 770,
+              "x": 450,
+              "y": 790,
               "width": 66,
               "height": 88
             }
@@ -499,8 +499,8 @@
         {
           "id": "renewable",
           "type": "box",
-          "x": 820,
-          "y": 730,
+          "x": 840,
+          "y": 750,
           "width": 160,
           "height": 110,
           "rows": [30, 80],
@@ -523,8 +523,8 @@
               "type": "box",
               "cell": [1, 0],
               "text": "Renew",
-              "x": 840,
-              "y": 780,
+              "x": 860,
+              "y": 800,
               "width": 120,
               "height": 40,
               "memo": "반납 기한을 연장한다."
@@ -538,63 +538,73 @@
           "startMarker": "none",
           "endMarker": "none",
           "points": [
-            [20, 450],
-            [1160, 450]
+            [40, 470],
+            [1180, 470]
           ]
         },
         {
           "id": "checkout-details",
           "from": "checkout-action",
+          "fromCell": [0, 0],
           "to": "checkout",
+          "toCell": [0, 0],
           "startMarker": "none",
           "endMarker": "arrow",
           "points": [
-            [370, 180],
-            [370, 290]
+            [390, 200],
+            [390, 310]
           ]
         },
         {
           "id": "member-before-copy",
           "from": "check-member",
+          "fromCell": [0, 0],
           "to": "check-copy",
+          "toCell": [0, 0],
           "startMarker": "none",
           "endMarker": "arrow",
           "points": [
-            [220, 365],
-            [270, 365]
+            [240, 385],
+            [290, 385]
           ]
         },
         {
           "id": "copy-before-loan",
           "from": "check-copy",
+          "fromCell": [0, 0],
           "to": "create-loan",
+          "toCell": [0, 0],
           "startMarker": "none",
           "endMarker": "arrow",
           "points": [
-            [430, 365],
-            [480, 365]
+            [450, 385],
+            [500, 385]
           ]
         },
         {
           "id": "book-copy-inherits",
           "from": "library-item",
+          "fromCell": [0, 0],
           "to": "book-copy",
+          "toCell": [0, 0],
           "startMarker": "none",
           "endMarker": "arrow",
           "points": [
-            [740, 525],
-            [820, 525]
+            [760, 545],
+            [840, 545]
           ]
         },
         {
           "id": "status-values",
           "from": "item-status",
+          "fromCell": [0, 0],
           "to": "item-status-values",
+          "toCell": [0, 0],
           "startMarker": "none",
           "endMarker": "arrow",
           "points": [
-            [500, 660],
-            [500, 730]
+            [520, 680],
+            [520, 750]
           ]
         }
       ]

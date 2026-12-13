@@ -26,6 +26,7 @@ import {
     startEditing,
     stepFontSize,
     switchPageBy,
+    toggleGrid,
     toggleStyle,
     undo,
     useEditorStore,
@@ -155,6 +156,12 @@ function runModifierShortcut(event: KeyboardEvent): boolean {
                 return false;
 
             fitToContent();
+            return true;
+        case 'KeyG':
+            if (!event.shiftKey)
+                return false;
+
+            toggleGrid();
             return true;
         // Ctrl+Shift+> and Ctrl+Shift+< step the text size, as in word processors.
         case 'Period':

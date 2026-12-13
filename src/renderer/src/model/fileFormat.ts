@@ -21,6 +21,7 @@ import {
     TEXT_STYLE_NAMES,
     VERTICAL_ALIGNS,
 } from './richText';
+import { assignLineCells, resolveEndCell } from './lineCells';
 import { createDocument, PAGE_NAME_PREFIX } from './pages';
 import { getManualRoute, routeLine } from './routing';
 import type {
@@ -45,7 +46,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 4;
+export const FILE_VERSION = 5;
 
 /** Character styles. Each style is left out when it is off, and the color when it is the default. */
 interface FileCharacterStyle {
@@ -110,8 +111,11 @@ interface FileNode extends FileTextStyle {
 interface FileLine {
     id: string;
     from?: string;
+    /** Row and column of the cell of `from` that the start attaches to. */
+    fromCell?: [number, number];
     fromSide?: LineSide;
     to?: string;
+    toCell?: [number, number];
     toSide?: LineSide;
     startMarker: LineMarker;
     endMarker: LineMarker;
@@ -205,11 +209,21 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         return fileNode;
     };
 
+    // Every attached end records its cell.
+    const getCell = (end: LineEnd): [number, number] | undefined => {
+        const node = end.nodeId === null ? undefined : nodeMap.get(end.nodeId);
+
+        if (node === undefined)
+            return undefined;
+
+        const { row, column } = node.cells[resolveEndCell(node, end)];
+        return [row, column];
+    };
     const toFileLine = (line: DiagramLine): FileLine => ({
         id: line.id,
-        ...(line.start.nodeId === null ? {} : { from: line.start.nodeId }),
+        ...(line.start.nodeId === null ? {} : { from: line.start.nodeId, fromCell: getCell(line.start) }),
         ...(line.start.nodeId === null || !line.start.side ? {} : { fromSide: line.start.side }),
-        ...(line.end.nodeId === null ? {} : { to: line.end.nodeId }),
+        ...(line.end.nodeId === null ? {} : { to: line.end.nodeId, toCell: getCell(line.end) }),
         ...(line.end.nodeId === null || !line.end.side ? {} : { toSide: line.end.side }),
         startMarker: line.startMarker,
         endMarker: line.endMarker,
@@ -392,11 +406,15 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
         const first = points[0] ?? [0, 0];
         const last = points[points.length - 1] ?? first;
 
-        const readEnd = (nodeId: unknown, side: unknown, point: [number, number]): LineEnd => {
+        // An end without a cell, as in files before version 5, attaches to the outer cell at its point.
+        const readEnd = (nodeId: unknown, cell: unknown, side: unknown, point: [number, number]): LineEnd => {
             if (typeof nodeId !== 'string' || !nodeIds.has(nodeId))
                 return { nodeId: null, x: point[0], y: point[1] };
 
             const end: LineEnd = { nodeId, x: point[0], y: point[1] };
+
+            if (isPair(cell))
+                end.cell = { row: cell[0], column: cell[1] };
 
             if (LINE_SIDES.includes(side as LineSide))
                 end.side = side as LineSide;
@@ -406,8 +424,8 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
 
         const line: DiagramLine = {
             id: value.id,
-            start: readEnd(value.from, value.fromSide, first),
-            end: readEnd(value.to, value.toSide, last),
+            start: readEnd(value.from, value.fromCell, value.fromSide, first),
+            end: readEnd(value.to, value.toCell, value.toSide, last),
             startMarker: readMarker(value.startMarker, 'none'),
             // Version 1 files have a single arrowhead flag for the end of the line.
             endMarker: readMarker(value.endMarker, value.arrowhead === false ? 'none' : 'arrow'),
@@ -421,7 +439,8 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
         lines.push(line);
     }
 
-    const diagram: Diagram = { nodes, lines };
+    let diagram: Diagram = { nodes, lines };
+    diagram = assignLineCells(diagram, buildNodeMap(diagram));
 
     if (isRecord(paper)) {
         const width = readNumber(paper.width);

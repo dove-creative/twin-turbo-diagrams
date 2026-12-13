@@ -43,6 +43,7 @@ import {
     removeSelectedGridLines,
     removesEveryLine,
     setFontSize,
+    setDefaultLineStyle,
     setLineSpacing,
     setNodeFill,
     setStyle,
@@ -318,6 +319,49 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
     );
 }
 
+/**
+ * Makes the style of the selected lines the style of new arrows, as draw.io's 'Set as Default Style' does. Only lines
+ * that share one style with an end marker can give it.
+ */
+function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
+    const lineStyle = useEditorStore((state) => state.lineStyle);
+    const startMarker = getCommonValue(lines.map((line) => line.startMarker));
+    const endMarker = getCommonValue(lines.map((line) => line.endMarker));
+    const markerSize = getCommonValue(lines.map((line) => line.markerSize));
+    const dashed = getCommonValue(lines.map((line) => line.dashed));
+    const style = startMarker === null || endMarker === null || markerSize === null || dashed === null
+        ? null
+        : { startMarker, endMarker, markerSize, dashed };
+    const isArrow = style !== null && (style.startMarker !== 'none' || style.endMarker !== 'none');
+    const isDefault = style !== null && style.startMarker === lineStyle.startMarker
+        && style.endMarker === lineStyle.endMarker && style.markerSize === lineStyle.markerSize
+        && style.dashed === lineStyle.dashed;
+    let hint = '새로 그리는 화살표가 이 끝 모양, 크기와 점선을 따릅니다. 선 도구로 그리는 선은 크기만 따릅니다.';
+
+    if (style === null)
+        hint = '스타일이 같은 선을 고르면 기본 스타일로 정할 수 있습니다.';
+    else if (!isArrow)
+        hint = '끝 모양이 있는 선만 기본 스타일로 정할 수 있습니다.';
+    else if (isDefault)
+        hint = '지금 기본 스타일입니다. 새로 그리는 화살표가 이 스타일을 따릅니다.';
+
+    return (
+        <>
+            <div className="button-row">
+                <button
+                    type="button"
+                    className="button"
+                    disabled={style === null || !isArrow || isDefault}
+                    onClick={() => style !== null && setDefaultLineStyle(style)}
+                >
+                    기본 스타일로 설정
+                </button>
+            </div>
+            <p className="hint">{hint}</p>
+        </>
+    );
+}
+
 function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: DiagramNode[] }) {
     const lineIds = lines.map((line) => line.id);
     const describeEnd = (nodeId: string | null): string => {
@@ -366,7 +410,9 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                         {getCommonValue(lines.map((line) => line.markerSize)) === null && (
                             <option value="" disabled>여러 값</option>
                         )}
-                        {MARKER_SIZES.map((size) => <option key={size} value={size}>{size}%</option>)}
+                        {withValue(MARKER_SIZES, getCommonValue(lines.map((line) => line.markerSize))).map((size) => (
+                            <option key={size} value={size}>{size}%</option>
+                        ))}
                     </select>
                 </label>
                 <label className="checkbox-row">
@@ -377,6 +423,7 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                     />
                     점선
                 </label>
+                <DefaultLineStyleButton lines={lines} />
             </section>
             <section className="panel-section">
                 <h3 className="panel-section-title">경로</h3>
