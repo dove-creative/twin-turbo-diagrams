@@ -820,7 +820,7 @@ kbd {
 
 .node {
   position: absolute;
-  border: 1px solid var(--ink);
+  border: 1px solid transparent;
   background: #ffffff;
   color: var(--ink);
   font-family: var(--font);
@@ -828,8 +828,8 @@ kbd {
   line-height: 20px;
 }
 
-.node.is-dashed {
-  border-style: dashed;
+.node-text.is-dashed {
+  border: 1px dashed var(--ink);
 }
 
 .node-box,
@@ -838,44 +838,45 @@ kbd {
   align-items: center;
   justify-content: center;
   padding: 4px;
-  overflow: hidden;
 }
 
+/* A box keeps its border lines visible, and its label clips itself. */
 .node-text {
-  border-color: transparent;
+  overflow: hidden;
   background: transparent;
 }
 
-.node-text.is-dashed {
-  border-color: var(--ink);
+/* Boxes draw their border and the lines between cells here, so that each line can have its own style. */
+.node-border {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  overflow: visible;
+  pointer-events: none;
 }
 
-.node-title {
+.node-border line {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.node-border line.is-dashed {
+  stroke-dasharray: 4 3;
+}
+
+.node-cell {
+  position: absolute;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 6px;
+  padding: 0 4px;
   overflow: hidden;
-}
-
-.node-title.has-body {
-  border-bottom: 1px solid var(--ink);
-}
-
-.node.is-dashed .node-title.has-body {
-  border-bottom-style: dashed;
-}
-
-.node-divider {
-  position: absolute;
-  bottom: 0;
-  width: 1px;
-  background: var(--ink);
 }
 
 .node-label {
   max-width: 100%;
   max-height: 100%;
+  overflow: hidden;
   white-space: pre-wrap;
   text-align: center;
   overflow-wrap: anywhere;
@@ -918,9 +919,15 @@ kbd {
   stroke-width: 1.5;
 }
 
-.overlay-divider-handle {
+.overlay-grid-handle {
   fill: var(--accent);
   opacity: 0.8;
+}
+
+.overlay-cell-selection {
+  fill: rgba(37, 99, 235, 0.12);
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 
 .overlay-line-selection {

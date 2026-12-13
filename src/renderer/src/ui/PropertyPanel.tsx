@@ -10,21 +10,35 @@ import {
     TRANSPARENT_FILL,
 } from '../model/constants';
 import { updateNode } from '../model/diagram';
+import {
+    getCellIndexesInRange,
+    getColumnCount,
+    getNodeName,
+    getRowCount,
+    hasGrid,
+    type CellRange,
+} from '../model/grid';
 import type { DiagramLine, DiagramNode, LineMarker } from '../model/types';
 import {
+    addGridLine,
     beginGesture,
     endGesture,
+    getSelectedCells,
+    getStyleValues,
+    hasMergedCells,
+    mergeSelectedCells,
     openNodeLink,
     previewNodeFill,
-    setDivider,
+    removeSelectedGridLines,
+    removesEveryLine,
     setNodeFill,
     setStyle,
+    splitSelectedCells,
     startLinkPick,
     togglePropertyPanel,
     updateGesture,
     updateLineProperties,
     useEditorStore,
-    type FillPatch,
     type ToggleStyle,
 } from '../store/editorStore';
 import { IconButton } from './IconButton';
@@ -38,8 +52,10 @@ export function PropertyPanel() {
 
     let content;
 
-    if (nodes.length === 1 && lines.length === 0)
-        content = <NodeProperties key={nodes[0].id} node={nodes[0]} nodes={diagram.nodes} />;
+    if (nodes.length === 1 && lines.length === 0) {
+        const range = getSelectedCells(diagram, selection)?.range ?? null;
+        content = <NodeProperties key={nodes[0].id} node={nodes[0]} nodes={diagram.nodes} range={range} />;
+    }
     else if (lines.length > 0 && nodes.length === 0)
         content = <LineProperties lines={lines} nodes={diagram.nodes} />;
     else if (nodes.length > 0)
@@ -69,7 +85,14 @@ function EmptyProperties() {
     );
 }
 
-function NodeProperties({ node, nodes }: { node: DiagramNode; nodes: DiagramNode[] }) {
+interface NodePropertiesProps {
+    node: DiagramNode;
+    nodes: DiagramNode[];
+    /** Selected block of cells, or `null` when the whole node is selected. */
+    range: CellRange | null;
+}
+
+function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
     const linkTargetId = node.link.startsWith('#') ? node.link.slice(1) : null;
     const linkTarget = linkTargetId === null ? undefined : nodes.find((candidate) => candidate.id === linkTargetId);
     const parent = node.parentId === null ? undefined : nodes.find((candidate) => candidate.id === node.parentId);
@@ -138,39 +161,89 @@ function NodeProperties({ node, nodes }: { node: DiagramNode; nodes: DiagramNode
                 <p className="hint">파일 경로는 다이어그램 파일이 있는 폴더를 기준으로 한 상대 경로도 쓸 수 있습니다.</p>
             </section>
 
+            {node.type === 'box' && <CellSection node={node} range={range} />}
+
             <section className="panel-section">
-                <h3 className="panel-section-title">스타일</h3>
-                <StyleToggles values={[node]} />
-                {node.type === 'titled-box' && (
-                    <label className="checkbox-row">
-                        <input
-                            type="checkbox"
-                            checked={node.dividerOffset !== null}
-                            onChange={(event) => setDivider(node.id, event.target.checked)}
-                        />
-                        내용 영역 세로 구분선
-                    </label>
-                )}
+                <h3 className="panel-section-title">{range === null ? '스타일' : '칸 스타일'}</h3>
+                <StyleToggles />
             </section>
 
-            {node.type === 'titled-box' ? (
-                <>
-                    <section className="panel-section">
-                        <h3 className="panel-section-title">제목 배경</h3>
-                        <FillPicker nodes={[node]} part="title" />
-                    </section>
-                    <section className="panel-section">
-                        <h3 className="panel-section-title">내용 배경</h3>
-                        <FillPicker nodes={[node]} part="body" />
-                    </section>
-                </>
-            ) : (
-                <section className="panel-section">
-                    <h3 className="panel-section-title">배경</h3>
-                    <FillPicker nodes={[node]} part="whole" />
-                </section>
-            )}
+            <section className="panel-section">
+                <h3 className="panel-section-title">{range === null ? '배경' : '칸 배경'}</h3>
+                <FillPicker nodes={[node]} range={range ?? undefined} />
+            </section>
         </>
+    );
+}
+
+/** Grid of a box: its size, the selected cells and the changes that apply to them. */
+function CellSection({ node, range }: { node: DiagramNode; range: CellRange | null }) {
+    const rowCount = getRowCount(node);
+    const columnCount = getColumnCount(node);
+    const selectedCount = range === null ? 0 : getCellIndexesInRange(node, range).length;
+
+    return (
+        <section className="panel-section">
+            <h3 className="panel-section-title">칸</h3>
+            <p className="hint">
+                {rowCount}행 {columnCount}열
+                {range === null ? '' : ` 중 ${selectedCount}칸을 선택했습니다.`}
+            </p>
+            <div className="button-row">
+                <button type="button" className="button" onClick={() => addGridLine(node.id, 'column', columnCount)}>
+                    열 추가
+                </button>
+                <button type="button" className="button" onClick={() => addGridLine(node.id, 'row', rowCount)}>
+                    행 추가
+                </button>
+            </div>
+            {range !== null && (
+                <>
+                    <div className="button-row">
+                        <button
+                            type="button"
+                            className="button"
+                            disabled={selectedCount < 2}
+                            onClick={mergeSelectedCells}
+                        >
+                            칸 합치기
+                        </button>
+                        <button
+                            type="button"
+                            className="button"
+                            disabled={!hasMergedCells(node, range)}
+                            onClick={splitSelectedCells}
+                        >
+                            칸 나누기
+                        </button>
+                    </div>
+                    <div className="button-row">
+                        <button
+                            type="button"
+                            className="button"
+                            disabled={removesEveryLine(node, range, 'column')}
+                            onClick={() => removeSelectedGridLines('column')}
+                        >
+                            열 삭제
+                        </button>
+                        <button
+                            type="button"
+                            className="button"
+                            disabled={removesEveryLine(node, range, 'row')}
+                            onClick={() => removeSelectedGridLines('row')}
+                        >
+                            행 삭제
+                        </button>
+                    </div>
+                </>
+            )}
+            <p className="hint">
+                {hasGrid(node)
+                    ? '선택한 상자의 칸을 클릭하면 칸을 선택하고, Shift+클릭으로 여러 칸을 선택합니다. '
+                        + '칸 사이의 선을 끌어 크기를 바꿉니다.'
+                    : '열이나 행을 추가하면 상자의 크기는 그대로 두고 칸을 고르게 나눕니다.'}
+            </p>
+        </section>
     );
 }
 
@@ -260,11 +333,11 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
             </div>
             <section className="panel-section">
                 <h3 className="panel-section-title">스타일</h3>
-                <StyleToggles values={nodes} />
+                <StyleToggles />
             </section>
             <section className="panel-section">
                 <h3 className="panel-section-title">배경</h3>
-                <FillPicker nodes={nodes} part="whole" />
+                <FillPicker nodes={nodes} />
             </section>
         </>
     );
@@ -276,11 +349,16 @@ const STYLE_TOGGLES: { style: ToggleStyle; label: string; title: string }[] = [
     { style: 'dashed', label: '점선 테두리', title: '점선 테두리' },
 ];
 
-function StyleToggles({ values }: { values: DiagramNode[] }) {
+/** Style buttons for the selection: bold and underline of the selected cells, and the outline of the nodes. */
+function StyleToggles() {
+    const diagram = useEditorStore((state) => state.diagram);
+    const selection = useEditorStore((state) => state.selection);
+
     return (
         <div className="toggle-row">
             {STYLE_TOGGLES.map(({ style, label, title }) => {
-                const isActive = values.length > 0 && values.every((node) => node[style]);
+                const values = getStyleValues(diagram, selection, style);
+                const isActive = values.length > 0 && values.every(Boolean);
                 return (
                     <button
                         key={style}
@@ -298,29 +376,18 @@ function StyleToggles({ values }: { values: DiagramNode[] }) {
     );
 }
 
-type FillPart = 'whole' | 'title' | 'body';
-
-function getFillValues(node: DiagramNode, part: FillPart): string[] {
-    if (part === 'title')
-        return [node.titleFill];
-
-    if (part === 'body' || node.type !== 'titled-box')
-        return [node.fill];
-
-    return [node.titleFill, node.fill];
+/** Backgrounds of the cells of a block, or of every cell, in each of the nodes. */
+function getFillValues(nodes: DiagramNode[], range: CellRange | undefined): string[] {
+    return nodes.flatMap((node) => {
+        const indexes = range === undefined ? [...node.cells.keys()] : getCellIndexesInRange(node, range);
+        return indexes.map((index) => node.cells[index].fill);
+    });
 }
 
-function toFillPatch(part: FillPart, color: string): FillPatch {
-    if (part === 'title')
-        return { titleFill: color };
-
-    return part === 'body' ? { fill: color } : { fill: color, titleFill: color };
-}
-
-/** Preset background colors, a transparent choice, and a custom color picker for one part of the nodes. */
-function FillPicker({ nodes, part }: { nodes: DiagramNode[]; part: FillPart }) {
+/** Preset background colors, a transparent choice, and a custom color picker for a block of cells or every cell. */
+function FillPicker({ nodes, range }: { nodes: DiagramNode[]; range?: CellRange }) {
     const nodeIds = nodes.map((node) => node.id);
-    const fill = getCommonValue(nodes.flatMap((node) => getFillValues(node, part)));
+    const fill = getCommonValue(getFillValues(nodes, range));
     const isCustom = fill !== null && fill !== TRANSPARENT_FILL && !FILL_SWATCHES.some(({ color }) => color === fill);
     const colorInputRef = useRef<HTMLInputElement>(null);
 
@@ -342,7 +409,7 @@ function FillPicker({ nodes, part }: { nodes: DiagramNode[]; part: FillPart }) {
                     title={label}
                     aria-label={label}
                     aria-pressed={fill === color}
-                    onClick={() => setNodeFill(nodeIds, toFillPatch(part, color))}
+                    onClick={() => setNodeFill(nodeIds, color, range)}
                 />
             ))}
             <button
@@ -351,7 +418,7 @@ function FillPicker({ nodes, part }: { nodes: DiagramNode[]; part: FillPart }) {
                 title="투명"
                 aria-label="투명"
                 aria-pressed={fill === TRANSPARENT_FILL}
-                onClick={() => setNodeFill(nodeIds, toFillPatch(part, TRANSPARENT_FILL))}
+                onClick={() => setNodeFill(nodeIds, TRANSPARENT_FILL, range)}
             />
             <label
                 className={joinClassNames('fill-swatch', 'is-custom', isCustom && 'is-active')}
@@ -363,7 +430,7 @@ function FillPicker({ nodes, part }: { nodes: DiagramNode[]; part: FillPart }) {
                     type="color"
                     aria-label="다른 색"
                     value={fill !== null && fill !== TRANSPARENT_FILL ? fill : '#ffffff'}
-                    onChange={(event) => previewNodeFill(nodeIds, toFillPatch(part, event.target.value))}
+                    onChange={(event) => previewNodeFill(nodeIds, event.target.value, range)}
                     onBlur={endGesture}
                 />
             </label>
@@ -426,6 +493,6 @@ function getCommonValue<T>(values: T[]): T | null {
 }
 
 function describeNode(node: DiagramNode): string {
-    const text = node.text.replace(/\s+/g, ' ').trim();
+    const text = getNodeName(node).replace(/\s+/g, ' ').trim();
     return text === '' ? `${NODE_TYPE_LABELS[node.type]} ${node.id}` : text;
 }

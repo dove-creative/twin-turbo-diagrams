@@ -1,5 +1,13 @@
-import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, DEFAULT_NODE_SIZES, DEFAULT_NODE_TEXTS } from './constants';
+import {
+    DEFAULT_MARKER_SIZE,
+    DEFAULT_NODE_SIZES,
+    DEFAULT_NODE_TEXTS,
+    DEFAULT_TITLE_TEXT,
+    DEFAULT_TITLED_BOX_SIZE,
+    TITLE_HEIGHT,
+} from './constants';
 import { containsPoint, unionRects } from './geometry';
+import { createCell, createSingleCell } from './grid';
 import { routeLine } from './routing';
 import type { Diagram, DiagramLine, DiagramNode, LineMarker, NodeType, Point } from './types';
 
@@ -33,19 +41,25 @@ export function createNode(type: NodeType, position: Point, parentId: string | n
         id: createId(),
         type,
         parentId,
-        text: DEFAULT_NODE_TEXTS[type],
         x: position.x,
         y: position.y,
         width: size.width,
         height: size.height,
-        bold: false,
-        underline: false,
-        dashed: false,
-        dividerOffset: null,
-        fill: DEFAULT_NODE_FILLS[type],
-        titleFill: DEFAULT_NODE_FILLS[type],
+        columnLines: [],
+        rowLines: [],
+        cells: createSingleCell(type, DEFAULT_NODE_TEXTS[type]),
         memo: '',
         link: '',
+    };
+}
+
+/** A box with a title row above its body row. */
+export function createTitledBox(position: Point, parentId: string | null): DiagramNode {
+    return {
+        ...createNode('box', position, parentId),
+        ...DEFAULT_TITLED_BOX_SIZE,
+        rowLines: [TITLE_HEIGHT],
+        cells: [createCell(0, 0, DEFAULT_TITLE_TEXT), createCell(1, 0)],
     };
 }
 
@@ -253,8 +267,11 @@ export function reparentNodes(diagram: Diagram, ids: string[], parentId: string 
     if (changedIds.size === 0)
         return diagram;
 
+    // A node that enters a container goes into the cell under its center.
     const raisedIds = collectWithDescendants(diagram, changedIds);
-    const updated = diagram.nodes.map((node) => (changedIds.has(node.id) ? { ...node, parentId } : node));
+    const updated = diagram.nodes.map((node) => {
+        return changedIds.has(node.id) ? { ...node, parentId, parentCell: undefined } : node;
+    });
     return {
         ...diagram,
         nodes: [

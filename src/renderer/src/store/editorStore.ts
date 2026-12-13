@@ -1,6 +1,14 @@
 import { create } from 'zustand';
-import { DEFAULT_LINE_LENGTH, DEFAULT_NODE_SIZES, GRID_SIZE, MAX_ZOOM, MIN_ZOOM } from '../model/constants';
-import { growContainers, growParentsOf, settleIntoContainers } from '../model/containment';
+import {
+    DEFAULT_LINE_LENGTH,
+    DEFAULT_NODE_SIZES,
+    DEFAULT_NODE_TEXTS,
+    DEFAULT_TITLED_BOX_SIZE,
+    GRID_SIZE,
+    MAX_ZOOM,
+    MIN_ZOOM,
+} from '../model/constants';
+import { growParentsOf, settleIntoContainers } from '../model/containment';
 import {
     addLine,
     addNodes,
@@ -8,6 +16,7 @@ import {
     createEmptyDiagram,
     createLine,
     createNode,
+    createTitledBox,
     findTopmostNodeAt,
     getTopLevelIds,
     insertFragment,
@@ -16,12 +25,29 @@ import {
     removeItems,
     updateLines,
     updateNode,
-    updateNodes,
     type DiagramFragment,
 } from '../model/diagram';
 import { getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
+import {
+    createSingleCell,
+    findCellIndex,
+    getCellIndexesInRange,
+    getCellRange,
+    getColumnCount,
+    getRowCount,
+    hasGrid,
+    type CellRange,
+} from '../model/grid';
+import {
+    insertGridLine,
+    mergeGridCells,
+    removeGridLines,
+    splitGridCells,
+    updateCells,
+    type GridAxis,
+} from '../model/gridEditing';
 import { measureTextNode } from '../model/textMeasure';
-import type { Diagram, DiagramLine, DiagramNode, NodeType, Point } from '../model/types';
+import type { CellRef, Diagram, DiagramLine, DiagramNode, NodeType, Point } from '../model/types';
 
 export type Tool = 'select' | 'hand' | 'arrow' | 'line';
 export type ToggleStyle = 'bold' | 'underline' | 'dashed';
@@ -35,15 +61,24 @@ export type FileNotice =
     | { kind: 'unreadable'; message: string }
     | { kind: 'save-failed'; message: string };
 
-/** Items of the shape panel. Every item but the line creates a node. */
-export type PaletteItem = NodeType | 'line';
+/** Items of the shape panel. Every item but the line creates a node; a titled box is a box with two rows. */
+export type PaletteItem = NodeType | 'titled-box' | 'line';
+export type NodeItem = Exclude<PaletteItem, 'line'>;
 
 /** Shape panel items in order. The number keys from 1 add them. */
 export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'text', 'line'];
 
+/** Cells selected inside a box, from the first clicked cell to the last. */
+export interface CellSelection {
+    anchor: CellRef;
+    focus: CellRef;
+}
+
 export interface Selection {
     nodeIds: string[];
     lineIds: string[];
+    /** Cells of the only selected node. Without them, the whole node is selected. */
+    cells?: CellSelection;
 }
 
 /** Maps canvas coordinates to screen coordinates: `screen = canvas * zoom + offset`. */
@@ -69,6 +104,8 @@ export interface EditorState {
     viewport: Viewport;
     canvasSize: { width: number; height: number };
     editingNodeId: string | null;
+    /** Cell of the edited node whose text is being edited. */
+    editingCell: CellRef | null;
     /** Text node created for immediate editing. It disappears if the edit ends empty. */
     pendingTextNodeId: string | null;
     /** Node whose link is being set by clicking another node. */
@@ -98,6 +135,7 @@ export const useEditorStore = create<EditorState>(() => ({
     viewport: { x: 0, y: 0, zoom: 1 },
     canvasSize: { width: 0, height: 0 },
     editingNodeId: null,
+    editingCell: null,
     pendingTextNodeId: null,
     linkPickSourceId: null,
     // The shape panel starts collapsed. The top bar button and the number keys still reach its shapes.
@@ -133,6 +171,7 @@ export function loadDocument(diagram: Diagram, filePath: string | null, suggeste
         selection: EMPTY_SELECTION,
         tool: 'select',
         editingNodeId: null,
+        editingCell: null,
         pendingTextNodeId: null,
         linkPickSourceId: null,
         fileNotice: null,
@@ -217,6 +256,7 @@ export function undo(): void {
         past: past.slice(0, -1),
         future: [diagram, ...future],
         editingNodeId: null,
+        editingCell: null,
     });
     pruneSelection();
 }
@@ -232,6 +272,7 @@ export function redo(): void {
         past: [...past, diagram],
         future: future.slice(1),
         editingNodeId: null,
+        editingCell: null,
     });
     pruneSelection();
 }
@@ -256,6 +297,28 @@ export function setSelection(selection: Selection): void {
 
 export function clearSelection(): void {
     setState({ selection: EMPTY_SELECTION });
+}
+
+/** Selects a block of cells inside a box, from the anchor cell to the focus cell. */
+export function selectCells(nodeId: string, anchor: CellRef, focus: CellRef = anchor): void {
+    setState({ selection: { nodeIds: [nodeId], lineIds: [], cells: { anchor, focus } } });
+}
+
+/** The selected block of cells and its box, while cells of a box with several cells are selected. */
+export function getSelectedCells(
+    diagram: Diagram,
+    selection: Selection,
+): { node: DiagramNode; range: CellRange } | null {
+    if (selection.cells === undefined || selection.nodeIds.length !== 1 || selection.lineIds.length > 0)
+        return null;
+
+    const node = diagram.nodes.find((candidate) => candidate.id === selection.nodeIds[0]);
+    const { anchor, focus } = selection.cells;
+
+    if (node === undefined || !hasGrid(node) || findCellIndex(node, anchor) < 0 || findCellIndex(node, focus) < 0)
+        return null;
+
+    return { node, range: getCellRange(node, anchor, focus) };
 }
 
 export function selectAll(): void {
@@ -386,9 +449,11 @@ export function focusNode(nodeId: string): void {
 
 // Nodes
 
-export function insertNode(type: NodeType, center: Point, parentId: string | null): string {
+export function insertNode(item: NodeItem, center: Point, parentId: string | null): string {
     const { diagram } = getState();
-    const size = type === 'text' ? measureTextNode('텍스트', false) : DEFAULT_NODE_SIZES[type];
+    const size = item === 'text'
+        ? measureTextNode(DEFAULT_NODE_TEXTS.text, false)
+        : item === 'titled-box' ? DEFAULT_TITLED_BOX_SIZE : DEFAULT_NODE_SIZES[item];
     let position = snapPointToGrid({ x: center.x - size.width / 2, y: center.y - size.height / 2 });
 
     // Keep repeated inserts from landing exactly on top of each other.
@@ -399,7 +464,9 @@ export function insertNode(type: NodeType, center: Point, parentId: string | nul
         position = { x: position.x + GRID_SIZE * 2, y: position.y + GRID_SIZE * 2 };
     }
 
-    const node: DiagramNode = { ...createNode(type, position, parentId), ...size };
+    const node: DiagramNode = item === 'titled-box'
+        ? createTitledBox(position, parentId)
+        : { ...createNode(item, position, parentId), ...size };
     commitDiagram(settleIntoContainers(addNodes(diagram, [node]), [node.id]));
     setState({ selection: { nodeIds: [node.id], lineIds: [] } });
     return node.id;
@@ -421,26 +488,48 @@ export function createTextAndEdit(point: Point, parentId: string | null): void {
     const { diagram } = getState();
     const size = measureTextNode('', false);
     const position = { x: snapToGrid(point.x), y: snapToGrid(point.y - size.height / 2) };
-    const node: DiagramNode = { ...createNode('text', position, parentId), text: '', ...size };
+    const node: DiagramNode = {
+        ...createNode('text', position, parentId),
+        cells: createSingleCell('text', ''),
+        ...size,
+    };
 
     beginGesture();
     updateGesture(addNodes(diagram, [node]));
     setState({
         selection: { nodeIds: [node.id], lineIds: [] },
         editingNodeId: node.id,
+        editingCell: { row: 0, column: 0 },
         pendingTextNodeId: node.id,
     });
 }
 
-export function startEditing(nodeId: string): void {
-    setState({ editingNodeId: nodeId, selection: { nodeIds: [nodeId], lineIds: [] } });
+/**
+ * Opens the text editor on a cell of a node: the given cell, the first selected cell, or the node's first cell.
+ * In a box with several cells, the edited cell becomes the selected cell.
+ */
+export function startEditing(nodeId: string, cell?: CellRef): void {
+    const { diagram, selection } = getState();
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+    if (node === undefined)
+        return;
+
+    const selectedCell = selection.nodeIds[0] === nodeId ? selection.cells?.anchor : undefined;
+    const target = node.cells[Math.max(0, findCellIndex(node, cell ?? selectedCell ?? node.cells[0]))];
+    const ref = { row: target.row, column: target.column };
+    setState({
+        editingNodeId: nodeId,
+        editingCell: ref,
+        selection: { nodeIds: [nodeId], lineIds: [], ...(hasGrid(node) ? { cells: { anchor: ref, focus: ref } } : {}) },
+    });
 }
 
-export function commitNodeText(nodeId: string, text: string): void {
+export function commitNodeText(nodeId: string, cellRef: CellRef, text: string): void {
     const { diagram, pendingTextNodeId } = getState();
     const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
     const isPending = pendingTextNodeId === nodeId;
-    setState({ editingNodeId: null, pendingTextNodeId: null });
+    setState({ editingNodeId: null, editingCell: null, pendingTextNodeId: null });
 
     if (node === undefined) {
         if (isPending)
@@ -459,7 +548,18 @@ export function commitNodeText(nodeId: string, text: string): void {
         return;
     }
 
-    const patch: Partial<DiagramNode> = node.type === 'text' ? { text, ...measureTextNode(text, node.bold) } : { text };
+    const index = findCellIndex(node, cellRef);
+
+    if (index < 0)
+        return;
+
+    const cell = node.cells[index];
+    const cells = node.cells.map((candidate, candidateIndex) => {
+        return candidateIndex === index ? { ...cell, text } : candidate;
+    });
+    const patch: Partial<DiagramNode> = node.type === 'text'
+        ? { cells, ...measureTextNode(text, cell.bold) }
+        : { cells };
 
     // Longer text widens a text node, which its container must still hold.
     const next = growParentsOf(updateNode(diagram, nodeId, patch), [nodeId], diagram);
@@ -470,7 +570,7 @@ export function commitNodeText(nodeId: string, text: string): void {
         return;
     }
 
-    if (text !== node.text)
+    if (text !== cell.text)
         commitDiagram(next);
 }
 
@@ -482,63 +582,135 @@ export function updateLineProperties(lineIds: string[], patch: Partial<DiagramLi
     commitDiagram(updateLines(getState().diagram, lineIds, patch));
 }
 
-export type FillPatch = Partial<Pick<DiagramNode, 'fill' | 'titleFill'>>;
-
-export function setNodeFill(nodeIds: string[], patch: FillPatch): void {
-    commitDiagram(updateNodes(getState().diagram, nodeIds, patch));
+/** Sets the background of the nodes' cells: the given block of cells, or every cell. */
+export function setNodeFill(nodeIds: string[], fill: string, range?: CellRange): void {
+    commitDiagram(updateCells(getState().diagram, nodeIds, { fill }, range));
 }
 
 /** Shows a fill while a color picker is open. The picker's first change starts one history step. */
-export function previewNodeFill(nodeIds: string[], patch: FillPatch): void {
+export function previewNodeFill(nodeIds: string[], fill: string, range?: CellRange): void {
     if (getState().gestureBase === null)
         beginGesture();
 
-    updateGesture(updateNodes(getState().diagram, nodeIds, patch));
+    updateGesture(updateCells(getState().diagram, nodeIds, { fill }, range));
 }
 
-export function setDivider(nodeId: string, isEnabled: boolean): void {
-    const node = getState().diagram.nodes.find((candidate) => candidate.id === nodeId);
+// Cells
 
-    if (node === undefined || node.type !== 'titled-box')
+/** Divides a box into one more column or row, adding it at a position from 0 before the first to the count. */
+export function addGridLine(nodeId: string, axis: GridAxis, index: number): void {
+    commitDiagram(insertGridLine(getState().diagram, nodeId, axis, index));
+    setState({ selection: { nodeIds: [nodeId], lineIds: [] } });
+}
+
+/** Removes the columns or rows of the selected cells. */
+export function removeSelectedGridLines(axis: GridAxis): void {
+    const { diagram, selection } = getState();
+    const target = getSelectedCells(diagram, selection);
+
+    if (target === null)
         return;
 
-    // A new divider moves aside from the children that it would cut through.
-    const dividerOffset = isEnabled ? snapToGrid(node.width / 2) : null;
-    commitDiagram(growContainers(updateNode(getState().diagram, nodeId, { dividerOffset }), [nodeId]));
+    const { node, range } = target;
+    const [start, end] = axis === 'column' ? [range.column, range.columnEnd] : [range.row, range.rowEnd];
+    commitDiagram(removeGridLines(diagram, node.id, axis, start, end));
+    setState({ selection: { nodeIds: [node.id], lineIds: [] } });
 }
 
+export function mergeSelectedCells(): void {
+    const { diagram, selection } = getState();
+    const target = getSelectedCells(diagram, selection);
+
+    if (target === null)
+        return;
+
+    const next = mergeGridCells(diagram, target.node.id, target.range);
+    const merged = next.nodes.find((node) => node.id === target.node.id)!;
+    commitDiagram(next);
+
+    // Merging every cell leaves a box with one cell, which has no cells to select.
+    if (hasGrid(merged)) {
+        const { row, column } = target.range;
+        const cell = merged.cells.find((candidate) => candidate.row <= row && candidate.column <= column
+            && candidate.row + candidate.rowSpan > row && candidate.column + candidate.columnSpan > column)!;
+        selectCells(merged.id, { row: cell.row, column: cell.column });
+    } else {
+        setState({ selection: { nodeIds: [merged.id], lineIds: [] } });
+    }
+}
+
+export function splitSelectedCells(): void {
+    const { diagram, selection } = getState();
+    const target = getSelectedCells(diagram, selection);
+
+    if (target === null)
+        return;
+
+    const { node, range } = target;
+    commitDiagram(splitGridCells(diagram, node.id, range));
+    const last = { row: range.rowEnd - 1, column: range.columnEnd - 1 };
+    selectCells(node.id, { row: range.row, column: range.column }, last);
+}
+
+/** Whether the selected cells include a merged cell. */
+export function hasMergedCells(node: DiagramNode, range: CellRange): boolean {
+    return getCellIndexesInRange(node, range).some((index) => {
+        return node.cells[index].rowSpan > 1 || node.cells[index].columnSpan > 1;
+    });
+}
+
+/** Whether removing the columns or rows of a block would leave the box with none. */
+export function removesEveryLine(node: DiagramNode, range: CellRange, axis: GridAxis): boolean {
+    return axis === 'column'
+        ? range.columnEnd - range.column >= getColumnCount(node)
+        : range.rowEnd - range.row >= getRowCount(node);
+}
+
+/**
+ * Turns a style on or off for the selection. Each style applies to the selected cells, or to every cell of the
+ * selected nodes. A dashed outline also applies to the selected lines.
+ */
 export function setStyle(style: ToggleStyle, isEnabled: boolean): void {
     const { diagram, selection } = getState();
-    const nodeIds = new Set(selection.nodeIds);
-    let next: Diagram = {
-        ...diagram,
-        nodes: diagram.nodes.map((node) => {
-            if (!nodeIds.has(node.id))
-                return node;
+    const range = getSelectedCells(diagram, selection)?.range;
+    let next = updateCells(diagram, selection.nodeIds, { [style]: isEnabled }, range);
 
-            const updated: DiagramNode = { ...node };
-            updated[style] = isEnabled;
-            return node.type === 'text' && style === 'bold'
-                ? { ...updated, ...measureTextNode(node.text, isEnabled) }
-                : updated;
-        }),
-    };
+    if (style === 'dashed') {
+        next = updateLines(next, selection.lineIds, { dashed: isEnabled });
+    } else {
+        // Bold text is wider, so a text node grows with it.
+        next = {
+            ...next,
+            nodes: next.nodes.map((node) => {
+                return node.type === 'text' && selection.nodeIds.includes(node.id)
+                    ? { ...node, ...measureTextNode(node.cells[0].text, node.cells[0].bold) }
+                    : node;
+            }),
+        };
+    }
+
+    // Containers of text nodes may need to grow.
+    commitDiagram(growParentsOf(next, selection.nodeIds, diagram));
+}
+
+/** Values of a style across the selected cells, or every cell of the selected nodes, and the selected lines. */
+export function getStyleValues(diagram: Diagram, selection: Selection, style: ToggleStyle): boolean[] {
+    const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id));
+    const range = getSelectedCells(diagram, selection)?.range;
+    const values = nodes.flatMap((node) => {
+        const indexes = range === undefined ? [...node.cells.keys()] : getCellIndexesInRange(node, range);
+        return indexes.map((index) => node.cells[index][style]);
+    });
 
     if (style === 'dashed')
-        next = updateLines(next, selection.lineIds, { dashed: isEnabled });
+        values.push(...diagram.lines.filter((line) => selection.lineIds.includes(line.id)).map((line) => line.dashed));
 
-    // Bold text is wider, so containers of text nodes may need to grow.
-    commitDiagram(growParentsOf(next, selection.nodeIds, diagram));
+    return values;
 }
 
 export function toggleStyle(style: ToggleStyle): void {
     const { diagram, selection } = getState();
-    const nodeIds = new Set(selection.nodeIds);
-    const lineIds = new Set(style === 'dashed' ? selection.lineIds : []);
-    const values = [
-        ...diagram.nodes.filter((node) => nodeIds.has(node.id)).map((node) => node[style]),
-        ...diagram.lines.filter((line) => lineIds.has(line.id)).map((line) => line.dashed),
-    ];
+    const values = getStyleValues(diagram, selection, style);
 
     if (values.length > 0)
         setStyle(style, !values.every(Boolean));
@@ -575,11 +747,19 @@ export function insertLine(center: Point): string {
 
 // Selection editing
 
+/** Deletes the selected nodes and lines. With cells selected, it clears their text instead. */
 export function deleteSelection(): void {
     const { diagram, selection } = getState();
 
     if (selection.nodeIds.length === 0 && selection.lineIds.length === 0)
         return;
+
+    const cells = getSelectedCells(diagram, selection);
+
+    if (cells !== null) {
+        commitDiagram(updateCells(diagram, [cells.node.id], { text: '' }, cells.range));
+        return;
+    }
 
     commitDiagram(removeItems(diagram, selection.nodeIds, selection.lineIds));
     clearSelection();

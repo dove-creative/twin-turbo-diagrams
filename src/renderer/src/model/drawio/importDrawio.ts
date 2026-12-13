@@ -1,9 +1,30 @@
 import { FONT_SIZE, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
-import { distanceToPolyline, getBottom, getRight } from '../geometry';
+import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
+import { compareCells, createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from '../grid';
 import { getManualRoute, getSideAnchor, routeLine } from '../routing';
-import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, LineSide, Point } from '../types';
-import { getTitleShift, isTitledBox, readCells, readLabel, resolveCells, type Cell, type Report } from './cells';
+import type {
+    CellRef,
+    Diagram,
+    DiagramLine,
+    DiagramNode,
+    GridCell,
+    LineEnd,
+    LineMarker,
+    LineSide,
+    Point,
+} from '../types';
+import {
+    getStartSize,
+    getTitleShift,
+    isTitledBox,
+    readCells,
+    readLabel,
+    resolveCells,
+    type Cell,
+    type Report,
+} from './cells';
+import { mergeTouchingBoxes } from './mergeBoxes';
 import { restoreTtc } from './restoreTtc';
 import { A4, numberAttribute } from './xml';
 
@@ -12,7 +33,14 @@ export interface DrawioImport {
     changes: Map<string, number>;
 }
 
-export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport {
+export interface DrawioImportOptions {
+    /** Merges boxes that share a whole side into one box with a cell for each. */
+    mergeTouching: boolean;
+    /** Restores TTC cards drawn as separate shapes. It merges touching boxes as well. */
+    recoverTtc: boolean;
+}
+
+export function importDrawio(model: Element, options: DrawioImportOptions): DrawioImport {
     const changes = new Map<string, number>();
     const report: Report = (message) => changes.set(message, (changes.get(message) ?? 0) + 1);
     const { cells, root } = readCells(model);
@@ -25,9 +53,35 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
     if (layers.length > 1)
         report('표시된 레이어를 한 캔버스에 합칩니다.');
 
-    const rectangles = new Set<string>();
+    const swimlaneIds = new Set<string>();
+    const grids = readGrids(vertices.map(({ cell }) => cell), report);
+    const cellOwners = new Map<string, { gridId: string; cell: CellRef | null }>();
+
+    for (const [gridId, grid] of grids) {
+        for (const [partId, cell] of grid.parts)
+            cellOwners.set(partId, { gridId, cell });
+    }
+
+    // The parts of a grid, such as the rectangles of its cells, become its cells, and their children become
+    // children of the grid.
     const diagram: Diagram = {
-        nodes: vertices.map(({ cell, position, parentId }) => readNode(cell, position, parentId, rectangles, report)),
+        nodes: vertices.filter(({ cell }) => !cellOwners.has(cell.id)).map(({ cell, position, parentId }) => {
+            const owner = parentId === null ? undefined : cellOwners.get(parentId);
+            const grid = grids.get(cell.id);
+            const node = readNode(cell, position, owner?.gridId ?? parentId, grid !== undefined, report);
+
+            if (owner?.cell)
+                node.parentCell = { row: owner.cell.row, column: owner.cell.column };
+
+            if (grid !== undefined) {
+                Object.assign(node, { type: 'box', columnLines: grid.columnLines, rowLines: grid.rowLines });
+                node.cells = grid.cells;
+            } else if (hasGrid(node)) {
+                swimlaneIds.add(node.id);
+            }
+
+            return node;
+        }),
         lines: [],
     };
     const width = numberAttribute(model, 'pageWidth', A4.width);
@@ -45,6 +99,7 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
         diagram.page = { width, height, scale, visible };
 
     const nodes = buildNodeMap(diagram);
+    const dividers = new Map<string, number[]>();
 
     for (const node of nodes.values()) {
         if (node.link.startsWith('#') && !nodes.has(node.link.slice(1)))
@@ -54,12 +109,12 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
     for (const { cell: item, position: base } of edges) {
         const parent = item.parent === null ? undefined : nodes.get(item.parent);
 
-        if (item.data.getAttribute('ttdDivider') === '1' && parent?.type === 'titled-box') {
+        if (item.data.getAttribute('ttdDivider') === '1' && parent !== undefined && swimlaneIds.has(parent.id)) {
             const point = item.geometry?.querySelector('mxPoint[as="sourcePoint"]') ?? null;
             const offset = numberAttribute(point, 'x');
 
             if (offset > 0 && offset < parent.width)
-                parent.dividerOffset = offset;
+                dividers.set(parent.id, [...dividers.get(parent.id) ?? [], offset]);
             else
                 report('본문 밖의 세로 구분선을 생략합니다.');
 
@@ -67,7 +122,8 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
         }
 
         const endPoint = (key: 'source' | 'target'): LineEnd | null => {
-            const id = item.cell.getAttribute(key);
+            const cellId = item.cell.getAttribute(key);
+            const id = cellId === null ? null : cellOwners.get(cellId)?.gridId ?? cellId;
             const point = item.geometry?.querySelector(`mxPoint[as="${key}Point"]`) ?? null;
             const node = id === null ? undefined : nodes.get(id);
 
@@ -123,14 +179,274 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
         diagram.lines.push(line);
     }
 
-    return { diagram: recoverTtc ? restoreTtc(diagram, rectangles, cells, report) : diagram, changes };
+    for (const [nodeId, offsets] of dividers)
+        splitSwimlaneBody(nodes.get(nodeId)!, offsets);
+
+    // A child of a swimlane goes into the body cell on its side of the dividers.
+    for (const node of diagram.nodes) {
+        const parent = node.parentId === null ? undefined : nodes.get(node.parentId);
+
+        if (parent === undefined || !hasGrid(parent) || node.parentCell !== undefined)
+            continue;
+
+        const point = swimlaneIds.has(parent.id) ? { x: getCenter(node).x, y: getBottom(parent) } : getCenter(node);
+        const cell = parent.cells[getCellIndexAt(parent, point)];
+        node.parentCell = { row: cell.row, column: cell.column };
+    }
+
+    const merged = options.mergeTouching || options.recoverTtc ? mergeTouchingBoxes(diagram, cells, report) : diagram;
+    return { diagram: orderByCell(options.recoverTtc ? restoreTtc(merged, cells, report) : merged), changes };
 }
 
+/**
+ * Puts the children of each box with several cells in the order of their cells, keeping their order within a cell.
+ * draw.io keeps the children of a cell inside its rectangle, so a box exported and imported again gets them in this
+ * order. Children of different cells do not overlap, so their drawing order does not matter.
+ */
+function orderByCell(diagram: Diagram): Diagram {
+    const nodes = buildNodeMap(diagram);
+    const getCellIndex = (node: DiagramNode): number => {
+        const parent = node.parentId === null ? undefined : nodes.get(node.parentId);
+        return parent === undefined || !hasGrid(parent) ? 0 : getChildCellIndex(parent, node);
+    };
+    const queues = new Map<string | null, DiagramNode[]>();
+
+    for (const node of diagram.nodes)
+        queues.set(node.parentId, [...queues.get(node.parentId) ?? [], node]);
+
+    for (const queue of queues.values())
+        queue.sort((a, b) => getCellIndex(a) - getCellIndex(b));
+
+    // Each sibling takes the place of the sibling that the sorted order puts before it.
+    return { ...diagram, nodes: diagram.nodes.map((node) => queues.get(node.parentId)!.shift()!) };
+}
+
+interface Grid {
+    columnLines: number[];
+    rowLines: number[];
+    cells: GridCell[];
+    /**
+     * draw.io shapes that make up the grid, such as the rectangles of its cells, each with the cell it became. A
+     * shape that became no cell, such as a table row or a separator, has none.
+     */
+    parts: Map<string, CellRef | null>;
+}
+
+/** Distance within which two edges drawn by hand count as one. */
+const TOLERANCE = 0.5;
+
+/**
+ * Boxes that come with their own cells: grids that the editor exported, UML classes and tables. A shape whose parts
+ * do not fill a grid keeps its parts as boxes.
+ */
+function readGrids(vertices: Cell[], report: Report): Map<string, Grid> {
+    const grids = new Map<string, Grid>();
+    const childrenOf = (box: Cell) => vertices.filter((item) => item.parent === box.id);
+
+    for (const box of vertices) {
+        let grid: Grid | null | undefined;
+
+        if (box.data.hasAttribute('ttdColumns'))
+            grid = readExportedGrid(box, childrenOf(box), report);
+        else if (isTitledBox(box) && box.style.childLayout === 'stackLayout')
+            grid = readClass(box, childrenOf(box), vertices, report);
+        else if (box.style.shape === 'table')
+            grid = readTable(box, childrenOf(box), vertices, report);
+
+        if (grid)
+            grids.set(box.id, grid);
+    }
+
+    return grids;
+}
+
+/** A box that the editor exported with column and row sizes, holding one rectangle per cell. */
+function readExportedGrid(box: Cell, children: Cell[], report: Report): Grid | null {
+    const toLines = (text: string | null, length: number): number[] | null => {
+        const sizes = (text ?? '').split(',').map(Number);
+
+        if (sizes.some((size) => !Number.isFinite(size) || size <= 0)
+            || Math.abs(sizes.reduce((sum, size) => sum + size, 0) - length) > TOLERANCE)
+            return null;
+
+        const lines: number[] = [];
+
+        for (const size of sizes.slice(0, -1))
+            lines.push((lines[lines.length - 1] ?? 0) + size);
+
+        return lines;
+    };
+
+    const width = numberAttribute(box.geometry, 'width');
+    const height = numberAttribute(box.geometry, 'height');
+    const columnLines = toLines(box.data.getAttribute('ttdColumns'), width);
+    const rowLines = toLines(box.data.getAttribute('ttdRows'), height);
+    const parts = children.filter((item) => item.data.hasAttribute('ttdCell'));
+    const cells = parts.map((part): GridCell => {
+        const [row, column, rowSpan, columnSpan] = (part.data.getAttribute('ttdCell') ?? '').split(',').map(Number);
+        const fill = color(part.style.fillColor, '#ffffff', report);
+        return { ...createCell(row, column, '', fill, part.style.dashed === '1'), rowSpan, columnSpan,
+            ...readLabel(part, report) };
+    });
+    const grid: Grid = {
+        columnLines: columnLines ?? [],
+        rowLines: rowLines ?? [],
+        cells,
+        parts: new Map(parts.map((part, index) => [part.id, cells[index]])),
+    };
+
+    if (columnLines === null || rowLines === null || !isValidGrid({ ...grid, width, height })) {
+        report('칸 정보가 맞지 않는 상자의 칸을 각각의 상자로 가져옵니다.');
+        return null;
+    }
+
+    return grid;
+}
+
+/**
+ * A UML class: a swimlane that stacks text rows, with separator lines between its compartments. Each compartment
+ * becomes a cell below the title, holding the text of its rows.
+ */
+function readClass(box: Cell, children: Cell[], vertices: Cell[], report: Report): Grid | null {
+    const width = numberAttribute(box.geometry, 'width');
+    const isRow = (item: Cell) => item.style.shape === 'text' || item.style.shape === 'line';
+    const spansBox = (item: Cell) => Math.abs(numberAttribute(item.geometry, 'x')) <= TOLERANCE
+        && Math.abs(numberAttribute(item.geometry, 'width', width) - width) <= TOLERANCE;
+    const hasChildren = (item: Cell) => vertices.some((other) => other.parent === item.id);
+    const texts = children.filter((item) => item.style.shape === 'text');
+
+    if (texts.length === 0 || !children.every((item) => isRow(item) && spansBox(item) && !hasChildren(item)))
+        return null;
+
+    // A header lower than the editor's title moves the rows down, and the box grows by as much.
+    const shift = getTitleShift(box);
+    const height = numberAttribute(box.geometry, 'height') + shift;
+    const top = (item: Cell) => numberAttribute(item.geometry, 'y') + shift;
+    const rowLines = [getStartSize(box) + shift];
+
+    for (const separator of children.filter((item) => item.style.shape === 'line').sort((a, b) => top(a) - top(b))) {
+        const line = top(separator) + numberAttribute(separator.geometry, 'height') / 2;
+
+        if (line > rowLines[rowLines.length - 1] + TOLERANCE && line < height - TOLERANCE)
+            rowLines.push(line);
+    }
+
+    const silent: Report = () => undefined;
+    const dashed = box.style.dashed === '1';
+    const title = { ...createCell(0, 0, '', color(box.style.fillColor, '#ffffff', silent), dashed),
+        ...readLabel(box, silent) };
+    const fill = color(box.style.swimlaneFillColor, 'none', silent);
+    const edges = [...rowLines, height];
+    const compartments = rowLines.map((line, index) => {
+        const rows = texts.filter((item) => {
+            const center = top(item) + numberAttribute(item.geometry, 'height') / 2;
+            return center >= line && center < edges[index + 1];
+        }).sort((a, b) => top(a) - top(b)).map((item) => readLabel(item, report));
+        const bold = rows.length > 0 && rows.every((row) => row.bold);
+        const underline = rows.length > 0 && rows.every((row) => row.underline);
+
+        if (rows.some((row) => row.bold !== bold || row.underline !== underline))
+            report('일부 글자에만 적용된 서식을 생략합니다.');
+
+        return { ...createCell(index + 1, 0, rows.map((row) => row.text).join('\n'), fill, dashed), bold, underline };
+    });
+
+    report('UML 클래스의 구획을 칸으로 가져옵니다.');
+    return {
+        columnLines: [],
+        rowLines,
+        cells: [title, ...compartments],
+        parts: new Map(children.map((item) => [item.id, null])),
+    };
+}
+
+/** A draw.io table: rows that hold one rectangle per cell. A merged cell spans the rows and columns it covers. */
+function readTable(box: Cell, rows: Cell[], vertices: Cell[], report: Report): Grid | null {
+    const width = numberAttribute(box.geometry, 'width');
+    const height = numberAttribute(box.geometry, 'height');
+    const y = (item: Cell) => numberAttribute(item.geometry, 'y');
+    const sortedRows = [...rows].sort((a, b) => y(a) - y(b));
+    const parts = sortedRows.flatMap((row) => vertices.filter((item) => item.parent === row.id).map((item) => ({
+        item,
+        left: numberAttribute(item.geometry, 'x'),
+        top: y(row) + y(item),
+    })));
+
+    if (sortedRows.length === 0 || sortedRows.some((row) => row.style.shape !== 'tableRow') || parts.length === 0)
+        return null;
+
+    const toLines = (values: number[], length: number): number[] => values
+        .filter((value) => value > TOLERANCE && value < length - TOLERANCE)
+        .sort((a, b) => a - b)
+        .filter((value, index, sorted) => index === 0 || value - sorted[index - 1] > TOLERANCE);
+    const columnLines = toLines(parts.flatMap(({ item, left }) => {
+        return [left, left + numberAttribute(item.geometry, 'width')];
+    }), width);
+    const rowLines = toLines(sortedRows.flatMap((row) => [y(row), y(row) + numberAttribute(row.geometry, 'height')])
+        .concat(parts.flatMap(({ item, top }) => [top, top + numberAttribute(item.geometry, 'height')])), height);
+    const indexOf = (lines: number[], length: number, value: number): number => {
+        const edges = [0, ...lines, length];
+        return edges.reduce((best, edge, index) => {
+            return Math.abs(edge - value) < Math.abs(edges[best] - value) ? index : best;
+        }, 0);
+    };
+    const tableFill = color(box.style.fillColor, '#ffffff', report);
+    const cells = parts.map(({ item, left, top }): GridCell => {
+        const column = indexOf(columnLines, width, left);
+        const row = indexOf(rowLines, height, top);
+        const fillColor = item.style.fillColor;
+        const fill = fillColor === undefined || fillColor === 'none' || fillColor === 'default'
+            ? tableFill
+            : color(fillColor, tableFill, report);
+        return {
+            ...createCell(row, column, '', fill, item.style.dashed === '1' || box.style.dashed === '1'),
+            ...readLabel(item, report),
+            rowSpan: indexOf(rowLines, height, top + numberAttribute(item.geometry, 'height')) - row,
+            columnSpan: indexOf(columnLines, width, left + numberAttribute(item.geometry, 'width')) - column,
+        };
+    }).sort(compareCells);
+    const grid: Grid = {
+        columnLines,
+        rowLines,
+        cells,
+        parts: new Map<string, CellRef | null>([
+            ...sortedRows.map((row): [string, null] => [row.id, null]),
+            ...parts.map(({ item, left, top }): [string, CellRef] => [item.id, {
+                row: indexOf(rowLines, height, top),
+                column: indexOf(columnLines, width, left),
+            }]),
+        ]),
+    };
+
+    if (!isValidGrid({ ...grid, width, height })) {
+        report('칸이 맞지 않는 표를 각각의 도형으로 가져옵니다.');
+        return null;
+    }
+
+    report('표를 칸으로 가져옵니다.');
+    return grid;
+}
+
+/** Splits the body row of a swimlane at the dividers, and the title spans every column. */
+function splitSwimlaneBody(node: DiagramNode, offsets: number[]): void {
+    if (node.rowLines.length !== 1)
+        return;
+
+    const columnLines = [...new Set(offsets)].sort((a, b) => a - b);
+    const [title, body] = node.cells;
+    node.columnLines = columnLines;
+    node.cells = [
+        { ...title, columnSpan: columnLines.length + 1 },
+        ...[body, ...columnLines].map((_, column) => createCell(1, column, '', body.fill, body.dashed)),
+    ];
+}
+
+/** A box or text. A box that comes with its own cells takes them from its grid afterwards. */
 function readNode(
     item: Cell,
     position: Point,
     parentId: string | null,
-    rectangles: Set<string>,
+    isGrid: boolean,
     report: Report,
 ): DiagramNode {
     const { id, geometry, data, style } = item;
@@ -138,17 +454,14 @@ function readNode(
     const type = shape === 'text' ? 'text' : isTitledBox(item) ? 'titled-box' : 'box';
     const shift = getTitleShift(item);
 
-    if (type === 'box') {
-        if (shape === 'rectangle' && !style.image)
-            rectangles.add(id);
-        else
-            report('지원하지 않는 도형을 사각형으로 변환합니다.');
-    }
+    if (type === 'box' && !isGrid && (shape !== 'rectangle' || style.image))
+        report('지원하지 않는 도형을 사각형으로 변환합니다.');
 
     if (style.rounded === '1' || Number(style.rotation) || style.gradientColor || style.shadow === '1')
         report('둥근 모서리·회전·그라데이션·그림자 효과를 생략합니다.');
 
-    if (hasCustomStroke(style) || (type !== 'text' && style.strokeColor === 'none'))
+    // The rectangles of an exported grid draw its border.
+    if (hasCustomStroke(style) || (type !== 'text' && style.strokeColor === 'none' && !data.hasAttribute('ttdColumns')))
         report('테두리의 색상과 두께를 기본값으로 바꿉니다.');
 
     if ((style.fontSize && Number(style.fontSize) !== FONT_SIZE) || (style.align && style.align !== 'center')
@@ -163,8 +476,8 @@ function readNode(
 
     const title = color(style.fillColor, type === 'text' || shape === 'group' ? 'none' : '#ffffff', report);
     const fill = type === 'titled-box' ? color(style.swimlaneFillColor, 'none', report) : title;
-    const width = numberAttribute(geometry, 'width', 120);
-    const height = numberAttribute(geometry, 'height', 40);
+    const width = Math.max(1, numberAttribute(geometry, 'width', 120));
+    const height = Math.max(type === 'titled-box' ? TITLE_HEIGHT : 1, numberAttribute(geometry, 'height', 40) + shift);
     let link = data.getAttribute('link') ?? data.getAttribute('ttdLink') ?? '';
 
     if (/^(javascript|data|vbscript):/i.test(link.trim())) {
@@ -172,14 +485,16 @@ function readNode(
         report('지원하지 않는 동작 또는 페이지 링크를 생략합니다.');
     }
 
+    // A swimlane is a box with a title row above its body row. One without a body has only the title.
+    const dashed = style.dashed === '1';
+    const label: GridCell = { ...createCell(0, 0, '', title, dashed), ...readLabel(item, report) };
+    const hasBody = type === 'titled-box' && height > TITLE_HEIGHT;
+
     return {
-        id, type, parentId, ...position,
-        width: Math.max(1, width), height: Math.max(type === 'titled-box' ? TITLE_HEIGHT : 1, height + shift),
-        ...readLabel(item, report),
-        dashed: style.dashed === '1',
-        dividerOffset: null,
-        fill,
-        titleFill: title,
+        id, type: type === 'text' ? 'text' : 'box', parentId, ...position, width, height,
+        columnLines: [],
+        rowLines: hasBody ? [TITLE_HEIGHT] : [],
+        cells: hasBody ? [label, createCell(1, 0, '', fill, dashed)] : [label],
         memo: data.getAttribute('ttdMemo') ?? data.getAttribute('tooltip') ?? '',
         link,
     };

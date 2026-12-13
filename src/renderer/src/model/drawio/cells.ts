@@ -81,7 +81,8 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
 
         for (const cell of children.get(parent.id) ?? []) {
             if (hidden || cell.cell.getAttribute('visible') === '0') {
-                if (!hidden)
+                // A table hides the cells that a merged cell covers.
+                if (!hidden && parent.style.shape !== 'tableRow')
                     report('숨겨진 레이어 또는 도형과 그 내용을 생략합니다.');
 
                 visit(cell, base, true);
@@ -138,8 +139,13 @@ export function getTitleShift(cell: Cell): number {
     if (cell.kind !== 'vertex' || !isTitledBox(cell))
         return 0;
 
-    const size = Number(cell.style.startSize ?? DEFAULT_START_SIZE);
-    return Number.isFinite(size) ? Math.max(0, TITLE_HEIGHT - size) : 0;
+    return Math.max(0, TITLE_HEIGHT - getStartSize(cell));
+}
+
+/** Header height of a swimlane. */
+export function getStartSize({ style }: Cell): number {
+    const size = Number(style.startSize ?? DEFAULT_START_SIZE);
+    return Number.isFinite(size) ? Math.max(0, size) : DEFAULT_START_SIZE;
 }
 
 /** Read text from inert template content. Never insert the source HTML into the editor. */

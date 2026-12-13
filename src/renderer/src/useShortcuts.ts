@@ -19,6 +19,7 @@ import {
     redo,
     resetZoom,
     selectAll,
+    setSelection,
     setTool,
     startEditing,
     toggleStyle,
@@ -159,6 +160,9 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
         case 'Escape':
             if (linkPickSourceId !== null) {
                 cancelLinkPick();
+            } else if (selection.cells !== undefined) {
+                // Steps back from the cells to their box.
+                setSelection({ nodeIds: selection.nodeIds, lineIds: [] });
             } else {
                 clearSelection();
                 setTool('select');

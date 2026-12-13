@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { LINE_MARKER_LABELS } from '../src/renderer/src/model/constants';
+import { LINE_MARKER_LABELS, TITLE_HEIGHT } from '../src/renderer/src/model/constants';
 import { buildChildrenMap, buildNodeMap } from '../src/renderer/src/model/diagram';
 import { parseDiagram } from '../src/renderer/src/model/fileFormat';
 import { getBottom, getCenter, getRight } from '../src/renderer/src/model/geometry';
-import type { Diagram, DiagramNode } from '../src/renderer/src/model/types';
+import { getChildCellIndex, getColumnCount, getNodeName } from '../src/renderer/src/model/grid';
+import type { Diagram, DiagramNode, GridCell } from '../src/renderer/src/model/types';
 import { FILE_EXTENSION } from '../src/shared/diagramFile';
 
 const HELP = [
@@ -36,8 +37,9 @@ function showStructure(): void {
                 continue;
 
             const prefix = parentId === null ? '' : `${paths.get(parentId)} / `;
-            paths.set(node.id, prefix + node.text);
-            console.log(indent + node.text.replaceAll('\n', '\n' + indent));
+            const name = getNodeName(node);
+            paths.set(node.id, prefix + name);
+            console.log(indent + name.replaceAll('\n', '\n' + indent));
             printNodes(node.id, indent + INDENT);
         }
     };
@@ -58,15 +60,20 @@ function showStructure(): void {
 
 /**
  * Reads the diagram as Rack and TTC describe it. The file only records shapes, so each meaning below comes from
- * positions: horizontal lines split Rack sections, the divider splits properties from actions, and the direction of
- * an arrow tells refinement, order, and inheritance apart.
+ * positions: horizontal lines split Rack sections, the left and right body cells split properties from actions, and
+ * the direction of an arrow tells refinement, order, and inheritance apart.
  */
 function showComposition(): void {
     const { file, diagram } = readSample('ttc');
     const children = buildChildrenMap(diagram);
     const nodeMap = buildNodeMap(diagram);
     const topLevel = children.get(null) ?? [];
-    const units = topLevel.filter((node) => node.type === 'titled-box');
+    const getMembers = (node: DiagramNode): DiagramNode[] => children.get(node.id) ?? [];
+    // A unit is a box at the top level. Its name rows hold its own name and the names of units attached on top of it.
+    const units = new Map(topLevel.filter((node) => node.type === 'box').map((node) => {
+        return [node.id, { node, names: getNameCells(node, getMembers(node)) }];
+    }));
+    const getName = (node: DiagramNode): string => units.get(node.id)?.names.at(-1)!.text ?? getNodeName(node);
 
     // A Rack boundary is a free horizontal line outside every box. Sections are counted from the top.
     const isInsideBox = (x: number, y: number): boolean => diagram.nodes.some((node) => node.type !== 'text'
@@ -81,15 +88,31 @@ function showComposition(): void {
         const label = topLevel
             .filter((node) => node.type === 'text' && getSection(node) === index)
             .sort((first, second) => first.y - second.y)[0];
-        return label?.text ?? `구획 ${index + 1}`;
+        return label === undefined ? `구획 ${index + 1}` : getNodeName(label);
     });
 
-    // A unit placed right below another with no gap inherits from it.
-    const getAttachedBase = (unit: DiagramNode): DiagramNode | undefined => units.find((other) => other !== unit
-        && getBottom(other) === unit.y && other.x < getRight(unit) && unit.x < getRight(other));
+    // A dashed name shows a unit defined elsewhere: the unit with the same name and a solid name.
+    const describeName = (cell: GridCell): string => {
+        const notes = getStyleNotes(cell);
+
+        if (cell.dashed) {
+            const definition = [...units.values()].find(({ names }) => {
+                return !names.at(-1)!.dashed && names.at(-1)!.text === cell.text;
+            });
+            const place = definition === undefined ? '' : `${sectionNames[getSection(definition.node)]}의 `;
+            notes.push(`점선, ${place}정의를 다시 표시`);
+        }
+
+        return cell.text + formatNotes(notes);
+    };
+
+    // A unit placed right below another box with no gap inherits from it.
+    const getAttachedBase = (unit: DiagramNode): DiagramNode | undefined => [...units.values()].find(({ node }) => {
+        return node !== unit && getBottom(node) === unit.y && node.x < getRight(unit) && unit.x < getRight(node);
+    })?.node;
     const getPath = (node: DiagramNode): string => {
         const parent = node.parentId === null ? undefined : nodeMap.get(node.parentId);
-        return parent === undefined ? node.text : `${getPath(parent)} / ${node.text}`;
+        return parent === undefined ? getName(node) : `${getPath(parent)} / ${getName(node)}`;
     };
 
     console.log(file);
@@ -99,21 +122,17 @@ function showComposition(): void {
         const uppers = sectionNames.slice(index + 1);
         console.log(`\n[${index + 1}] ${name} (사용하는 구획: ${uppers.length === 0 ? '없음' : uppers.join(', ')})`);
 
-        const sectionUnits = units
-            .filter((unit) => getSection(unit) === index)
-            .sort((first, second) => first.y - second.y || first.x - second.x);
+        const sectionUnits = [...units.values()]
+            .filter(({ node }) => getSection(node) === index)
+            .sort((first, second) => first.node.y - second.node.y || first.node.x - second.node.x);
 
-        for (const unit of sectionUnits) {
-            const notes = getStyleNotes(unit);
+        for (const { node, names } of sectionUnits) {
+            console.log(INDENT + describeName(names.at(-1)!));
 
-            if (unit.dashed) {
-                const definition = units.find((other) => !other.dashed && other.text === unit.text);
-                const place = definition === undefined ? '' : `${sectionNames[getSection(definition)]}의 `;
-                notes.push(`점선, ${place}정의를 다시 표시`);
-            }
+            for (const base of names.slice(0, -1))
+                console.log(`${INDENT.repeat(2)}기반: ${describeName(base)}`);
 
-            console.log(INDENT + unit.text + formatNotes(notes));
-            printUnitBody(unit, children.get(unit.id) ?? []);
+            printUnitBody(node, getMembers(node), names.length);
         }
     });
 
@@ -130,18 +149,19 @@ function showComposition(): void {
         const isRightward = end.x - start.x > Math.abs(end.y - start.y);
 
         if (isDownward && target.parentId === null)
-            relations.get('구체화')!.push(`${getPath(source)} ↓ ${target.text}`);
+            relations.get('구체화')!.push(`${getPath(source)} ↓ ${getName(target)}`);
         else if (isRightward && source.parentId !== null && source.parentId === target.parentId)
-            relations.get('선후·의존관계')!.push(`${getPath(source)} → ${target.text}`);
+            relations.get('선후·의존관계')!.push(`${getPath(source)} → ${getName(target)}`);
         else if (isRightward && source.parentId === null && target.parentId === null)
-            relations.get('상속')!.push(`${source.text} → ${target.text} (화살표)`);
+            relations.get('상속')!.push(`${getName(source)} → ${getName(target)} (화살표)`);
     }
 
-    for (const unit of units) {
-        const base = getAttachedBase(unit);
+    for (const { node, names } of units.values()) {
+        const base = getAttachedBase(node);
+        const bases = [...(base === undefined ? [] : [getName(base)]), ...names.slice(0, -1).map((cell) => cell.text)];
 
-        if (base !== undefined)
-            relations.get('상속')!.push(`${base.text} → ${unit.text} (붙여 배치)`);
+        for (const name of bases)
+            relations.get('상속')!.push(`${name} → ${names.at(-1)!.text} (붙여 배치)`);
     }
 
     for (const [kind, lines] of relations) {
@@ -150,20 +170,60 @@ function showComposition(): void {
     }
 }
 
-function printUnitBody(unit: DiagramNode, members: DiagramNode[]): void {
-    const dividerX = unit.dividerOffset === null ? null : unit.x + unit.dividerOffset;
+/**
+ * Name rows of a unit, from the top: rows of one cell across the unit, no higher than a title, with text and without
+ * components. The last one names the unit, and the ones above it name the units that it inherits from by being
+ * attached right below them. A unit without such a row is named by its first cell.
+ */
+function getNameCells(unit: DiagramNode, members: DiagramNode[]): GridCell[] {
+    const rowEdges = [0, ...unit.rowLines, unit.height];
+    const memberCells = new Set(members.map((member) => getChildCellIndex(unit, member)));
+    const names: GridCell[] = [];
+
+    for (let row = 0; row < rowEdges.length - 1; row++) {
+        const cells = unit.cells.filter((cell) => cell.row === row);
+        const [cell] = cells;
+        const isName = cells.length === 1 && cell.rowSpan === 1 && cell.columnSpan === getColumnCount(unit)
+            && rowEdges[row + 1] - rowEdges[row] <= TITLE_HEIGHT && cell.text.trim() !== ''
+            && !memberCells.has(unit.cells.indexOf(cell));
+
+        if (!isName)
+            break;
+
+        names.push(cell);
+    }
+
+    return names.length > 0 ? names : [unit.cells[0]];
+}
+
+/**
+ * Prints a unit's body below its name rows. With two body cells, the left one holds properties and the right one
+ * actions.
+ */
+function printUnitBody(unit: DiagramNode, members: DiagramNode[], firstRow: number): void {
+    const bodyCells = unit.cells.filter((cell) => cell.row >= firstRow);
+    const isSplit = bodyCells.filter((cell) => cell.row === firstRow).length > 1;
     const groups = new Map<string, string[]>();
     const add = (group: string, item: string): void => {
         groups.set(group, [...(groups.get(group) ?? []), item]);
     };
+    const addValues = (text: string): void => {
+        text.split('\n').filter((value) => value.trim() !== '').forEach((value) => add('값', value));
+    };
+
+    // Values may be written in a body cell itself or in text inside it.
+    for (const cell of bodyCells)
+        addValues(cell.text);
 
     for (const member of [...members].sort((first, second) => first.y - second.y || first.x - second.x)) {
+        const label = getNodeName(member) + formatNotes(getStyleNotes(member.cells[0]));
+
         if (member.type === 'text')
-            member.text.split('\n').forEach((value) => add('값', value));
-        else if (dividerX === null)
-            add('구성', member.text + formatNotes(getStyleNotes(member)));
+            addValues(getNodeName(member));
+        else if (!isSplit)
+            add('구성', label);
         else
-            add(getCenter(member).x < dividerX ? '속성' : '동작', member.text + formatNotes(getStyleNotes(member)));
+            add(unit.cells[getChildCellIndex(unit, member)].column === 0 ? '속성' : '동작', label);
     }
 
     for (const group of ['속성', '동작', '구성', '값']) {
@@ -174,13 +234,14 @@ function printUnitBody(unit: DiagramNode, members: DiagramNode[]): void {
     }
 }
 
-function getStyleNotes(node: DiagramNode): string[] {
+/** Styles of a name. */
+function getStyleNotes(cell: GridCell): string[] {
     const notes: string[] = [];
 
-    if (node.bold)
+    if (cell.bold)
         notes.push('굵게');
 
-    if (node.underline)
+    if (cell.underline)
         notes.push('밑줄');
 
     return notes;

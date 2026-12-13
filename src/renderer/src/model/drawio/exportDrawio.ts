@@ -1,6 +1,7 @@
 import { FONT_SIZE, GRID_SIZE, TITLE_HEIGHT } from '../constants';
 import { getRenderOrder, measureDiagram } from '../diagram';
-import type { Diagram, DiagramNode, LineMarker, Point } from '../types';
+import { getCellRect, getChildCellIndex, getColumnCount, hasGrid } from '../grid';
+import type { Diagram, DiagramNode, GridCell, LineMarker, Point } from '../types';
 import { A4 } from './xml';
 
 const MARGIN = 60;
@@ -74,38 +75,68 @@ export function exportDrawio(diagram: Diagram, name: string): string {
 
     append(root, 'mxCell', { id: layer, parent: rootId });
 
-    // Child coordinates in draw.io are relative to the top left of their container.
+    // Child coordinates in draw.io are relative to the top left of their container. A box with several cells is a
+    // container of one rectangle per cell, and its children go into the rectangles of their cells.
     const containers = new Set(diagram.nodes.map((node) => node.parentId));
+    const cellIds = new Map<string, string[]>();
 
     for (const node of getRenderOrder(diagram)) {
         const parent = node.parentId === null ? undefined : nodes.get(node.parentId);
+        const parentCell = parent !== undefined && isCellGrid(parent) ? getChildCellIndex(parent, node) : -1;
+        const parentId = parentCell >= 0 ? cellIds.get(parent!.id)![parentCell] : parent?.id ?? layer;
+        const base = parentCell >= 0 ? getCellRect(parent!, parent!.cells[parentCell]) : parent ?? origin;
         const link = node.link;
         const isUrl = /^(https?:|mailto:|obsidian:)/i.test(link);
+        const isGrid = isCellGrid(node);
         const data = append(root, 'UserObject', {
             id: node.id,
-            label: node.text,
+            label: isGrid ? '' : node.cells[0].text,
             ttdMemo: node.memo || undefined,
             link: isUrl ? link : undefined,
             ttdLink: !isUrl && link ? link : undefined,
+            ttdColumns: isGrid ? toSizes(node.columnLines, node.width) : undefined,
+            ttdRows: isGrid ? toSizes(node.rowLines, node.height) : undefined,
         });
         const cell = append(data, 'mxCell', {
-            vertex: 1, parent: parent?.id ?? layer, style: nodeStyle(node, containers.has(node.id)),
+            vertex: 1, parent: parentId, style: nodeStyle(node, containers.has(node.id) || isGrid),
         });
         append(cell, 'mxGeometry', {
-            x: node.x - (parent ?? origin).x, y: node.y - (parent ?? origin).y,
-            width: node.width, height: node.height, as: 'geometry',
+            x: node.x - base.x, y: node.y - base.y, width: node.width, height: node.height, as: 'geometry',
         });
 
-        if (node.type === 'titled-box' && node.dividerOffset !== null) {
+        if (isGrid) {
+            cellIds.set(node.id, node.cells.map((gridCell) => {
+                const rect = getCellRect(node, gridCell);
+                const id = reserve(`${node.id}-cell-${gridCell.row}-${gridCell.column}`);
+                const cellData = append(root, 'UserObject', {
+                    id,
+                    label: gridCell.text,
+                    ttdCell: [gridCell.row, gridCell.column, gridCell.rowSpan, gridCell.columnSpan].join(','),
+                });
+                const vertex = append(cellData, 'mxCell', {
+                    vertex: 1, parent: node.id, style: cellStyle(gridCell),
+                });
+                append(vertex, 'mxGeometry', {
+                    x: rect.x - node.x, y: rect.y - node.y, width: rect.width, height: rect.height, as: 'geometry',
+                });
+                return id;
+            }));
+        }
+
+        if (!isSwimlane(node))
+            continue;
+
+        // draw.io has no divider in a swimlane, so a free line inside the box marks each line between body cells.
+        for (const [index, offset] of node.columnLines.entries()) {
             const divider = append(root, 'UserObject', {
-                id: reserve(node.id + '-divider'), label: '', ttdDivider: 1,
+                id: reserve(`${node.id}-divider${index === 0 ? '' : index + 1}`), label: '', ttdDivider: 1,
             });
             const edge = append(divider, 'mxCell', {
                 edge: 1, parent: node.id, connectable: 0, style: 'endArrow=none;startArrow=none;strokeColor=#111111;',
             });
             const geometry = append(edge, 'mxGeometry', { relative: 1, as: 'geometry' });
-            append(geometry, 'mxPoint', { x: node.dividerOffset, y: TITLE_HEIGHT, as: 'sourcePoint' });
-            append(geometry, 'mxPoint', { x: node.dividerOffset, y: node.height, as: 'targetPoint' });
+            append(geometry, 'mxPoint', { x: offset, y: TITLE_HEIGHT, as: 'sourcePoint' });
+            append(geometry, 'mxPoint', { x: offset, y: node.height, as: 'targetPoint' });
         }
     }
 
@@ -143,19 +174,56 @@ export function exportDrawio(diagram: Diagram, name: string): string {
     return new XMLSerializer().serializeToString(xml) + '\n';
 }
 
-function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
-    const fontStyle = Number(node.bold) + (node.underline ? 4 : 0);
-    const common = `html=0;whiteSpace=wrap;rounded=0;fontSize=${FONT_SIZE};fontStyle=${fontStyle};`
-        + `align=center;verticalAlign=middle;dashed=${Number(node.dashed)};`;
-    const border = node.type === 'text' && !node.dashed ? 'none' : '#111111';
+/**
+ * A box with a title row above one body row of plain cells looks like a draw.io swimlane, and draw.io users expect
+ * one. Its body cells share one background and have no text, and all of its cells share one border style.
+ */
+function isSwimlane(node: DiagramNode): boolean {
+    if (node.rowLines.length !== 1 || node.rowLines[0] !== TITLE_HEIGHT)
+        return false;
 
-    if (node.type === 'titled-box') {
-        return `swimlane;startSize=${TITLE_HEIGHT};horizontal=1;collapsible=0;strokeColor=${border};`
-            + `fillColor=${node.titleFill};swimlaneFillColor=${node.fill};` + common;
+    const [title, ...body] = node.cells;
+    return title.row === 0 && title.columnSpan === getColumnCount(node)
+        && body.every((cell) => cell.row === 1 && cell.rowSpan === 1 && cell.columnSpan === 1 && cell.text === ''
+            && cell.fill === body[0].fill && cell.dashed === title.dashed);
+}
+
+/** A box with several cells that is not a swimlane, which draw.io gets as one rectangle per cell. */
+function isCellGrid(node: DiagramNode): boolean {
+    return hasGrid(node) && !isSwimlane(node);
+}
+
+function toSizes(lines: number[], length: number): string {
+    return [...lines, length].map((value, index) => value - (index === 0 ? 0 : lines[index - 1])).join(',');
+}
+
+function fontStyle(cell: GridCell): number {
+    return Number(cell.bold) + (cell.underline ? 4 : 0);
+}
+
+function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
+    const [first] = node.cells;
+    const common = `html=0;whiteSpace=wrap;rounded=0;fontSize=${FONT_SIZE};fontStyle=${fontStyle(first)};`
+        + `align=center;verticalAlign=middle;dashed=${Number(first.dashed)};`;
+
+    if (isSwimlane(node)) {
+        return `swimlane;startSize=${TITLE_HEIGHT};horizontal=1;collapsible=0;strokeColor=#111111;`
+            + `fillColor=${first.fill};swimlaneFillColor=${node.cells[1].fill};` + common;
     }
 
+    // The cells of a grid draw its background and border. Where a dashed cell meets a solid one, draw.io draws both
+    // rectangles, so the line looks solid as in the editor.
+    const isGrid = hasGrid(node);
+    const fill = isGrid ? 'none' : first.fill;
+    const border = isGrid || (node.type === 'text' && !first.dashed) ? 'none' : '#111111';
     const shape = node.type === 'text' ? 'text;' : hasChildren ? 'container=1;collapsible=0;' : '';
-    return shape + `strokeColor=${border};fillColor=${node.fill};` + common;
+    return shape + `strokeColor=${border};fillColor=${fill};` + common;
+}
+
+function cellStyle(cell: GridCell): string {
+    return 'container=1;collapsible=0;html=0;whiteSpace=wrap;rounded=0;'
+        + `fontSize=${FONT_SIZE};fontStyle=${fontStyle(cell)};align=center;verticalAlign=middle;`
+        + `dashed=${Number(cell.dashed)};strokeColor=#111111;fillColor=${cell.fill};`;
 }
 
 function markerStyle(side: 'start' | 'end', marker: LineMarker, size: number): string {

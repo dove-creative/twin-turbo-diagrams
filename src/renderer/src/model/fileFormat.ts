@@ -1,28 +1,55 @@
-import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, LINE_MARKERS, LINE_SIDES, TRANSPARENT_FILL } from './constants';
+import {
+    DEFAULT_MARKER_SIZE,
+    DEFAULT_NODE_FILLS,
+    LINE_MARKERS,
+    LINE_SIDES,
+    TITLE_HEIGHT,
+    TRANSPARENT_FILL,
+} from './constants';
 import { buildChildrenMap, buildNodeMap } from './diagram';
+import { getCenter } from './geometry';
+import { createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from './grid';
 import { getManualRoute, routeLine } from './routing';
-import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, LineSide, NodeType } from './types';
+import type { CellRef, Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, LineMarker, LineSide } from './types';
 
 // Saved file format. It is written for people and agents to read, so containment is a nested tree,
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 2;
+export const FILE_VERSION = 3;
+
+interface FileCell {
+    row: number;
+    column: number;
+    rowSpan?: number;
+    columnSpan?: number;
+    text?: string;
+    bold?: true;
+    underline?: true;
+    dashed?: true;
+    fill?: string;
+}
 
 interface FileNode {
     id: string;
-    type: NodeType;
-    text: string;
+    type: 'box' | 'text';
+    /** Cell of the container that holds this node, as `[row, column]`, when the container has several cells. */
+    cell?: [number, number];
+    /** Text of a node with one cell. */
+    text?: string;
     x: number;
     y: number;
     width: number;
     height: number;
+    /** Column widths from left to right, when the node has several columns. */
+    columns?: number[];
+    /** Row heights from top to bottom, when the node has several rows. */
+    rows?: number[];
+    cells?: FileCell[];
     bold?: true;
     underline?: true;
     dashed?: true;
-    dividerX?: number;
     fill?: string;
-    titleFill?: string;
     memo?: string;
     link?: string;
     children?: FileNode[];
@@ -51,41 +78,54 @@ interface DiagramFile {
     lines: FileLine[];
 }
 
-const NODE_TYPES: readonly NodeType[] = ['titled-box', 'box', 'text'];
-
 export function serializeDiagram(diagram: Diagram): string {
     const childrenMap = buildChildrenMap(diagram);
     const nodeMap = buildNodeMap(diagram);
 
     const toFileNode = (node: DiagramNode): FileNode => {
         const children = childrenMap.get(node.id) ?? [];
-        const fileNode: FileNode = {
-            id: node.id,
-            type: node.type,
-            text: node.text,
+        const parent = node.parentId === null ? undefined : nodeMap.get(node.parentId);
+        // The keys go in the order that people read them.
+        const fileNode = { id: node.id, type: node.type } as FileNode;
+
+        if (parent !== undefined && hasGrid(parent)) {
+            const cell = parent.cells[getChildCellIndex(parent, node)];
+            fileNode.cell = [cell.row, cell.column];
+        }
+
+        if (!hasGrid(node))
+            fileNode.text = node.cells[0].text;
+
+        Object.assign(fileNode, {
             x: round(node.x),
             y: round(node.y),
             width: round(node.width),
             height: round(node.height),
-        };
+        });
 
-        if (node.bold)
-            fileNode.bold = true;
+        if (hasGrid(node)) {
+            if (node.columnLines.length > 0)
+                fileNode.columns = toSizes(node.columnLines, node.width);
 
-        if (node.underline)
-            fileNode.underline = true;
+            if (node.rowLines.length > 0)
+                fileNode.rows = toSizes(node.rowLines, node.height);
 
-        if (node.dashed)
-            fileNode.dashed = true;
+            fileNode.cells = node.cells.map((cell) => toFileCell(cell, DEFAULT_NODE_FILLS[node.type]));
+        } else {
+            const [cell] = node.cells;
 
-        if (node.type === 'titled-box' && node.dividerOffset !== null)
-            fileNode.dividerX = round(node.x + node.dividerOffset);
+            if (cell.bold)
+                fileNode.bold = true;
 
-        if (node.fill !== DEFAULT_NODE_FILLS[node.type])
-            fileNode.fill = node.fill;
+            if (cell.underline)
+                fileNode.underline = true;
 
-        if (node.type === 'titled-box' && node.titleFill !== node.fill)
-            fileNode.titleFill = node.titleFill;
+            if (cell.dashed)
+                fileNode.dashed = true;
+        }
+
+        if (!hasGrid(node) && node.cells[0].fill !== DEFAULT_NODE_FILLS[node.type])
+            fileNode.fill = node.cells[0].fill;
 
         if (node.memo !== '')
             fileNode.memo = node.memo;
@@ -121,8 +161,41 @@ export function serializeDiagram(diagram: Diagram): string {
         lines: diagram.lines.map(toFileLine),
     };
 
-    // Keep each [x, y] pair on one line.
-    return `${JSON.stringify(file, null, 2).replace(/\[\s+(-?[\d.e+-]+),\s+(-?[\d.e+-]+)\s+\]/g, '[$1, $2]')}\n`;
+    // Keep each array of numbers, such as an [x, y] pair, on one line.
+    return `${JSON.stringify(file, null, 2).replace(/\[(\s*-?[\d.e+-]+,)*\s*-?[\d.e+-]+\s*\]/g, (match) => {
+        return match.replace(/\s+/g, '').replaceAll(',', ', ');
+    })}\n`;
+}
+
+function toSizes(lines: number[], length: number): number[] {
+    return [...lines, length].map((value, index) => round(value - (index === 0 ? 0 : lines[index - 1])));
+}
+
+function toFileCell(cell: GridCell, defaultFill: string): FileCell {
+    const fileCell: FileCell = { row: cell.row, column: cell.column };
+
+    if (cell.rowSpan > 1)
+        fileCell.rowSpan = cell.rowSpan;
+
+    if (cell.columnSpan > 1)
+        fileCell.columnSpan = cell.columnSpan;
+
+    if (cell.text !== '')
+        fileCell.text = cell.text;
+
+    if (cell.bold)
+        fileCell.bold = true;
+
+    if (cell.underline)
+        fileCell.underline = true;
+
+    if (cell.dashed)
+        fileCell.dashed = true;
+
+    if (cell.fill !== defaultFill)
+        fileCell.fill = cell.fill;
+
+    return fileCell;
 }
 
 export function parseDiagram(text: string): Diagram {
@@ -141,35 +214,44 @@ export function parseDiagram(text: string): Diagram {
         throw new Error('이 버전의 앱에서 열 수 없는 파일입니다. 앱을 업데이트해 주세요.');
 
     const nodes: DiagramNode[] = [];
+    /** Cells that version 2 titled boxes give to their children: the body cell on the child's side. */
+    const titledBoxIds = new Set<string>();
 
     const readNode = (value: unknown, parentId: string | null): void => {
         if (!isRecord(value) || typeof value.id !== 'string')
             throw new Error('상자 정보가 올바르지 않습니다.');
 
-        const type = NODE_TYPES.includes(value.type as NodeType) ? value.type as NodeType : 'box';
-        const x = readNumber(value.x);
-        const dividerX = typeof value.dividerX === 'number' ? value.dividerX : null;
-        const fill = readFill(value.fill, DEFAULT_NODE_FILLS[type]);
-
-        nodes.push({
+        const isTitledBox = value.type === 'titled-box';
+        const type = value.type === 'text' ? 'text' : 'box';
+        const node: DiagramNode = {
             id: value.id,
             type,
             parentId,
-            text: typeof value.text === 'string' ? value.text : '',
-            x,
+            x: readNumber(value.x),
             y: readNumber(value.y),
             width: readNumber(value.width, 120),
             height: readNumber(value.height, 40),
-            bold: value.bold === true,
-            underline: value.underline === true,
-            dashed: value.dashed === true,
-            dividerOffset: type === 'titled-box' && dividerX !== null ? dividerX - x : null,
-            fill,
-            // Without its own color, the title row follows the body.
-            titleFill: readFill(value.titleFill, fill),
+            columnLines: [],
+            rowLines: [],
+            cells: [],
             memo: typeof value.memo === 'string' ? value.memo : '',
             link: typeof value.link === 'string' ? value.link : '',
-        });
+        };
+
+        if (isPair(value.cell))
+            node.parentCell = { row: value.cell[0], column: value.cell[1] };
+
+        if (isTitledBox) {
+            readTitledBox(node, value);
+            titledBoxIds.add(node.id);
+        } else if (Array.isArray(value.cells)) {
+            readGrid(node, value);
+        } else {
+            const cell = readCell({ ...value, row: 0, column: 0 }, DEFAULT_NODE_FILLS[type]);
+            node.cells = [cell];
+        }
+
+        nodes.push(node);
 
         if (Array.isArray(value.children)) {
             for (const child of value.children)
@@ -179,6 +261,8 @@ export function parseDiagram(text: string): Diagram {
 
     for (const node of Array.isArray(file.nodes) ? file.nodes : [])
         readNode(node, null);
+
+    settleParentCells(nodes, titledBoxIds);
 
     const nodeIds = new Set(nodes.map((node) => node.id));
     const lines: DiagramLine[] = [];
@@ -234,6 +318,117 @@ export function parseDiagram(text: string): Diagram {
     return diagram;
 }
 
+/** Version 2 titled box: a title row above a body that a divider may split into two cells. */
+function readTitledBox(node: DiagramNode, value: Record<string, unknown>): void {
+    const fill = readFill(value.fill, DEFAULT_NODE_FILLS.box);
+    const dashed = value.dashed === true;
+    const title = readCell({ ...value, row: 0, column: 0, fill: value.titleFill ?? fill }, fill);
+
+    // A titled box without a body is a box with one cell.
+    if (node.height <= TITLE_HEIGHT) {
+        node.cells = [title];
+        return;
+    }
+
+    const dividerOffset = typeof value.dividerX === 'number' ? value.dividerX - node.x : null;
+    node.rowLines = [TITLE_HEIGHT];
+
+    if (dividerOffset === null || dividerOffset <= 0 || dividerOffset >= node.width) {
+        node.cells = [title, createCell(1, 0, '', fill, dashed)];
+        return;
+    }
+
+    node.columnLines = [dividerOffset];
+    node.cells = [
+        { ...title, columnSpan: 2 },
+        createCell(1, 0, '', fill, dashed),
+        createCell(1, 1, '', fill, dashed),
+    ];
+}
+
+function readGrid(node: DiagramNode, value: Record<string, unknown>): void {
+    const toLines = (sizes: unknown, length: number): number[] | null => {
+        if (sizes === undefined)
+            return [];
+
+        if (!Array.isArray(sizes) || !sizes.every((size) => typeof size === 'number' && size > 0))
+            return null;
+
+        // The last size follows from the node's size.
+        const lines: number[] = [];
+
+        for (const size of sizes.slice(0, -1))
+            lines.push((lines[lines.length - 1] ?? 0) + size);
+
+        return lines.every((line) => line < length) ? lines : null;
+    };
+
+    const columnLines = toLines(value.columns, node.width);
+    const rowLines = toLines(value.rows, node.height);
+
+    if (columnLines === null || rowLines === null)
+        throw new Error(`상자 ${node.id}의 칸 크기가 올바르지 않습니다.`);
+
+    node.columnLines = columnLines;
+    node.rowLines = rowLines;
+    node.cells = (value.cells as unknown[]).map((cell) => {
+        if (!isRecord(cell))
+            throw new Error(`상자 ${node.id}의 칸 정보가 올바르지 않습니다.`);
+
+        // A dashed outline on the node itself dashes every cell.
+        return readCell({ dashed: value.dashed, ...cell }, DEFAULT_NODE_FILLS[node.type]);
+    });
+
+    if (!isValidGrid(node))
+        throw new Error(`상자 ${node.id}의 칸이 격자를 빈틈없이 겹치지 않게 채우지 않습니다.`);
+}
+
+function readCell(value: Record<string, unknown>, defaultFill: string): GridCell {
+    const readIndex = (item: unknown, fallback: number): number => {
+        return typeof item === 'number' && Number.isInteger(item) ? item : fallback;
+    };
+
+    return {
+        row: readIndex(value.row, -1),
+        column: readIndex(value.column, -1),
+        rowSpan: readIndex(value.rowSpan, 1),
+        columnSpan: readIndex(value.columnSpan, 1),
+        text: typeof value.text === 'string' ? value.text : '',
+        bold: value.bold === true,
+        underline: value.underline === true,
+        fill: readFill(value.fill, defaultFill),
+        dashed: value.dashed === true,
+    };
+}
+
+/**
+ * Drops recorded cells that the container lacks, and records the cell of every child of a grid. A child of a
+ * version 2 titled box goes into the body cell on the side of the divider that its center lies on.
+ */
+function settleParentCells(nodes: DiagramNode[], titledBoxIds: Set<string>): void {
+    const nodeMap = new Map(nodes.map((node) => [node.id, node]));
+
+    for (const node of nodes) {
+        const parent = node.parentId === null ? undefined : nodeMap.get(node.parentId);
+
+        if (parent === undefined || !hasGrid(parent)) {
+            delete node.parentCell;
+            continue;
+        }
+
+        let cell: CellRef;
+
+        if (titledBoxIds.has(parent.id)) {
+            const center = getCenter(node);
+            cell = parent.cells[getCellIndexAt(parent, { x: center.x, y: parent.y + parent.height })];
+        } else {
+            cell = parent.cells[getChildCellIndex(parent, node)];
+        }
+
+        node.parentCell = { row: cell.row, column: cell.column };
+    }
+}
+
 function round(value: number): number {
     return Math.round(value * 100) / 100;
 }
@@ -259,6 +454,10 @@ function readMarker(value: unknown, fallback: LineMarker): LineMarker {
 
 function readMarkerSize(value: unknown): number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : DEFAULT_MARKER_SIZE;
+}
+
+function isPair(value: unknown): value is [number, number] {
+    return Array.isArray(value) && value.length === 2 && value.every((item) => Number.isInteger(item));
 }
 
 function isPointPair(value: unknown): value is [number, number] {

@@ -1,5 +1,7 @@
-import { LINE_SIDES, TITLE_HEIGHT } from '../model/constants';
+import { LINE_SIDES } from '../model/constants';
 import { getBottom, getCenter, getRight } from '../model/geometry';
+import { getColumnCount, getColumnEdges, getRowCount, getRowEdges } from '../model/grid';
+import type { GridAxis } from '../model/gridEditing';
 import { getSideAnchor, SIDE_DIRECTIONS } from '../model/routing';
 import type { DiagramNode, LineSide, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
@@ -96,8 +98,60 @@ export function getConnectionHandlePoints(node: DiagramNode, viewport: Viewport)
     });
 }
 
-export function getDividerX(node: DiagramNode): number | null {
-    return node.type === 'titled-box' && node.dividerOffset !== null && node.height > TITLE_HEIGHT
-        ? node.x + node.dividerOffset
-        : null;
+/** Part of a line between two columns or rows that no merged cell crosses, in canvas coordinates. */
+export interface GridLineSegment {
+    axis: GridAxis;
+    /** Index of the line among the node's column or row lines. */
+    index: number;
+    from: Point;
+    to: Point;
+}
+
+/** Visible parts of the lines between the cells of a node. */
+export function getGridLineSegments(node: DiagramNode): GridLineSegment[] {
+    const xs = getColumnEdges(node);
+    const ys = getRowEdges(node);
+    const segments: GridLineSegment[] = [];
+
+    // A line shows across a row or column where a cell ends at the line.
+    type EndsAt = (edge: number, cross: number) => boolean;
+    const collect = (axis: GridAxis, lineCount: number, crossCount: number, endsAt: EndsAt): void => {
+        for (let index = 0; index < lineCount; index++) {
+            let runStart: number | null = null;
+
+            for (let cross = 0; cross <= crossCount; cross++) {
+                const isVisible = cross < crossCount && endsAt(index + 1, cross);
+
+                if (isVisible && runStart === null)
+                    runStart = cross;
+
+                if (isVisible || runStart === null)
+                    continue;
+
+                const at = axis === 'column' ? xs[index + 1] : ys[index + 1];
+                const [from, to] = axis === 'column' ? [ys[runStart], ys[cross]] : [xs[runStart], xs[cross]];
+                segments.push(axis === 'column'
+                    ? { axis, index, from: { x: at, y: from }, to: { x: at, y: to } }
+                    : { axis, index, from: { x: from, y: at }, to: { x: to, y: at } });
+                runStart = null;
+            }
+        }
+    };
+
+    collect('column', node.columnLines.length, getRowCount(node), (edge, row) => node.cells.some((cell) => {
+        return cell.column + cell.columnSpan === edge && row >= cell.row && row < cell.row + cell.rowSpan;
+    }));
+    collect('row', node.rowLines.length, getColumnCount(node), (edge, column) => node.cells.some((cell) => {
+        return cell.row + cell.rowSpan === edge && column >= cell.column && column < cell.column + cell.columnSpan;
+    }));
+    return segments;
+}
+
+/** The only selected node when it is a box, which shows its draggable cell lines. */
+export function getGridEditNode(nodeMap: ReadonlyMap<string, DiagramNode>, selection: Selection): DiagramNode | null {
+    if (selection.nodeIds.length !== 1 || selection.lineIds.length > 0)
+        return null;
+
+    const node = nodeMap.get(selection.nodeIds[0]);
+    return node !== undefined && node.type === 'box' ? node : null;
 }

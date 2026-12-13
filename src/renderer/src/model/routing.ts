@@ -1,4 +1,4 @@
-import { GRID_SIZE, LINE_SIDES, TITLE_HEIGHT } from './constants';
+import { GRID_SIZE, LINE_SIDES } from './constants';
 import { containsPoint, containsRect, getBottom, getCenter, getRight } from './geometry';
 import type { DiagramLine, DiagramNode, LineEnd, LineSide, Point, Rect } from './types';
 
@@ -64,10 +64,10 @@ export function routeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, Diagra
     return [startPoint, endPoint];
 }
 
-/** Vertical range used for side connections. A titled box connects at its title row. */
+/** Vertical range used for side connections. A box with several rows, such as a titled box, connects at its first. */
 function getSideBand(node: DiagramNode): [number, number] {
-    if (node.type === 'titled-box')
-        return [node.y, node.y + Math.min(TITLE_HEIGHT, node.height)];
+    if (node.rowLines.length > 0)
+        return [node.y, node.y + node.rowLines[0]];
 
     return [node.y, getBottom(node)];
 }
@@ -77,7 +77,7 @@ function getSideAnchorY(node: DiagramNode): number {
     return (top + bottom) / 2;
 }
 
-/** Middle of a side, where a line end on that side attaches. A titled box connects its sides at the title row. */
+/** Middle of a side, where a line end on that side attaches. A box with several rows connects at its first row. */
 export function getSideAnchor(node: DiagramNode, side: LineSide): Point {
     switch (side) {
         case 'top':

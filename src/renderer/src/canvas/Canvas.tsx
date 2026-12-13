@@ -8,7 +8,7 @@ import {
     type MouseEvent as ReactMouseEvent,
     type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { GRID_SIZE, MIN_NODE_SIZE, TITLE_HEIGHT } from '../model/constants';
+import { GRID_SIZE } from '../model/constants';
 import { growContainers, settleIntoContainers } from '../model/containment';
 import {
     addLine,
@@ -23,12 +23,12 @@ import {
     reparentNodes,
     updateLine,
     updateNode,
+    updateNodes,
 } from '../model/diagram';
 import {
     containsPoint,
     containsRect,
     distanceToPolyline,
-    getBottom,
     inflateRect,
     rectFromPoints,
     snapPointToGrid,
@@ -36,6 +36,8 @@ import {
     unionRects,
 } from '../model/geometry';
 import { LINE_SIDES } from '../model/constants';
+import { findCellIndex, getCellIndexAt, hasGrid } from '../model/grid';
+import { moveGridLine, resizeGridNode, type GridAxis } from '../model/gridEditing';
 import { getSideAnchor, moveSegment, routeLine } from '../model/routing';
 import type { Diagram, DiagramNode, LineEnd, LineMarker, LineSide, Point, Rect } from '../model/types';
 import { isTypingTarget } from '../dom';
@@ -48,9 +50,11 @@ import {
     createTextAndEdit,
     EMPTY_SELECTION,
     endGesture,
+    getSelectedCells,
     insertPaletteItem,
     openNodeLink,
     PALETTE_ITEMS,
+    selectCells,
     setCanvasPointer,
     setCanvasSize,
     setSelection,
@@ -69,7 +73,8 @@ import {
     CONNECTION_HANDLE_OFFSET,
     getAnchorPoints,
     getConnectionHandlePoints,
-    getDividerX,
+    getGridEditNode,
+    getGridLineSegments,
     getResizeHandlePoints,
     getSegmentHandlePoints,
     getShapedLineId,
@@ -97,7 +102,7 @@ const ANCHOR_HIT_DISTANCE = 10;
 /** Screen distance within which pressing an anchor starts a fixed line. It is smaller, so a small box still moves. */
 const ANCHOR_START_DISTANCE = 6;
 const LINE_HIT_DISTANCE = 5;
-const DIVIDER_HIT_DISTANCE = 4;
+const GRID_LINE_HIT_DISTANCE = 4;
 const MIN_LINE_LENGTH = 6;
 
 /**
@@ -137,7 +142,7 @@ type Gesture =
         /** Container that each moved node gets if it is dropped now. */
         dropParentIds: (string | null)[];
         /**
-         * Ctrl frees contained nodes, so that they can leave their containers or cross a divider.
+         * Ctrl frees contained nodes, so that they can leave their containers or move to another cell.
          * A Ctrl click without a drag opens a link instead.
          */
         isDetaching: boolean;
@@ -149,7 +154,7 @@ type Gesture =
         baseDiagram: Diagram;
         baseNode: DiagramNode;
     }
-    | { kind: 'divider'; nodeId: string; baseDiagram: Diagram; baseNode: DiagramNode }
+    | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
     | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean }
     | { kind: 'segment'; lineId: string; index: number; baseRoute: Point[]; startClient: Point; hasMoved: boolean };
@@ -162,7 +167,7 @@ interface Attachment {
 
 type HandleHit =
     | { kind: 'resize'; node: DiagramNode; handle: ResizeHandle }
-    | { kind: 'divider'; node: DiagramNode }
+    | { kind: 'grid-line'; node: DiagramNode; axis: GridAxis; index: number }
     | { kind: 'line-end'; lineId: string; which: 'start' | 'end' }
     | { kind: 'segment'; lineId: string; index: number; route: Point[] };
 
@@ -185,6 +190,7 @@ export function Canvas() {
     const selection = useEditorStore((state) => state.selection);
     const tool = useEditorStore((state) => state.tool);
     const editingNodeId = useEditorStore((state) => state.editingNodeId);
+    const editingCell = useEditorStore((state) => state.editingCell);
     const linkPickSourceId = useEditorStore((state) => state.linkPickSourceId);
 
     const nodeMap = useMemo(() => buildNodeMap(diagram), [diagram]);
@@ -215,26 +221,23 @@ export function Canvas() {
         const { diagram: current, selection: selected, viewport: view } = state;
         const currentNodeMap = buildNodeMap(current);
 
-        if (selected.nodeIds.length === 1 && selected.lineIds.length === 0) {
-            const node = currentNodeMap.get(selected.nodeIds[0]);
+        const node = getGridEditNode(currentNodeMap, selected);
 
-            if (node !== undefined && node.type !== 'text') {
-                for (const [handle, point] of getResizeHandlePoints(node)) {
-                    const handleScreen = toScreen(point, view);
+        if (node !== null) {
+            for (const [handle, point] of getResizeHandlePoints(node)) {
+                const handleScreen = toScreen(point, view);
 
-                    if (Math.abs(handleScreen.x - screen.x) <= HANDLE_HIT_DISTANCE
-                        && Math.abs(handleScreen.y - screen.y) <= HANDLE_HIT_DISTANCE)
-                        return { kind: 'resize', node, handle };
-                }
-
-                const dividerX = getDividerX(node);
-
-                if (dividerX !== null
-                    && Math.abs(dividerX * view.zoom + view.x - screen.x) <= DIVIDER_HIT_DISTANCE
-                    && world.y > node.y + TITLE_HEIGHT
-                    && world.y < getBottom(node))
-                    return { kind: 'divider', node };
+                if (Math.abs(handleScreen.x - screen.x) <= HANDLE_HIT_DISTANCE
+                    && Math.abs(handleScreen.y - screen.y) <= HANDLE_HIT_DISTANCE)
+                    return { kind: 'resize', node, handle };
             }
+
+            const threshold = GRID_LINE_HIT_DISTANCE / view.zoom;
+            const segment = getGridLineSegments(node)
+                .find(({ from, to }) => distanceToPolyline(world, [from, to]) <= threshold);
+
+            if (segment !== undefined)
+                return { kind: 'grid-line', node, axis: segment.axis, index: segment.index };
         }
 
         for (const lineId of selected.lineIds) {
@@ -456,13 +459,14 @@ export function Canvas() {
             return;
         }
 
-        if (handleHit?.kind === 'divider') {
+        if (handleHit?.kind === 'grid-line') {
             beginGesture();
             startGesture(event, {
-                kind: 'divider',
+                kind: 'grid-line',
                 nodeId: handleHit.node.id,
+                axis: handleHit.axis,
+                index: handleHit.index,
                 baseDiagram: state.diagram,
-                baseNode: handleHit.node,
             });
             return;
         }
@@ -619,47 +623,21 @@ export function Canvas() {
                 if (gesture.handle.includes('s'))
                     bottom = snapEdge(world.y);
 
-                const minHeight = base.type === 'titled-box' ? TITLE_HEIGHT : MIN_NODE_SIZE;
-
-                if (right - left < MIN_NODE_SIZE) {
-                    if (gesture.handle.includes('w'))
-                        left = right - MIN_NODE_SIZE;
-                    else
-                        right = left + MIN_NODE_SIZE;
-                }
-
-                if (bottom - top < minHeight) {
-                    if (gesture.handle.includes('n'))
-                        top = bottom - minHeight;
-                    else
-                        bottom = top + minHeight;
-                }
-
-                const width = right - left;
-                const dividerOffset = base.dividerOffset === null
-                    ? null
-                    : Math.min(width - GRID_SIZE, Math.max(GRID_SIZE, base.x + base.dividerOffset - left));
-
+                // The lines between cells keep their places, so only the column or row at the dragged edge changes.
                 // The node cannot shrink past its children, and its containers grow to hold it.
-                const resized = updateNode(gesture.baseDiagram, gesture.nodeId, {
-                    x: left,
-                    y: top,
-                    width,
-                    height: bottom - top,
-                    dividerOffset,
-                });
+                const rect = { x: left, y: top, width: right - left, height: bottom - top };
+                const patch = resizeGridNode(base, rect, gesture.handle);
+                const resized = updateNode(gesture.baseDiagram, gesture.nodeId, patch);
                 updateGesture(growContainers(resized, [gesture.nodeId], gesture.baseDiagram));
                 break;
             }
 
-            case 'divider': {
-                const base = gesture.baseNode;
-                const x = event.altKey ? world.x : snapToGrid(world.x);
-                const dividerOffset = Math.min(base.width - GRID_SIZE, Math.max(GRID_SIZE, x - base.x));
+            case 'grid-line': {
+                const value = gesture.axis === 'column' ? world.x : world.y;
+                const position = event.altKey ? value : snapToGrid(value);
 
-                // The divider stops short of the children on either side.
-                const moved = updateNode(gesture.baseDiagram, gesture.nodeId, { dividerOffset });
-                updateGesture(growContainers(moved, [gesture.nodeId], gesture.baseDiagram));
+                // The line stops short of the children on either side.
+                updateGesture(moveGridLine(gesture.baseDiagram, gesture.nodeId, gesture.axis, gesture.index, position));
                 break;
             }
 
@@ -792,10 +770,11 @@ export function Canvas() {
                         next = reparentNodes(next, ids, parentId);
                     }
 
-                    // A node that enters a container, or that was freed with Ctrl, settles inside its container.
+                    // A node that enters a container, or that was freed with Ctrl, settles inside the cell under it.
                     const settlingIds = gesture.nodeIds.filter((_, index) => {
                         return gesture.isDetaching || gesture.dropParentIds[index] !== gesture.baseParentIds[index];
                     });
+                    next = updateNodes(next, settlingIds, { parentCell: undefined });
                     updateGesture(settleIntoContainers(next, settlingIds));
                 }
 
@@ -804,7 +783,7 @@ export function Canvas() {
             }
 
             case 'resize':
-            case 'divider':
+            case 'grid-line':
             case 'segment': {
                 endGesture();
                 return;
@@ -855,6 +834,21 @@ export function Canvas() {
                 return;
             }
 
+            // Clicking a selected box with several cells selects the cell under the pointer, and Shift extends the
+            // selected cells to it.
+            const node = state.diagram.nodes.find((candidate) => candidate.id === nodeId);
+            const isOnlySelected = selected.nodeIds.length === 1 && selected.lineIds.length === 0;
+
+            if (node !== undefined && hasGrid(node) && gesture.wasSelected && isOnlySelected) {
+                const cell = node.cells[getCellIndexAt(node, gesture.startWorld)];
+                const ref = { row: cell.row, column: cell.column };
+                const anchor = selected.cells !== undefined && findCellIndex(node, selected.cells.anchor) >= 0
+                    ? selected.cells.anchor
+                    : ref;
+                selectCells(nodeId, event.shiftKey ? anchor : ref, ref);
+                return;
+            }
+
             if (event.shiftKey && gesture.wasSelected)
                 setSelection({ ...selected, nodeIds: selected.nodeIds.filter((id) => id !== nodeId) });
             else if (!event.shiftKey && selected.nodeIds.length + selected.lineIds.length > 1)
@@ -902,6 +896,7 @@ export function Canvas() {
         }
 
         setHoveredAnchor(hovered === null ? null : hitTestAnchor(state, hovered, screen));
+
         containerRef.current!.style.cursor = getCursor(state, screen, world);
     };
 
@@ -917,8 +912,8 @@ export function Canvas() {
         if (handleHit?.kind === 'resize')
             return RESIZE_CURSORS[handleHit.handle];
 
-        if (handleHit?.kind === 'divider')
-            return 'col-resize';
+        if (handleHit?.kind === 'grid-line')
+            return handleHit.axis === 'column' ? 'col-resize' : 'row-resize';
 
         if (handleHit?.kind === 'segment')
             return isVerticalSegment(handleHit.route, handleHit.index) ? 'ew-resize' : 'ns-resize';
@@ -951,11 +946,9 @@ export function Canvas() {
             return;
         }
 
-        // Double-clicking the body of a titled box adds text inside it; elsewhere it edits the label.
-        if (node.type === 'titled-box' && world.y > node.y + TITLE_HEIGHT)
-            createTextAndEdit(world, node.id);
-        else
-            startEditing(node.id);
+        // Double-clicking a node edits the text of the cell under the pointer.
+        const cell = node.cells[getCellIndexAt(node, world)];
+        startEditing(node.id, { row: cell.row, column: cell.column });
     };
 
     const handleDragOver = (event: DragEvent<HTMLDivElement>): void => {
@@ -1073,7 +1066,7 @@ export function Canvas() {
                 style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
             >
                 {orderedNodes.map((node) => (
-                    <NodeView key={node.id} node={node} isEditing={node.id === editingNodeId} />
+                    <NodeView key={node.id} node={node} editingCell={node.id === editingNodeId ? editingCell : null} />
                 ))}
                 <LinesLayer lines={diagram.lines} routes={routes} />
             </div>
@@ -1089,8 +1082,19 @@ export function Canvas() {
                 }
                 hoveredAnchor={hoveredAnchor}
                 isPickingLink={linkPickSourceId !== null}
+                cellRange={getSelectedCells(diagram, selection)?.range ?? null}
+                showsGridControls={
+                    tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
+                }
             />
-            {editingNode !== null && <TextEditor key={editingNode.id} node={editingNode} viewport={viewport} />}
+            {editingNode !== null && editingCell !== null && (
+                <TextEditor
+                    key={`${editingNode.id}-${editingCell.row}-${editingCell.column}`}
+                    node={editingNode}
+                    cellRef={editingCell}
+                    viewport={viewport}
+                />
+            )}
         </div>
     );
 }

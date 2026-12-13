@@ -1,0 +1,400 @@
+import { MIN_CELL_SIZE, MIN_NODE_SIZE } from './constants';
+import { growContainers, settleIntoContainers } from './containment';
+import { moveItems, updateNode } from './diagram';
+import { getCenter } from './geometry';
+import {
+    compactGrid,
+    compareCells,
+    countNameRows,
+    createCell,
+    getCellIndexAt,
+    getCellIndexAtPosition,
+    getCellIndexesInRange,
+    getChildCellIndex,
+    getColumnCount,
+    transposeNode,
+    type CellRange,
+} from './grid';
+import type { Diagram, DiagramNode, GridCell, Point, Rect } from './types';
+
+// Changes to the grid of a box. Each change also keeps the children in their cells, moving them with their cells.
+// Rows are handled as the columns of the transposed box, so every change is written once for columns.
+
+export type GridAxis = 'column' | 'row';
+
+/** Where a child goes after a change: a cell of the changed box, how far it moves, and whether it must settle. */
+interface ChildPlan {
+    cell: number;
+    shift: number;
+    settles: boolean;
+}
+
+interface GridEdit {
+    node: DiagramNode;
+    plans: ChildPlan[];
+}
+
+/** Column edges measured from the left edge of the node, from 0 to its width. */
+function getRelativeEdges(node: DiagramNode): number[] {
+    return [0, ...node.columnLines, node.width];
+}
+
+function editGrid(
+    diagram: Diagram,
+    nodeId: string,
+    axis: GridAxis,
+    edit: (node: DiagramNode, childCells: number[], childCenters: Point[]) => GridEdit | null,
+): Diagram {
+    const original = diagram.nodes.find((node) => node.id === nodeId);
+
+    if (original === undefined || original.type !== 'box')
+        return diagram;
+
+    const isRow = axis === 'row';
+    const children = diagram.nodes.filter((node) => node.parentId === nodeId);
+    const childCells = children.map((child) => getChildCellIndex(original, child));
+    const childCenters = children.map((child) => {
+        const center = getCenter(child);
+        return isRow ? { x: center.y, y: center.x } : center;
+    });
+    const result = edit(isRow ? transposeNode(original) : original, childCells, childCenters);
+
+    if (result === null)
+        return diagram;
+
+    // Compacting keeps the order of the cells, so the planned indexes still name the same cells.
+    const edited = compactGrid(isRow ? transposeNode(result.node) : result.node);
+    const cells = [...edited.cells].sort(compareCells);
+    let next = updateNode(diagram, nodeId, {
+        width: edited.width,
+        height: edited.height,
+        columnLines: edited.columnLines,
+        rowLines: edited.rowLines,
+        cells,
+    });
+    const settlingIds: string[] = [];
+
+    for (const [index, child] of children.entries()) {
+        const plan = result.plans[index];
+        const cell = edited.cells[plan.cell];
+        next = updateNode(next, child.id, {
+            parentCell: cells.length > 1 ? { row: cell.row, column: cell.column } : undefined,
+        });
+        next = moveItems(next, [child.id], [], isRow ? 0 : plan.shift, isRow ? plan.shift : 0);
+
+        if (plan.settles)
+            settlingIds.push(child.id);
+    }
+
+    return growContainers(settleIntoContainers(next, settlingIds), [nodeId]);
+}
+
+/**
+ * Sizes of bands after one more band joins them in the same space. The new band, last in the result, takes an equal
+ * share, and the others keep their proportions. When the shares are not whole pixels, the space grows by less than a
+ * pixel per band if that makes them whole, so that equal bands stay equal; otherwise the edges round to whole pixels.
+ * No band is smaller than the smallest cell size.
+ */
+function shareSpace(sizes: number[], space: number): number[] {
+    const count = sizes.length + 1;
+
+    // A share is size * total * (count - 1) / (space * count), checked in whole numbers where the sizes are.
+    for (let total = space; total < space + count; total++) {
+        const numerators = [...sizes.map((size) => size * total * sizes.length), space * total];
+        const denominator = space * count;
+
+        if (numerators.every((numerator) => Number.isInteger(numerator) && numerator % denominator === 0))
+            return numerators.map((numerator) => Math.max(MIN_CELL_SIZE, numerator / denominator));
+    }
+
+    const shares = [...sizes.map((size) => size * sizes.length / count), space / count];
+    const edges = shares.map((_, index) => {
+        const edge = shares.slice(0, index + 1).reduce((sum, share) => sum + share, 0);
+        return index === shares.length - 1 ? space : Math.round(edge);
+    });
+    return edges.map((edge, index) => Math.max(MIN_CELL_SIZE, edge - (index === 0 ? 0 : edges[index - 1])));
+}
+
+/**
+ * Adds a column before the column at `index`, or after the last one when `index` is the column count, by dividing
+ * the box rather than growing it. The new column takes an equal share of the width and the other columns shrink in
+ * proportion, so a box of equal columns stays one of equal columns. Name rows keep their heights, and only the rows
+ * below them share the height. A cell that spans across the insertion point grows with it. At either end, a cell
+ * merged across every column keeps spanning every column, and so does a title row above the other rows.
+ */
+export function insertGridLine(diagram: Diagram, nodeId: string, axis: GridAxis, index: number): Diagram {
+    return editGrid(diagram, nodeId, axis, (node, childCells, childCenters) => {
+        const count = getColumnCount(node);
+        const edges = getRelativeEdges(node);
+        const nameRows = axis === 'row' ? countNameRows(transposeNode(node), childCells) : 0;
+        const fixed = Math.min(nameRows, index);
+        const sizes = edges.slice(fixed + 1).map((edge, offset) => edge - edges[fixed + offset]);
+        const shares = shareSpace(sizes, node.width - edges[fixed]);
+
+        // The new column's share goes to its place among the others.
+        shares.splice(index - fixed, 0, shares.pop()!);
+        const nextEdges = edges.slice(0, fixed + 1);
+
+        for (const share of shares)
+            nextEdges.push(nextEdges[nextEdges.length - 1] + share);
+
+        const isEnd = index === 0 || index === count;
+        const hasRows = node.rowLines.length > 0;
+
+        // The title is the first row's only cell. Rows are columns of the transposed box, so they have no title.
+        const keepsFullWidth = (cell: GridCell): boolean => isEnd && cell.column === 0 && cell.columnSpan === count
+            && (count > 1 || (axis === 'column' && cell.row === 0 && hasRows));
+        const cells: GridCell[] = node.cells.map((cell) => {
+            if (keepsFullWidth(cell))
+                return { ...cell, columnSpan: cell.columnSpan + 1 };
+
+            if (cell.column >= index)
+                return { ...cell, column: cell.column + 1 };
+
+            return cell.column + cell.columnSpan > index ? { ...cell, columnSpan: cell.columnSpan + 1 } : cell;
+        });
+        const divided = {
+            ...node,
+            width: nextEdges[nextEdges.length - 1],
+            columnLines: nextEdges.slice(1, -1),
+            cells,
+        };
+
+        // New cells take the background of their neighbor in the same row.
+        for (let row = 0; row < node.rowLines.length + 1; row++) {
+            if (getCellIndexAtPosition(divided, row, index) >= 0)
+                continue;
+
+            const neighbor = node.cells[getCellIndexAtPosition(node, row, Math.min(index, count - 1))];
+            divided.cells.push(createCell(row, index, '', neighbor.fill, neighbor.dashed));
+        }
+
+        // Children move with the left side of their cells, and settle again into cells that became narrower. A box
+        // without a grid records no cells for its children, so each of them goes into the cell under its center.
+        const plans = childCells.map((cellIndex, childIndex): ChildPlan => {
+            if (node.cells.length === 1)
+                return { cell: getCellIndexAt(divided, childCenters[childIndex]), shift: 0, settles: true };
+
+            const column = node.cells[cellIndex].column;
+            const nextColumn = column >= index ? column + 1 : column;
+            return { cell: cellIndex, shift: nextEdges[nextColumn] - edges[column], settles: column >= fixed };
+        });
+
+        return { node: divided, plans };
+    });
+}
+
+/**
+ * Removes the columns of a block, and the box shrinks by their width. Children of a removed cell move into the
+ * neighboring cell. At least one column stays.
+ */
+export function removeGridLines(diagram: Diagram, nodeId: string, axis: GridAxis, start: number, end: number): Diagram {
+    return editGrid(diagram, nodeId, axis, (node, childCells) => {
+        const count = getColumnCount(node);
+
+        if (start < 0 || end > count || end - start >= count || end <= start)
+            return null;
+
+        const edges = getRelativeEdges(node);
+        const removed = edges[end] - edges[start];
+        const nextEdges = [...edges.slice(0, start + 1), ...edges.slice(end + 1).map((value) => value - removed)];
+        const removedCount = end - start;
+        const keptIndexes: number[] = [];
+        const cells: GridCell[] = [];
+
+        for (const [index, cell] of node.cells.entries()) {
+            const cellEnd = cell.column + cell.columnSpan;
+
+            if (cell.column >= start && cellEnd <= end)
+                continue;
+
+            const overlap = Math.max(0, Math.min(cellEnd, end) - Math.max(cell.column, start));
+            const column = cell.column >= end ? cell.column - removedCount : Math.min(cell.column, start);
+            keptIndexes[index] = cells.length;
+            cells.push({ ...cell, column, columnSpan: cell.columnSpan - overlap });
+        }
+
+        const shrunk = { ...node, width: node.width - removed, columnLines: nextEdges.slice(1, -1), cells };
+        const plans = childCells.map((cellIndex): ChildPlan => {
+            const cell = node.cells[cellIndex];
+
+            // A cell that loses some of its columns may leave its children outside, so they settle into it again.
+            if (keptIndexes[cellIndex] !== undefined) {
+                const cellEnd = cell.column + cell.columnSpan;
+                return {
+                    cell: keptIndexes[cellIndex],
+                    shift: cell.column >= start ? -removed : 0,
+                    settles: cell.column < end && cellEnd > start,
+                };
+            }
+
+            // The neighbor on the left, or on the right of the first column.
+            const neighbor = getCellIndexAtPosition(shrunk, cell.row, start > 0 ? start - 1 : start);
+            return { cell: neighbor, shift: 0, settles: true };
+        });
+
+        return { node: shrunk, plans };
+    });
+}
+
+/** Merges the cells of a block into its top left cell. The texts of the merged cells join in reading order. */
+export function mergeGridCells(diagram: Diagram, nodeId: string, range: CellRange): Diagram {
+    return editGrid(diagram, nodeId, 'column', (node, childCells) => {
+        const indexes = getCellIndexesInRange(node, range);
+
+        if (indexes.length < 2)
+            return null;
+
+        const merged = indexes.map((index) => node.cells[index]).sort(compareCells);
+        const anchor: GridCell = {
+            ...merged[0],
+            rowSpan: range.rowEnd - range.row,
+            columnSpan: range.columnEnd - range.column,
+            text: merged.map((cell) => cell.text).filter((text) => text.trim() !== '').join('\n'),
+        };
+        const cells = node.cells.filter((_, index) => !indexes.includes(index) || node.cells[index] === merged[0]);
+        const anchorIndex = cells.indexOf(merged[0]);
+        cells[anchorIndex] = anchor;
+
+        const plans = childCells.map((cellIndex): ChildPlan => {
+            const isMerged = indexes.includes(cellIndex);
+            return { cell: isMerged ? anchorIndex : cells.indexOf(node.cells[cellIndex]), shift: 0, settles: false };
+        });
+
+        return { node: { ...node, cells }, plans };
+    });
+}
+
+/** Splits every merged cell of a block back into single cells. The top left cell keeps the text. */
+export function splitGridCells(diagram: Diagram, nodeId: string, range: CellRange): Diagram {
+    const original = diagram.nodes.find((node) => node.id === nodeId);
+
+    if (original === undefined)
+        return diagram;
+
+    const children = diagram.nodes.filter((node) => node.parentId === nodeId);
+
+    return editGrid(diagram, nodeId, 'column', (node, childCells) => {
+        const indexes = getCellIndexesInRange(node, range)
+            .filter((index) => node.cells[index].rowSpan > 1 || node.cells[index].columnSpan > 1);
+
+        if (indexes.length === 0)
+            return null;
+
+        const cells: GridCell[] = [];
+
+        for (const [index, cell] of node.cells.entries()) {
+            if (!indexes.includes(index)) {
+                cells.push(cell);
+                continue;
+            }
+
+            for (let row = cell.row; row < cell.row + cell.rowSpan; row++) {
+                for (let column = cell.column; column < cell.column + cell.columnSpan; column++) {
+                    const isAnchor = row === cell.row && column === cell.column;
+                    cells.push(isAnchor
+                        ? { ...cell, rowSpan: 1, columnSpan: 1 }
+                        : createCell(row, column, '', cell.fill, cell.dashed));
+                }
+            }
+        }
+
+        const split = { ...node, cells };
+
+        // A child of a split cell goes into the new cell under its center.
+        const plans = childCells.map((cellIndex, childIndex): ChildPlan => {
+            if (!indexes.includes(cellIndex))
+                return { cell: cells.indexOf(node.cells[cellIndex]), shift: 0, settles: false };
+
+            return { cell: getCellIndexAt(split, getCenter(children[childIndex])), shift: 0, settles: true };
+        });
+
+        return { node: split, plans };
+    });
+}
+
+/**
+ * Moves the line between two columns to a canvas position, keeping both columns at least the smallest cell size.
+ * The line stops short of the children on either side.
+ */
+export function moveGridLine(
+    diagram: Diagram,
+    nodeId: string,
+    axis: GridAxis,
+    lineIndex: number,
+    position: number,
+): Diagram {
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+    if (node === undefined)
+        return diagram;
+
+    const lines = axis === 'column' ? node.columnLines : node.rowLines;
+    const length = axis === 'column' ? node.width : node.height;
+    const origin = axis === 'column' ? node.x : node.y;
+    const low = (lineIndex === 0 ? 0 : lines[lineIndex - 1]) + MIN_CELL_SIZE;
+    const high = (lineIndex === lines.length - 1 ? length : lines[lineIndex + 1]) - MIN_CELL_SIZE;
+    const value = Math.min(high, Math.max(low, position - origin));
+    const nextLines = lines.map((line, index) => (index === lineIndex ? value : line));
+    const moved = updateNode(diagram, nodeId, axis === 'column' ? { columnLines: nextLines } : { rowLines: nextLines });
+    return growContainers(moved, [nodeId], diagram);
+}
+
+/**
+ * Size of a node resized to a rectangle. The lines between cells keep their places on the canvas, so dragging an edge
+ * changes only the column or row next to it, which keeps at least the smallest cell size.
+ */
+export function resizeGridNode(base: DiagramNode, rect: Rect, handle: string): Partial<DiagramNode> {
+    const fit = (lines: number[], start: number, end: number, baseStart: number, isStart: boolean, isEnd: boolean) => {
+        const absolute = lines.map((line) => baseStart + line);
+        const minimum = lines.length === 0 ? MIN_NODE_SIZE : MIN_CELL_SIZE;
+
+        if (isStart)
+            start = Math.min(start, (absolute[0] ?? end) - minimum);
+
+        if (isEnd)
+            end = Math.max(end, (absolute[absolute.length - 1] ?? start) + minimum);
+
+        return { start, end, lines: absolute.map((value) => value - start) };
+    };
+
+    const columns = fit(
+        base.columnLines,
+        rect.x,
+        rect.x + rect.width,
+        base.x,
+        handle.includes('w'),
+        handle.includes('e'),
+    );
+    const rows = fit(base.rowLines, rect.y, rect.y + rect.height, base.y, handle.includes('n'), handle.includes('s'));
+    return {
+        x: columns.start,
+        y: rows.start,
+        width: columns.end - columns.start,
+        height: rows.end - rows.start,
+        columnLines: columns.lines,
+        rowLines: rows.lines,
+    };
+}
+
+
+/** Changes the cells of a block, or every cell when no block is given, in each of the nodes. */
+export function updateCells(
+    diagram: Diagram,
+    nodeIds: Iterable<string>,
+    patch: Partial<Pick<GridCell, 'text' | 'bold' | 'underline' | 'fill' | 'dashed'>>,
+    range?: CellRange,
+): Diagram {
+    const idSet = new Set(nodeIds);
+    return {
+        ...diagram,
+        nodes: diagram.nodes.map((node) => {
+            if (!idSet.has(node.id))
+                return node;
+
+            const indexes = new Set(range === undefined ? node.cells.keys() : getCellIndexesInRange(node, range));
+            const cells = node.cells.map((cell, index) => (indexes.has(index) ? { ...cell, ...patch } : cell));
+            return { ...node, cells };
+        }),
+    };
+}

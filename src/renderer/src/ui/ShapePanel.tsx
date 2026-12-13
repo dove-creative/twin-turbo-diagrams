@@ -13,7 +13,7 @@ import { CloseIcon } from './icons';
 
 const SHAPE_TEXTS: Record<PaletteItem, { label: string; description: string }> = {
     box: { label: NODE_TYPE_LABELS.box, description: '글자가 가운데 놓이는 상자' },
-    'titled-box': { label: NODE_TYPE_LABELS['titled-box'], description: '제목 영역과 내용 영역이 있는 상자' },
+    'titled-box': { label: '제목 상자', description: '제목 칸 아래에 내용 칸이 있는 상자' },
     text: { label: NODE_TYPE_LABELS.text, description: '테두리 없는 글자' },
     line: { label: '선', description: '가로선. 양 끝을 끌어 길이와 방향을 바꿉니다.' },
 };

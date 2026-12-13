@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
-import { FONT_SIZE, LINE_HEIGHT, TEXT_PADDING, TITLE_HEIGHT } from '../model/constants';
-import type { DiagramNode } from '../model/types';
+import { FONT_SIZE, LINE_HEIGHT, TEXT_PADDING } from '../model/constants';
+import { findCellIndex, getCellRect, hasGrid } from '../model/grid';
+import type { CellRef, DiagramNode } from '../model/types';
 import { commitNodeText, type Viewport } from '../store/editorStore';
 
 interface TextEditorProps {
     node: DiagramNode;
+    cellRef: CellRef;
     viewport: Viewport;
 }
 
-/** Inline editor placed over a node's label. Escape, Ctrl+Enter or a click elsewhere applies the text. */
-export function TextEditor({ node, viewport }: TextEditorProps) {
-    const [value, setValue] = useState(node.text);
+/** Inline editor placed over a cell's label. Escape, Ctrl+Enter or a click elsewhere applies the text. */
+export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
+    const cell = node.cells[Math.max(0, findCellIndex(node, cellRef))];
+    const [value, setValue] = useState(cell.text);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const isCommittedRef = useRef(false);
 
@@ -25,14 +28,12 @@ export function TextEditor({ node, viewport }: TextEditorProps) {
             return;
 
         isCommittedRef.current = true;
-        commitNodeText(node.id, value);
+        commitNodeText(node.id, cellRef, value);
     };
 
     const { zoom } = viewport;
     const isText = node.type === 'text';
-    const area = node.type === 'titled-box'
-        ? { x: node.x, y: node.y, width: node.width, height: Math.min(TITLE_HEIGHT, node.height) }
-        : node;
+    const area = hasGrid(node) ? getCellRect(node, cell) : node;
     const lineCount = value.split('\n').length;
     const paddingTop = isText ? TEXT_PADDING : Math.max(0, (area.height - lineCount * LINE_HEIGHT) / 2);
     const style: CSSProperties = {
@@ -45,8 +46,8 @@ export function TextEditor({ node, viewport }: TextEditorProps) {
         padding: `${paddingTop * zoom}px ${TEXT_PADDING * zoom}px`,
         fontSize: FONT_SIZE * zoom,
         lineHeight: `${LINE_HEIGHT * zoom}px`,
-        fontWeight: node.bold ? 700 : 400,
-        textDecoration: node.underline ? 'underline' : undefined,
+        fontWeight: cell.bold ? 700 : 400,
+        textDecoration: cell.underline ? 'underline' : undefined,
     };
 
     return (

@@ -3,6 +3,8 @@ import type { LineMarker, LineSide, NodeType } from './types';
 export const GRID_SIZE = 10;
 export const TITLE_HEIGHT = 30;
 export const MIN_NODE_SIZE = 20;
+/** Narrowest column and lowest row that dragging a grid line or an edge of a box leaves. */
+export const MIN_CELL_SIZE = 20;
 
 export const FONT_SIZE = 14;
 export const LINE_HEIGHT = 20;
@@ -10,26 +12,27 @@ export const FONT_FAMILY = '"Segoe UI", "Malgun Gothic", sans-serif';
 export const TEXT_PADDING = 4;
 
 export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: number }> = {
-    'titled-box': { width: 200, height: 120 },
     box: { width: 120, height: 40 },
     text: { width: 60, height: LINE_HEIGHT + TEXT_PADDING * 2 },
 };
 
+/** A titled box is a box with a title row above its body row. */
+export const DEFAULT_TITLED_BOX_SIZE = { width: 200, height: 120 };
+
 export const DEFAULT_NODE_TEXTS: Record<NodeType, string> = {
-    'titled-box': '제목',
     box: '상자',
     text: '텍스트',
 };
 
+export const DEFAULT_TITLE_TEXT = '제목';
+
 export const NODE_TYPE_LABELS: Record<NodeType, string> = {
-    'titled-box': '제목 상자',
     box: '상자',
     text: '텍스트',
 };
 
 /** Background of a new node. A text node has no background. */
 export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
-    'titled-box': '#ffffff',
     box: '#ffffff',
     text: 'none',
 };

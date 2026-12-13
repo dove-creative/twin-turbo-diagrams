@@ -13,6 +13,7 @@ interface Props {
 export function DrawioImportDialog({ source, onClose }: Props) {
     const ref = useRef<HTMLDialogElement>(null);
     const [index, setIndex] = useState(0);
+    const [mergeTouching, setMergeTouching] = useState(true);
     const [recoverTtc, setRecoverTtc] = useState(false);
     const [result, setResult] = useState<DrawioImport | null>(null);
     const [error, setError] = useState('');
@@ -31,14 +32,14 @@ export function DrawioImportDialog({ source, onClose }: Props) {
 
         void readPageModel(source.pages[index]).then((model) => {
             if (current)
-                setResult(importDrawio(model, recoverTtc));
+                setResult(importDrawio(model, { mergeTouching, recoverTtc }));
         }).catch((reason: unknown) => {
             if (current)
                 setError(getErrorMessage(reason));
         });
 
         return () => { current = false; };
-    }, [source, index, recoverTtc]);
+    }, [source, index, mergeTouching, recoverTtc]);
 
     const confirm = async () => {
         if (!result || busy)
@@ -94,6 +95,19 @@ export function DrawioImportDialog({ source, onClose }: Props) {
                 <label className="checkbox-row">
                     <input
                         type="checkbox"
+                        checked={mergeTouching || recoverTtc}
+                        disabled={busy || recoverTtc}
+                        onChange={(event) => {
+                            setResult(null);
+                            setMergeTouching(event.target.checked);
+                        }}
+                    />
+                    붙어 있는 상자를 한 상자의 칸으로 합치기
+                </label>
+                <p className="hint">변 하나를 통째로 맞댄 상자를 칸으로 합칩니다. 위아래로 붙인 카드는 이름 칸이 쌓인 한 상자가 됩니다.</p>
+                <label className="checkbox-row">
+                    <input
+                        type="checkbox"
                         checked={recoverTtc}
                         disabled={busy}
                         onChange={(event) => {
@@ -101,9 +115,9 @@ export function DrawioImportDialog({ source, onClose }: Props) {
                             setRecoverTtc(event.target.checked);
                         }}
                     />
-                    TTC 제목 상자 및 포함관계 복원
+                    TTC 포함관계 복원
                 </label>
-                <p className="hint">따로 그린 제목과 빈 본문을 합치고, 안에 있는 도형을 자식으로 묶습니다.</p>
+                <p className="hint">제목 칸이 있는 상자의 본문에 그린 도형을 자식으로 묶고, 제목 칸을 30px로 맞춥니다.</p>
                 <div className="drawio-summary" aria-live="polite">
                     {error && <div role="alert">{error}</div>}
                     {!error && !result && '페이지를 읽는 중입니다…'}

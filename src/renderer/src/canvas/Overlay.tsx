@@ -1,10 +1,11 @@
-import { TITLE_HEIGHT } from '../model/constants';
+import { getRangeRect, type CellRange } from '../model/grid';
 import type { DiagramNode, LineSide, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 import {
     getAnchorPoints,
     getConnectionHandlePoints,
-    getDividerX,
+    getGridEditNode,
+    getGridLineSegments,
     getResizeHandlePoints,
     getSegmentHandlePoints,
     getShapedLineId,
@@ -37,6 +38,11 @@ interface OverlayProps {
     /** Anchor of the hovered node under the pointer, which starts a fixed line when dragged. */
     hoveredAnchor: LineSide | null;
     isPickingLink: boolean;
+    /** Selected block of cells of the only selected box. */
+    cellRange: CellRange | null;
+    /** Shows the buttons that add cells and the handles of the lines between cells of the selected box. */
+    showsGridControls: boolean;
+    /** Index of the add button under the pointer, among the buttons of the selected box. */
 }
 
 const HANDLE_SIZE = 8;
@@ -50,6 +56,7 @@ export function Overlay(props: OverlayProps) {
     const singleNode = selectedNodes.length === 1 && selection.lineIds.length === 0 ? selectedNodes[0] : null;
     const highlighted = overlay.highlightId === null ? null : nodeMap.get(overlay.highlightId) ?? null;
     const resizeHandles = singleNode !== null && singleNode.type !== 'text' ? getResizeHandlePoints(singleNode) : [];
+    const gridNode = props.showsGridControls ? getGridEditNode(nodeMap, selection) : null;
     const shapedLineId = getShapedLineId(selection);
     const segmentHandles = shapedLineId === null
         ? []
@@ -125,20 +132,30 @@ export function Overlay(props: OverlayProps) {
                 );
             })}
 
-            {singleNode !== null && getDividerX(singleNode) !== null && (() => {
-                const top = toScreen({ x: getDividerX(singleNode)!, y: singleNode.y + TITLE_HEIGHT }, viewport);
-                const bottom = toScreen({ x: 0, y: singleNode.y + singleNode.height }, viewport);
+            {singleNode !== null && props.cellRange !== null
+                && renderRect(getRangeRect(singleNode, props.cellRange), 'overlay-cell-selection')}
+
+            {gridNode !== null && getGridLineSegments(gridNode).map((segment) => {
+                const from = toScreen(segment.from, viewport);
+                const to = toScreen(segment.to, viewport);
+                const isColumn = segment.axis === 'column';
+
+                // Short segments get no handle, so that the handle does not cover the cell.
+                if (Math.hypot(to.x - from.x, to.y - from.y) < 30)
+                    return null;
+
                 return (
                     <rect
-                        className="overlay-divider-handle"
-                        x={top.x - 3}
-                        y={(top.y + bottom.y) / 2 - 10}
-                        width={6}
-                        height={20}
+                        key={`${segment.axis}-${segment.index}-${from.x}-${from.y}`}
+                        className="overlay-grid-handle"
+                        x={(from.x + to.x) / 2 - (isColumn ? 3 : 10)}
+                        y={(from.y + to.y) / 2 - (isColumn ? 10 : 3)}
+                        width={isColumn ? 6 : 20}
+                        height={isColumn ? 20 : 6}
                         rx={3}
                     />
                 );
-            })()}
+            })}
 
             {highlighted !== null && renderRect(highlighted, 'overlay-highlight')}
 

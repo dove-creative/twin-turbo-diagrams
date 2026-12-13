@@ -1,26 +1,46 @@
 // In-memory diagram model. All coordinates are absolute canvas coordinates.
 
-export type NodeType = 'titled-box' | 'box' | 'text';
+export type NodeType = 'box' | 'text';
 
+/** A cell of a node's grid, named by the row and column of its top left. */
+export interface CellRef {
+    row: number;
+    column: number;
+}
+
+/** One cell of a node's grid. A cell may span several rows and columns, which is how cells are merged. */
+export interface GridCell extends CellRef {
+    rowSpan: number;
+    columnSpan: number;
+    text: string;
+    bold: boolean;
+    underline: boolean;
+    /** Background color as `#rrggbb`, or `none` for a transparent background. */
+    fill: string;
+    /** Dashed border. A line between a dashed and a solid cell is solid. */
+    dashed: boolean;
+}
+
+/**
+ * A box is a grid of cells: a plain box has one cell, and a titled box has a title row above its body row.
+ * A text node always has one cell.
+ */
 export interface DiagramNode {
     id: string;
     type: NodeType;
     parentId: string | null;
-    /** Title of a titled box, or the label of a box or text. */
-    text: string;
+    /** Cell of the container that holds this node. Without it, the cell under the node's center holds it. */
+    parentCell?: CellRef;
     x: number;
     y: number;
     width: number;
     height: number;
-    bold: boolean;
-    underline: boolean;
-    dashed: boolean;
-    /** Distance of the body's vertical divider from the left edge. Titled boxes only. */
-    dividerOffset: number | null;
-    /** Background color as `#rrggbb`, or `none` for a transparent background. A titled box uses it for its body. */
-    fill: string;
-    /** Background of a titled box's title row, in the same form as `fill`. */
-    titleFill: string;
+    /** Distances of the lines between columns from the left edge, in increasing order. */
+    columnLines: number[];
+    /** Distances of the lines between rows from the top edge, in increasing order. */
+    rowLines: number[];
+    /** Cells that cover the grid without overlapping, in reading order. */
+    cells: GridCell[];
     memo: string;
     link: string;
 }

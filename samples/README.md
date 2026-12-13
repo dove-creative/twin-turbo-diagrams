@@ -33,14 +33,14 @@
 | 구체화 | 아래 방향 화살표가 `Checkout` 동작을 `Checkout` Unit으로, `Status` 속성을 `ItemStatus` Unit으로 구체화한다. |
 | 선후·의존관계 | `Checkout` Unit 안에서 `Check Member`, `Check Book Copy`, `Create Loan`이 오른쪽 화살표로 이어진다. |
 | 화살표로 잇는 상속 | `LibraryItem`에서 `BookCopy`로 향하는 오른쪽 화살표는 `BookCopy`가 `LibraryItem`을 상속한다는 뜻이다. |
-| 붙여 배치하는 상속 | `Loan` 바로 위에 붙인 `IRenewable`은 `Loan`이 `IRenewable`을 구현한다는 뜻이다. |
-| 점선으로 다시 표시하기 | Loan Desk의 점선 `IRenewable`은 Library Core에 정의한 `IRenewable`을 다시 표시한 것이다. |
+| 붙여 배치하는 상속 | `Loan` 상자의 제목 칸 위에 쌓은 `IRenewable` 이름 칸은 `Loan`이 `IRenewable`을 구현한다는 뜻이다. |
+| 점선으로 다시 표시하기 | `Loan` 상자의 점선 `IRenewable` 칸은 Library Core에 정의한 `IRenewable`을 다시 표시한 것이다. |
 | 굵은 이름과 밑줄 | 캡슐화된 객체인 `LoanRequest`, `Loan`, `Member` 등은 이름을 굵게 표시하고, 정적 규칙인 `LoanPolicy`에는 밑줄을 긋는다. |
 | 본문에 직접 나열한 값 | `ItemStatus` 본문에 `Available`, `On Loan`, `Reserved`, `Lost`를 직접 적는다. |
 
 - `Ctrl`을 누른 채 `Checkout`이나 `Status`를 클릭하면 내부 링크를 따라 구체화한 Unit으로 이동한다.
 - 각 Unit과 Component를 선택하면 속성 패널에서 메모를 읽을 수 있다. 예를 들어 `Check Member`의 메모는 `LoanPolicy`의 `Max Loans`를 사용한다고 설명한다.
-- 제목 영역의 색은 구획을 구분하기 쉽게 칠한 것으로, 컨벤션의 의미는 없다. 점선 `IRenewable`은 원래 구획인 Library Core의 색을 따른다.
+- 제목 칸의 색은 구획을 구분하기 쉽게 칠한 것으로, 컨벤션의 의미는 없다. 점선 `IRenewable` 칸은 원래 구획인 Library Core의 색을 따른다.
 
 ## 콘솔에서 읽기
 
@@ -73,9 +73,10 @@ npm run sample -- ttc
 `ttc` 명령은 에이전트가 파일을 해석하는 방식을 보여준다. 파일에는 모양과 위치만 기록되므로 다음 기준으로 의미를 읽는다.
 
 - **Rack 구획:** 상자 밖의 수평선으로 구획을 나누고, 각 구획의 맨 위 텍스트를 구획 이름으로 쓴다.
-- **속성과 동작:** 제목 상자의 `dividerX`보다 왼쪽에 있는 Component는 속성, 오른쪽은 동작이다.
+- **속성과 동작:** 제목 상자의 내용 칸이 두 열이면 왼쪽 열(`cell`의 열이 0)에 든 Component는 속성, 오른쪽 열은 동작이다. 내용 칸이 한 열이면 Component를 구성으로 나열하고, 내용 칸에 직접 쓴 글자는 값으로 나열한다.
 - **관계:** 최상위 Unit으로 향하는 아래 방향 화살표는 구체화, 같은 Unit 안의 오른쪽 화살표는 선후·의존관계, 최상위 Unit 사이의 오른쪽 화살표는 상속이다.
-- **붙여 배치와 점선:** 간격 없이 바로 위에 붙은 Unit은 상속의 기반이고, 점선 Unit은 같은 이름의 정의를 다시 표시한 것이다.
+- **이름 칸과 붙여 배치:** 상자 위쪽에서부터 이어지는 한 칸짜리 낮은 행(30px 이하)이 이름 칸이다. 마지막 이름 칸이 Unit의 이름이고, 그 위의 이름 칸은 상속의 기반이다. 간격 없이 바로 위에 붙은 별도의 Unit도 상속의 기반으로 읽는다.
+- **점선:** 점선 이름 칸은 같은 이름의 정의를 다시 표시한 것이다.
 
 출력의 `/`는 상자 경로를 나타낸다. 예를 들어 `LoanRequest / Checkout ↓ Checkout`은 `LoanRequest` 안의 `Checkout` 동작을 별도의 `Checkout` Unit으로 구체화했다는 뜻이다.
 
@@ -84,7 +85,10 @@ npm run sample -- ttc
     LoanRequest (굵게)
         속성: Member (굵게), BookCopy (굵게)
         동작: Checkout
-    IRenewable (점선, Library Core의 정의를 다시 표시)
+    Loan (굵게)
+        기반: IRenewable (점선, Library Core의 정의를 다시 표시)
+        속성: Borrowed On, Due Date
+        동작: Renew
     ...
 
 구체화

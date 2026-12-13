@@ -1,126 +1,43 @@
-import { TITLE_HEIGHT } from '../constants';
-import { containsRect, getBottom, getRight } from '../geometry';
+import { containsRect } from '../geometry';
+import { countNameRows, getCellRect } from '../grid';
 import type { Diagram, DiagramNode } from '../types';
 import type { Cell, Report } from './cells';
 
-interface Match {
-    title: DiagramNode;
-    parts: DiagramNode[];
-}
-
 /**
- * Merge only an unambiguous header and one or two empty rectangles spanning its full width.
- * Inner boxes merge first, so a box drawn inside another body becomes a nested titled box.
+ * Restores TTC cards that draw.io drew as separate shapes, once the touching title and body rectangles are one box.
+ * A card is a box with name rows above its body: rows of one cell across the box with text, no higher than the
+ * editor's title. The shapes drawn inside a body cell become children of that cell. Smaller cards go first, so a
+ * card drawn inside another body becomes a nested card with its own children. Nothing moves, so cards drawn apart
+ * stay apart.
  */
-export function restoreTtc(
-    diagram: Diagram,
-    rectangles: Set<string>,
-    cells: ReadonlyMap<string, Cell>,
-    report: Report,
-): Diagram {
-    const nodes = diagram.nodes.filter((node) => rectangles.has(node.id));
-    const bodies = nodes.filter((node) => !node.text.trim() && !node.link && !node.memo);
-    const containers = new Set(diagram.nodes.map((node) => node.parentId));
-    const close = (a: number, b: number) => Math.abs(a - b) < 0.01;
+export function restoreTtc(diagram: Diagram, cells: ReadonlyMap<string, Cell>, report: Report): Diagram {
     // Layer IDs are still significant here, even though layers are flattened on the canvas.
     const layerOf = (node: DiagramNode) => cells.get(node.id)?.parent;
-    const matches: Match[] = [];
-
-    for (const title of nodes) {
-        if (!title.text.trim() || title.height > TITLE_HEIGHT)
-            continue;
-
-        const parts = bodies.filter((body) => layerOf(body) === layerOf(title)
-            && close(body.y, getBottom(title)) && body.x >= title.x - 0.01
-            && getRight(body) <= getRight(title) + 0.01).sort((a, b) => a.x - b.x);
-
-        if (parts.length === 0 || parts.length > 2 || !close(parts[0].x, title.x)
-            || !close(getRight(parts[parts.length - 1]), getRight(title)))
-            continue;
-
-        const [left, right] = parts;
-
-        if (right && (!close(getRight(left), right.x) || !close(left.height, right.height) || left.fill !== right.fill))
-            continue;
-
-        matches.push({ title, parts });
-    }
-
-    // A box drawn inside another body always has a smaller body, so this order merges inner boxes first.
-    matches.sort((a, b) => a.title.width * a.parts[0].height - b.title.width * b.parts[0].height);
-
+    // Boxes that draw.io already nests are left as they are.
+    const containers = new Set(diagram.nodes.map((node) => node.parentId));
     const current = new Map(diagram.nodes.map((node) => [node.id, node]));
-    const replacements = new Map<string, string>();
-    // A node is taken once an earlier merge has given it a new parent.
-    const isTaken = (node: DiagramNode) => current.get(node.id)!.parentId !== node.parentId;
+    const getBodyTop = (node: DiagramNode) => node.rowLines[countNameRows(node) - 1];
+    const cards = diagram.nodes.filter((node) => node.parentId === null && !containers.has(node.id)
+        && countNameRows(node) > 0).sort((a, b) => {
+        return a.width * (a.height - getBodyTop(a)) - b.width * (b.height - getBodyTop(b));
+    });
 
-    const moveSubtree = (parentId: string, dy: number): void => {
-        for (const node of current.values()) {
-            if (node.parentId !== parentId)
-                continue;
+    for (const card of cards) {
+        const bodyCells = card.cells.filter((cell) => cell.row >= countNameRows(card));
+        const getCell = (node: DiagramNode) => bodyCells.find((cell) => containsRect(getCellRect(card, cell), node));
+        const children = [...current.values()].filter((node) => node.id !== card.id && node.parentId === null
+            && layerOf(node) === layerOf(card) && getCell(node) !== undefined);
 
-            current.set(node.id, { ...node, y: node.y + dy });
-            moveSubtree(node.id, dy);
-        }
-    };
-
-    for (const { title, parts } of matches) {
-        const merged = [title, ...parts];
-
-        if (merged.some((node) => replacements.has(node.id) || isTaken(node)))
+        if (children.length === 0 || children.some((child) => containers.has(child.id)))
             continue;
 
-        const children = diagram.nodes.filter((child) => layerOf(child) === layerOf(title)
-            && !merged.includes(child) && !replacements.has(child.id) && !isTaken(child)
-            && parts.some((part) => containsRect(part, current.get(child.id)!)));
-        const mergedIds = new Set(merged.map((node) => node.id));
-        const hasInternalLine = diagram.lines.some((line) => line.start.nodeId && line.end.nodeId
-            && mergedIds.has(line.start.nodeId) && mergedIds.has(line.end.nodeId));
-
-        if (hasInternalLine || [...merged, ...children].some((node) => containers.has(node.id)))
-            continue;
-
-        const [left, right] = parts;
-        const extra = TITLE_HEIGHT - title.height;
-
-        for (const part of parts)
-            replacements.set(part.id, title.id);
-
-        current.set(title.id, {
-            ...title,
-            type: 'titled-box',
-            fill: left.fill,
-            titleFill: title.fill,
-            height: TITLE_HEIGHT + left.height,
-            dividerOffset: right ? right.x - title.x : null,
-        });
-
-        // Coordinates are absolute, so an inner box merged earlier moves together with its own children.
         for (const child of children) {
-            const node = current.get(child.id)!;
-            current.set(child.id, { ...node, parentId: title.id, y: node.y + extra });
-
-            if (extra)
-                moveSubtree(child.id, extra);
+            const cell = getCell(child)!;
+            current.set(child.id, { ...child, parentId: card.id, parentCell: { row: cell.row, column: cell.column } });
         }
 
-        report('제목과 본문을 제목 상자로 합치고 내부 도형을 연결합니다.');
+        report('TTC 카드의 본문에 그린 도형을 카드에 넣습니다.');
     }
 
-    if (!replacements.size)
-        return diagram;
-
-    const remap = (id: string | null) => id === null ? null : replacements.get(id) ?? id;
-    const result = diagram.nodes.filter((node) => !replacements.has(node.id)).map((node) => {
-        const next = current.get(node.id)!;
-        const target = next.link.startsWith('#') && replacements.get(next.link.slice(1));
-        return target ? { ...next, link: '#' + target } : next;
-    });
-    const lines = diagram.lines.map((line) => ({
-        ...line,
-        start: { ...line.start, nodeId: remap(line.start.nodeId) },
-        end: { ...line.end, nodeId: remap(line.end.nodeId) },
-    }));
-
-    return { ...diagram, nodes: result, lines };
+    return { ...diagram, nodes: diagram.nodes.map((node) => current.get(node.id)!) };
 }

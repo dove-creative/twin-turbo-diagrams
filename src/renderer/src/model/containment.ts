@@ -1,70 +1,116 @@
-import { GRID_SIZE, TITLE_HEIGHT } from './constants';
+import { GRID_SIZE, MIN_CELL_SIZE } from './constants';
 import { buildNodeMap, moveItems, updateNode } from './diagram';
 import { getBottom, getRight, unionRects } from './geometry';
+import {
+    findCellIndex,
+    getCellRect,
+    getChildCellIndex,
+    getColumnEdges,
+    getRowEdges,
+    hasGrid,
+    isSameCell,
+} from './grid';
 import type { Diagram, DiagramNode, Rect } from './types';
 
-// Keeps contained nodes inside their containers, one grid cell away from the container's edges.
-// The divider of a titled box splits its body into a left and a right compartment, and a child also stays one grid
-// cell away from the divider.
+// Keeps contained nodes inside the cells of their containers, one grid step away from the cell's edges.
+// A child that reaches an edge between cells pushes that edge, and the edge in turn pushes the children of the cell
+// on its other side.
 
 export const CONTAINER_MARGIN = GRID_SIZE;
-/** Narrowest that a compartment gets when a child pushes the divider toward the container's edge. */
-const MIN_COMPARTMENT_WIDTH = GRID_SIZE;
 
-type Side = 'left' | 'right';
-
-function getDividerX(container: DiagramNode): number | null {
-    return container.type === 'titled-box' && container.dividerOffset !== null
-        ? container.x + container.dividerOffset
-        : null;
-}
-
-/** Compartment of a child, judged by which side of the divider its center lies on. */
-function getSide(child: DiagramNode, dividerX: number): Side {
-    return child.x + child.width / 2 < dividerX ? 'left' : 'right';
+/** Children of one cell along one axis: the range that the cell must cover and how far the children moved. */
+interface Group {
+    start: number;
+    end: number;
+    low: number;
+    high: number;
+    shift: number;
 }
 
 /**
- * Compartment of a child as it was in the reference diagram, so that a child dragged across the divider pushes the
- * divider instead of changing sides. A child that was elsewhere in the reference is judged where it is now.
+ * Cell that holds a child. A child without a recorded cell keeps the cell that it was in within the reference
+ * diagram, so that a child dragged over an edge pushes the edge instead of changing cells.
  */
-function getKeptSide(child: DiagramNode, container: DiagramNode, referenceMap: Map<string, DiagramNode>): Side {
+function getKeptCellIndex(
+    container: DiagramNode,
+    child: DiagramNode,
+    referenceMap: Map<string, DiagramNode>,
+): number {
+    if (child.parentCell !== undefined && findCellIndex(container, child.parentCell) >= 0)
+        return findCellIndex(container, child.parentCell);
+
     const referenceChild = referenceMap.get(child.id);
     const referenceContainer = referenceMap.get(container.id);
-    const referenceDividerX = referenceContainer === undefined ? null : getDividerX(referenceContainer);
 
-    if (referenceChild !== undefined && referenceChild.parentId === container.id && referenceDividerX !== null)
-        return getSide(referenceChild, referenceDividerX);
+    if (referenceChild !== undefined && referenceContainer !== undefined && referenceChild.parentId === container.id) {
+        const cell = referenceContainer.cells[getChildCellIndex(referenceContainer, referenceChild)];
+        const index = findCellIndex(container, cell);
 
-    return getSide(child, getDividerX(container)!);
-}
-
-/** Area that a child stays in: the body of a titled box or the whole box, or its compartment, less the margin. */
-function getChildArea(container: DiagramNode, child: DiagramNode): Rect {
-    const top = container.type === 'titled-box' ? container.y + TITLE_HEIGHT : container.y;
-    const dividerX = getDividerX(container);
-    let left = container.x;
-    let right = getRight(container);
-
-    if (dividerX !== null) {
-        if (getSide(child, dividerX) === 'left')
-            right = dividerX;
-        else
-            left = dividerX;
+        if (index >= 0)
+            return index;
     }
 
-    return {
-        x: left + CONTAINER_MARGIN,
-        y: top + CONTAINER_MARGIN,
-        width: right - left - CONTAINER_MARGIN * 2,
-        height: getBottom(container) - top - CONTAINER_MARGIN * 2,
-    };
+    return getChildCellIndex(container, child);
 }
 
 /**
- * Grows the given containers, and then their ancestors, until each one holds all of its children in its inner area.
- * Containers only grow; a container never shrinks to follow its children. Children keep the compartments that they
- * have in `reference`, the diagram before the change.
+ * Moves the edges so that every cell covers its children, keeping each column or row at least the smallest cell
+ * size. Edges pushed right or down move first, then edges pushed left or up. The outer edges only move outward.
+ */
+function fitEdges(edges: number[], groups: Group[]): void {
+    const last = edges.length - 1;
+
+    const shift = (group: Group, amount: number): void => {
+        group.low += amount;
+        group.high += amount;
+        group.shift += amount;
+    };
+
+    for (let index = 1; index <= last; index++) {
+        const before = edges[index];
+        let value = Math.max(before, edges[index - 1] + MIN_CELL_SIZE);
+
+        for (const group of groups) {
+            if (group.end === index)
+                value = Math.max(value, group.high);
+        }
+
+        edges[index] = value;
+
+        if (value <= before || index === last)
+            continue;
+
+        for (const group of groups) {
+            if (group.start === index && group.low < value)
+                shift(group, value - group.low);
+        }
+    }
+
+    for (let index = last - 1; index >= 0; index--) {
+        const before = edges[index];
+        let value = Math.min(before, edges[index + 1] - MIN_CELL_SIZE);
+
+        for (const group of groups) {
+            if (group.start === index)
+                value = Math.min(value, group.low);
+        }
+
+        edges[index] = value;
+
+        if (value >= before || index === 0)
+            continue;
+
+        for (const group of groups) {
+            if (group.end === index && group.high > value)
+                shift(group, value - group.high);
+        }
+    }
+}
+
+/**
+ * Grows the given containers, and then their ancestors, until each cell holds its children in its inner area.
+ * Containers only grow; a container never shrinks to follow its children. Children without a recorded cell keep the
+ * cells that they have in `reference`, the diagram before the change.
  */
 export function growContainers(
     diagram: Diagram,
@@ -108,10 +154,7 @@ export function growContainers(
     return next;
 }
 
-/**
- * Grows one container around its children. A child that reaches the divider pushes the divider away, and the
- * divider in turn pushes the children of the other compartment when it reaches them.
- */
+/** Grows one container around its children, moving the edges between its cells and the children they push. */
 function growContainer(diagram: Diagram, id: string, referenceMap: Map<string, DiagramNode>): Diagram {
     const container = diagram.nodes.find((node) => node.id === id)!;
     const children = diagram.nodes.filter((node) => node.parentId === id);
@@ -119,55 +162,78 @@ function growContainer(diagram: Diagram, id: string, referenceMap: Map<string, D
     if (children.length === 0)
         return diagram;
 
+    const cellIndexes = new Map(children.map((child) => [child.id, getKeptCellIndex(container, child, referenceMap)]));
+    const xGroups: Group[] = [];
+    const yGroups: Group[] = [];
+    const groupChildren: DiagramNode[][] = [];
+
+    for (const [index, cell] of container.cells.entries()) {
+        const members = children.filter((child) => cellIndexes.get(child.id) === index);
+        const bounds = unionRects(members);
+
+        if (bounds === null)
+            continue;
+
+        groupChildren.push(members);
+        xGroups.push({
+            start: cell.column,
+            end: cell.column + cell.columnSpan,
+            low: bounds.x - CONTAINER_MARGIN,
+            high: getRight(bounds) + CONTAINER_MARGIN,
+            shift: 0,
+        });
+        yGroups.push({
+            start: cell.row,
+            end: cell.row + cell.rowSpan,
+            low: bounds.y - CONTAINER_MARGIN,
+            high: getBottom(bounds) + CONTAINER_MARGIN,
+            shift: 0,
+        });
+    }
+
+    const xs = getColumnEdges(container);
+    const ys = getRowEdges(container);
+    fitEdges(xs, xGroups);
+    fitEdges(ys, yGroups);
+
     let next = diagram;
-    let dividerX = getDividerX(container);
 
-    if (dividerX !== null) {
-        const leftChildren = children.filter((child) => getKeptSide(child, container, referenceMap) === 'left');
-        const rightChildren = children.filter((child) => !leftChildren.includes(child));
-        const leftBounds = unionRects(leftChildren);
-        const rightBounds = unionRects(rightChildren);
-        const minDividerX = leftBounds === null ? -Infinity : getRight(leftBounds) + CONTAINER_MARGIN;
-        const maxDividerX = rightBounds === null ? Infinity : rightBounds.x - CONTAINER_MARGIN;
-        const getIds = (nodes: DiagramNode[]): string[] => nodes.map((node) => node.id);
+    for (const [index, members] of groupChildren.entries()) {
+        const dx = xGroups[index].shift;
+        const dy = yGroups[index].shift;
 
-        if (dividerX < minDividerX) {
-            dividerX = minDividerX;
+        if (dx !== 0 || dy !== 0)
+            next = moveItems(next, members.map((member) => member.id), [], dx, dy);
+    }
 
-            if (dividerX > maxDividerX)
-                next = moveItems(next, getIds(rightChildren), [], dividerX - maxDividerX, 0);
-        } else if (dividerX > maxDividerX) {
-            dividerX = maxDividerX;
+    // Children of a grid record their cells, so that later changes keep them where they are.
+    if (hasGrid(container)) {
+        for (const child of children) {
+            const cell = container.cells[cellIndexes.get(child.id)!];
 
-            if (dividerX < minDividerX)
-                next = moveItems(next, getIds(leftChildren), [], dividerX - minDividerX, 0);
+            if (child.parentCell === undefined || !isSameCell(child.parentCell, cell))
+                next = updateNode(next, child.id, { parentCell: { row: cell.row, column: cell.column } });
         }
     }
 
-    const bounds = unionRects(next.nodes.filter((node) => node.parentId === id))!;
-    const titleHeight = container.type === 'titled-box' ? TITLE_HEIGHT : 0;
-    let left = Math.min(container.x, bounds.x - CONTAINER_MARGIN);
-    let right = Math.max(getRight(container), getRight(bounds) + CONTAINER_MARGIN);
-    const top = Math.min(container.y, bounds.y - CONTAINER_MARGIN - titleHeight);
-    const bottom = Math.max(getBottom(container), getBottom(bounds) + CONTAINER_MARGIN);
+    const left = xs[0];
+    const top = ys[0];
+    const patch: Partial<DiagramNode> = {
+        x: left,
+        y: top,
+        width: xs[xs.length - 1] - left,
+        height: ys[ys.length - 1] - top,
+        columnLines: xs.slice(1, -1).map((value) => value - left),
+        rowLines: ys.slice(1, -1).map((value) => value - top),
+    };
+    const isUnchanged = patch.x === container.x
+        && patch.y === container.y
+        && patch.width === container.width
+        && patch.height === container.height
+        && patch.columnLines!.every((value, index) => value === container.columnLines[index])
+        && patch.rowLines!.every((value, index) => value === container.rowLines[index]);
 
-    if (dividerX !== null) {
-        left = Math.min(left, dividerX - MIN_COMPARTMENT_WIDTH);
-        right = Math.max(right, dividerX + MIN_COMPARTMENT_WIDTH);
-    }
-
-    // The divider keeps its place on the canvas unless a child pushed it.
-    const dividerOffset = dividerX === null ? container.dividerOffset : dividerX - left;
-    const isUnchanged = left === container.x
-        && top === container.y
-        && right === getRight(container)
-        && bottom === getBottom(container)
-        && dividerOffset === container.dividerOffset;
-
-    if (isUnchanged)
-        return next;
-
-    return updateNode(next, id, { x: left, y: top, width: right - left, height: bottom - top, dividerOffset });
+    return isUnchanged ? next : updateNode(next, id, patch);
 }
 
 /** Grows the containers of the given nodes so that they hold those nodes. */
@@ -176,9 +242,20 @@ export function growParentsOf(diagram: Diagram, nodeIds: Iterable<string>, refer
     return growContainers(diagram, [...nodeIds].map((id) => nodeMap.get(id)?.parentId ?? null), reference);
 }
 
+/** Area that a child stays in: its cell less the margin. */
+function getChildArea(container: DiagramNode, cellIndex: number): Rect {
+    const rect = getCellRect(container, container.cells[cellIndex]);
+    return {
+        x: rect.x + CONTAINER_MARGIN,
+        y: rect.y + CONTAINER_MARGIN,
+        width: rect.width - CONTAINER_MARGIN * 2,
+        height: rect.height - CONTAINER_MARGIN * 2,
+    };
+}
+
 /**
- * Moves each node, with its descendants, into its container's inner area, or into the compartment that its center
- * lies in. A node too large for that area is aligned to the area's top left corner, and the container grows to hold
+ * Moves each node, with its descendants, into the inner area of its cell: the recorded cell, or the cell that its
+ * center lies in. A node too large for that area is aligned to the area's top left corner, and the cell grows to hold
  * it.
  */
 export function settleIntoContainers(diagram: Diagram, nodeIds: Iterable<string>): Diagram {
@@ -192,15 +269,19 @@ export function settleIntoContainers(diagram: Diagram, nodeIds: Iterable<string>
         if (node === undefined || container === undefined)
             continue;
 
-        const area = getChildArea(container, node);
+        const cellIndex = getChildCellIndex(container, node);
+        const area = getChildArea(container, cellIndex);
         const dx = getShiftInto(node.x, node.width, area.x, area.width);
         const dy = getShiftInto(node.y, node.height, area.y, area.height);
         next = moveItems(next, [id], [], dx, dy);
+
+        if (hasGrid(container)) {
+            const cell = container.cells[cellIndex];
+            next = updateNode(next, id, { parentCell: { row: cell.row, column: cell.column } });
+        }
     }
 
-    // Judge compartments where the nodes were dropped: a wide node aligned to its compartment's start may reach
-    // past the divider.
-    return growParentsOf(next, nodeIds, diagram);
+    return growParentsOf(next, nodeIds);
 }
 
 /** Shift that brings a span inside an area, or that aligns it to the area's start when it is too long to fit. */
