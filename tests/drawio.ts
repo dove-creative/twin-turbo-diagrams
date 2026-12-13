@@ -14,7 +14,8 @@ import {
     createCell, getBorderSegments, getColumnCount, getNodeName, getRowCount,
 } from '../src/renderer/src/model/grid';
 import {
-    insertGridLine, mergeGridCells, moveGridLine, removeGridLines, splitGridCells, updateCells, type GridAxis,
+    insertGridLine, mergeGridCells, moveGridLine, removeGridLines, resizeBox, splitGridCells, updateCells,
+    type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
 import { getSideAnchor, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type { Diagram, DiagramLine, DiagramNode, LineSide, NodeType, Point } from '../src/renderer/src/model/types';
@@ -661,6 +662,50 @@ tests.set('Added columns and rows divide the box, which grows only to keep whole
     const [grid, child] = diagram.nodes;
     check(child.parentCell?.column === 1 && child.x === 77, `child settled into its cell at ${child.x}`);
     check(grid.width === 201 && grid.columnLines.join() === '67,147', `line pushed to ${grid.columnLines}`);
+});
+
+tests.set('Handles resize a box at one edge, at both edges with Alt, or in proportion with Shift', async () => {
+    let base: Diagram = { nodes: [{ ...createTitledBox({ x: 0, y: 0 }, null), id: 'g' }], lines: [] };
+    base = moveGridLine(insertGridLine(base, 'g', 'column', 1), 'g', 'column', 0, 60);
+    const child = { ...createNode('box', { x: 110, y: 50 }, 'g'), id: 'k', width: 60 };
+    base = growContainers({ ...base, nodes: [...base.nodes, child] }, ['g']);
+    const resize = (handle: string, x: number, y: number, symmetric = false, proportional = false): string => {
+        const [grid, moved] = resizeBox(base, 'g', handle, { x, y }, { symmetric, proportional }).nodes;
+        return `${grid.x},${grid.y} ${grid.width}x${grid.height} [${grid.columnLines}] [${grid.rowLines}] `
+            + `${moved.x},${moved.y}`;
+    };
+
+    // Without Shift the line between the cells stays where it is, and so does the child.
+    check(resize('e', 260, 0) === '0,0 260x120 [60] [30] 110,50', 'one edge moves');
+    check(resize('w', -40, 0, true) === '-40,0 280x120 [100] [30] 110,50', 'both edges move with Alt');
+    check(resize('w', 150, 0) === '40,0 160x120 [20] [30] 110,50', 'edge column stops at the smallest size');
+
+    // Shift scales the columns and the body rows, and the child moves with its cell.
+    check(resize('e', 300, 0, false, true) === '0,0 300x120 [90] [30] 140,50', 'columns scale');
+    check(resize('s', 0, 210, false, true) === '0,0 200x210 [60] [30] 110,50', 'title row keeps its height');
+    check(resize('se', 300, 180, true, true) === '-100,-60 400x240 [120] [30] 70,-10', 'both modifiers');
+
+    const plain = (columnLines: number[], width: number): Diagram => ({
+        nodes: [{
+            ...createNode('box', { x: 0, y: 0 }, null), id: 'p', width, columnLines,
+            cells: [0, ...columnLines].map((_, column) => createCell(0, column)),
+        }],
+        lines: [],
+    });
+    const drag = (diagram: Diagram, x: number, mode: ResizeMode): string => {
+        const node = resizeBox(diagram, 'p', 'e', { x, y: 0 }, mode).nodes[0];
+        return `${node.x} ${node.width} [${node.columnLines}]`;
+    };
+    const scaling = { symmetric: false, proportional: true };
+    check(drag(plain([67, 134], 201), 100, scaling) === '0 100 [33,67]', 'thirds shrink in proportion');
+    check(drag(plain([20, 50], 150), 0, scaling) === '0 60 [20,40]', 'every column at the smallest size');
+
+    // Columns at the smallest size stay there while the wider ones go on shrinking in proportion.
+    const table = plain([250, 280, 310, 340], 400);
+    check(drag(table, 200, scaling) === '0 200 [113,133,153,173]', 'narrow columns held at the smallest size');
+    check(drag(table, 0, scaling) === '0 100 [20,40,60,80]', 'all columns at the smallest size');
+    check(drag(table, 600, scaling) === '0 600 [375,420,465,510]', 'growing scales every column');
+    check(drag(plain([], 120), 0, { symmetric: true, proportional: false }) === '50 20 []', 'centered smallest box');
 });
 
 tests.set('Merged cells join their text and split back into single cells', async () => {

@@ -14,15 +14,16 @@ import {
     addLine,
     buildNodeMap,
     collectWithDescendants,
+    copyFragment,
     createLine,
     findTopmostNodeAt,
     getAncestorIds,
     getRenderOrder,
     getTopLevelIds,
+    insertFragment,
     moveItems,
     reparentNodes,
     updateLine,
-    updateNode,
     updateNodes,
 } from '../model/diagram';
 import {
@@ -37,7 +38,7 @@ import {
 } from '../model/geometry';
 import { LINE_SIDES } from '../model/constants';
 import { findCellIndex, getCellIndexAt, hasGrid } from '../model/grid';
-import { moveGridLine, resizeGridNode, type GridAxis } from '../model/gridEditing';
+import { moveGridLine, resizeBox, type GridAxis } from '../model/gridEditing';
 import { getSideAnchor, moveSegment, routeLine } from '../model/routing';
 import type { Diagram, DiagramNode, LineEnd, LineMarker, LineSide, Point, Rect } from '../model/types';
 import { isTypingTarget } from '../dom';
@@ -122,23 +123,49 @@ function getDropParentIds(
     });
 }
 
+/** Items that a move drags, the diagram before the move, and the container of each moved node in it. */
+interface MoveSource {
+    diagram: Diagram;
+    nodeIds: string[];
+    lineIds: string[];
+    movingIds: Set<string>;
+    parentIds: (string | null)[];
+}
+
+function createMoveSource(diagram: Diagram, nodeIds: string[], lineIds: string[]): MoveSource {
+    const nodeMap = buildNodeMap(diagram);
+    return {
+        diagram,
+        nodeIds,
+        lineIds,
+        movingIds: collectWithDescendants(diagram, nodeIds),
+        parentIds: nodeIds.map((id) => nodeMap.get(id)?.parentId ?? null),
+    };
+}
+
+/** A copy of the moved items on top of them, as Ctrl+D makes, which an Alt drag moves instead of the items. */
+function createCopySource(source: MoveSource): MoveSource {
+    const fragment = copyFragment(source.diagram, source.nodeIds, source.lineIds);
+    const result = insertFragment(source.diagram, fragment, { x: 0, y: 0 });
+    return createMoveSource(result.diagram, result.nodeIds, result.lineIds);
+}
+
 type Gesture =
     | { kind: 'pan'; startClient: Point; startViewport: Viewport }
     | {
         kind: 'move';
         startClient: Point;
         startWorld: Point;
-        baseDiagram: Diagram;
-        nodeIds: string[];
-        lineIds: string[];
-        movingIds: Set<string>;
+        original: MoveSource;
+        /** Copy that Alt moves, made when Alt is first held during the drag. */
+        copy: MoveSource | null;
+        isCopying: boolean;
+        selection: Selection;
         baseBounds: Rect | null;
         hasMoved: boolean;
         clickedNodeId: string | null;
         clickedLineId: string | null;
         wasSelected: boolean;
-        /** Container of each moved node before the move. */
-        baseParentIds: (string | null)[];
         /** Container that each moved node gets if it is dropped now. */
         dropParentIds: (string | null)[];
         /**
@@ -147,13 +174,7 @@ type Gesture =
          */
         isDetaching: boolean;
     }
-    | {
-        kind: 'resize';
-        nodeId: string;
-        handle: ResizeHandle;
-        baseDiagram: Diagram;
-        baseNode: DiagramNode;
-    }
+    | { kind: 'resize'; nodeId: string; handle: ResizeHandle; baseDiagram: Diagram }
     | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
     | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean }
@@ -375,10 +396,8 @@ export function Canvas() {
     ): void => {
         const { diagram: current } = useEditorStore.getState();
         const nodeIds = getTopLevelIds(current, nextSelection.nodeIds);
-        const movingIds = collectWithDescendants(current, nodeIds);
+        const original = createMoveSource(current, nodeIds, nextSelection.lineIds);
         const movingNodes = current.nodes.filter((node) => nodeIds.includes(node.id));
-        const nodeMap = buildNodeMap(current);
-        const baseParentIds = nodeIds.map((id) => nodeMap.get(id)?.parentId ?? null);
 
         setSelection(nextSelection);
         beginGesture();
@@ -386,17 +405,16 @@ export function Canvas() {
             kind: 'move',
             startClient: { x: event.clientX, y: event.clientY },
             startWorld: world,
-            baseDiagram: current,
-            nodeIds,
-            lineIds: nextSelection.lineIds,
-            movingIds,
+            original,
+            copy: null,
+            isCopying: false,
+            selection: nextSelection,
             baseBounds: unionRects(movingNodes),
             hasMoved: false,
             clickedNodeId: clicked.nodeId,
             clickedLineId: clicked.lineId,
             wasSelected: clicked.wasSelected,
-            baseParentIds,
-            dropParentIds: baseParentIds,
+            dropParentIds: original.parentIds,
             isDetaching: false,
         });
     };
@@ -454,7 +472,6 @@ export function Canvas() {
                 nodeId: handleHit.node.id,
                 handle: handleHit.handle,
                 baseDiagram: state.diagram,
-                baseNode: handleHit.node,
             });
             return;
         }
@@ -562,6 +579,22 @@ export function Canvas() {
                 gesture.hasMoved = true;
                 gesture.isDetaching = event.ctrlKey || event.metaKey;
 
+                // Alt moves a copy and leaves the items in place. Letting go of Alt moves the items again.
+                const isCopying = event.altKey;
+
+                if (isCopying && gesture.copy === null)
+                    gesture.copy = createCopySource(gesture.original);
+
+                if (isCopying !== gesture.isCopying) {
+                    gesture.isCopying = isCopying;
+                    containerRef.current!.style.cursor = isCopying ? 'copy' : 'move';
+                    setSelection(isCopying
+                        ? { nodeIds: gesture.copy!.nodeIds, lineIds: gesture.copy!.lineIds }
+                        : gesture.selection);
+                }
+
+                const source = isCopying ? gesture.copy! : gesture.original;
+
                 let dx = world.x - gesture.startWorld.x;
                 let dy = world.y - gesture.startWorld.y;
 
@@ -575,66 +608,50 @@ export function Canvas() {
                     dy = snapToGrid(dy);
                 }
 
-                let next = moveItems(gesture.baseDiagram, gesture.nodeIds, gesture.lineIds, dx, dy);
-                const dropTarget = gesture.nodeIds.length === 0
+                let next = moveItems(source.diagram, source.nodeIds, source.lineIds, dx, dy);
+
+                // A copy is never dropped into the items it was copied from.
+                const excludedIds = isCopying
+                    ? new Set([...gesture.original.movingIds, ...source.movingIds])
+                    : source.movingIds;
+                const dropTarget = source.nodeIds.length === 0
                     ? null
-                    : findTopmostNodeAt(next, world, { excludedIds: gesture.movingIds, containersOnly: true });
+                    : findTopmostNodeAt(next, world, { excludedIds, containersOnly: true });
                 gesture.dropParentIds = getDropParentIds(
-                    gesture.baseDiagram,
-                    gesture.baseParentIds,
+                    source.diagram,
+                    source.parentIds,
                     dropTarget?.id ?? null,
                     gesture.isDetaching,
                 );
 
                 // A node that keeps its container pushes the container's edges and divider out as it moves.
                 if (!gesture.isDetaching) {
-                    const keptParentIds = gesture.baseParentIds.filter((parentId, index) => {
+                    const keptParentIds = source.parentIds.filter((parentId, index) => {
                         return parentId === gesture.dropParentIds[index];
                     });
-                    next = growContainers(next, keptParentIds, gesture.baseDiagram);
+                    next = growContainers(next, keptParentIds, source.diagram);
                 }
 
                 updateGesture(next);
 
                 const changesParent = gesture.dropParentIds.some((parentId, index) => {
-                    return parentId !== gesture.baseParentIds[index];
+                    return parentId !== source.parentIds[index];
                 });
                 setOverlay({ ...EMPTY_OVERLAY, highlightId: changesParent ? dropTarget?.id ?? null : null });
                 break;
             }
 
             case 'resize': {
-                const base = gesture.baseNode;
-                const snapEdge = (value: number): number => event.altKey ? value : snapToGrid(value);
-                let left = base.x;
-                let top = base.y;
-                let right = base.x + base.width;
-                let bottom = base.y + base.height;
-
-                if (gesture.handle.includes('w'))
-                    left = snapEdge(world.x);
-
-                if (gesture.handle.includes('e'))
-                    right = snapEdge(world.x);
-
-                if (gesture.handle.includes('n'))
-                    top = snapEdge(world.y);
-
-                if (gesture.handle.includes('s'))
-                    bottom = snapEdge(world.y);
-
-                // The lines between cells keep their places, so only the column or row at the dragged edge changes.
-                // The node cannot shrink past its children, and its containers grow to hold it.
-                const rect = { x: left, y: top, width: right - left, height: bottom - top };
-                const patch = resizeGridNode(base, rect, gesture.handle);
-                const resized = updateNode(gesture.baseDiagram, gesture.nodeId, patch);
-                updateGesture(growContainers(resized, [gesture.nodeId], gesture.baseDiagram));
+                // The dragged edge snaps to the grid. Alt moves the opposite edge the other way as well, and Shift
+                // scales every column and row with the box instead of changing only those at the moved edges.
+                const mode = { symmetric: event.altKey, proportional: event.shiftKey };
+                const point = snapPointToGrid(world);
+                updateGesture(resizeBox(gesture.baseDiagram, gesture.nodeId, gesture.handle, point, mode));
                 break;
             }
 
             case 'grid-line': {
-                const value = gesture.axis === 'column' ? world.x : world.y;
-                const position = event.altKey ? value : snapToGrid(value);
+                const position = snapToGrid(gesture.axis === 'column' ? world.x : world.y);
 
                 // The line stops short of the children on either side.
                 updateGesture(moveGridLine(gesture.baseDiagram, gesture.nodeId, gesture.axis, gesture.index, position));
@@ -668,7 +685,7 @@ export function Canvas() {
                     ? new Set<string>()
                     : new Set([otherEnd.nodeId, ...getAncestorIds(state.diagram, otherEnd.nodeId)]);
                 const screen = toLocal(event.clientX, event.clientY);
-                const target = event.altKey ? null : hitTestAttachment(state, screen, world, excludedIds);
+                const target = hitTestAttachment(state, screen, world, excludedIds);
                 let end: LineEnd;
 
                 if (target !== null) {
@@ -677,7 +694,7 @@ export function Canvas() {
                     if (target.side !== null)
                         end.side = target.side;
                 } else {
-                    let point = event.altKey ? world : snapPointToGrid(world);
+                    let point = snapPointToGrid(world);
 
                     if (event.shiftKey) {
                         // Keep the line horizontal or vertical.
@@ -721,9 +738,8 @@ export function Canvas() {
                     gesture.hasMoved = true;
                 }
 
-                // A segment moves across its length in grid steps. Alt moves it freely.
-                const raw = isVerticalSegment(gesture.baseRoute, gesture.index) ? world.x : world.y;
-                const value = event.altKey ? raw : snapToGrid(raw);
+                // A segment moves across its length in grid steps.
+                const value = snapToGrid(isVerticalSegment(gesture.baseRoute, gesture.index) ? world.x : world.y);
                 const route = moveSegment(gesture.baseRoute, gesture.index, value, line, buildNodeMap(state.diagram));
                 const followRoute = (end: LineEnd, point: Point): LineEnd => {
                     return end.nodeId === null ? { ...end, x: point.x, y: point.y } : end;
@@ -762,17 +778,19 @@ export function Canvas() {
                     return;
                 }
 
-                if (gesture.nodeIds.length > 0) {
+                const source = gesture.isCopying ? gesture.copy! : gesture.original;
+
+                if (source.nodeIds.length > 0) {
                     let next = state.diagram;
 
                     for (const parentId of new Set(gesture.dropParentIds)) {
-                        const ids = gesture.nodeIds.filter((_, index) => gesture.dropParentIds[index] === parentId);
+                        const ids = source.nodeIds.filter((_, index) => gesture.dropParentIds[index] === parentId);
                         next = reparentNodes(next, ids, parentId);
                     }
 
                     // A node that enters a container, or that was freed with Ctrl, settles inside the cell under it.
-                    const settlingIds = gesture.nodeIds.filter((_, index) => {
-                        return gesture.isDetaching || gesture.dropParentIds[index] !== gesture.baseParentIds[index];
+                    const settlingIds = source.nodeIds.filter((_, index) => {
+                        return gesture.isDetaching || gesture.dropParentIds[index] !== source.parentIds[index];
                     });
                     next = updateNodes(next, settlingIds, { parentCell: undefined });
                     updateGesture(settleIntoContainers(next, settlingIds));

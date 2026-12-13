@@ -10,12 +10,13 @@ import {
     getCellIndexAt,
     getCellIndexAtPosition,
     getCellIndexesInRange,
+    getCellRect,
     getChildCellIndex,
     getColumnCount,
     transposeNode,
     type CellRange,
 } from './grid';
-import type { Diagram, DiagramNode, GridCell, Point, Rect } from './types';
+import type { Diagram, DiagramNode, GridCell, Point } from './types';
 
 // Changes to the grid of a box. Each change also keeps the children in their cells, moving them with their cells.
 // Rows are handled as the columns of the transposed box, so every change is written once for columns.
@@ -340,41 +341,187 @@ export function moveGridLine(
     return growContainers(moved, [nodeId], diagram);
 }
 
+/** How dragging a handle resizes a box. */
+export interface ResizeMode {
+    /** The opposite edge moves the other way as well, so the box keeps its center. */
+    symmetric: boolean;
+    /**
+     * Every column and row scales with the box, and the children move with their cells. Name rows keep their heights.
+     * Otherwise the lines between cells keep their places, so only the columns or rows at the moved edges change.
+     */
+    proportional: boolean;
+}
+
+interface AxisSize {
+    start: number;
+    length: number;
+    lines: number[];
+}
+
 /**
- * Size of a node resized to a rectangle. The lines between cells keep their places on the canvas, so dragging an edge
- * changes only the column or row next to it, which keeps at least the smallest cell size.
+ * Sizes of bands scaled together to a total. A band shrinks no further than its floor, the smallest cell size or its
+ * own size when it is already smaller, and the bands above their floors share the rest in proportion. The total must
+ * be at least the sum of the floors.
  */
-export function resizeGridNode(base: DiagramNode, rect: Rect, handle: string): Partial<DiagramNode> {
-    const fit = (lines: number[], start: number, end: number, baseStart: number, isStart: boolean, isEnd: boolean) => {
-        const absolute = lines.map((line) => baseStart + line);
-        const minimum = lines.length === 0 ? MIN_NODE_SIZE : MIN_CELL_SIZE;
+function scaleBands(sizes: number[], total: number): number[] {
+    const floors = sizes.map((size) => Math.min(size, MIN_CELL_SIZE));
+    const held = new Set<number>();
 
-        if (isStart)
-            start = Math.min(start, (absolute[0] ?? end) - minimum);
+    // Each pass holds the bands that the scale took below their floors, until none is left.
+    for (;;) {
+        const free = sizes.filter((_, index) => !held.has(index)).reduce((sum, size) => sum + size, 0);
+        const rest = total - floors.filter((_, index) => held.has(index)).reduce((sum, floor) => sum + floor, 0);
+        const scale = free === 0 ? 1 : rest / free;
+        const below = sizes.findIndex((size, index) => !held.has(index) && size * scale < floors[index]);
 
-        if (isEnd)
-            end = Math.max(end, (absolute[absolute.length - 1] ?? start) + minimum);
+        if (below < 0)
+            return sizes.map((size, index) => (held.has(index) ? floors[index] : size * scale));
 
-        return { start, end, lines: absolute.map((value) => value - start) };
+        sizes.forEach((size, index) => {
+            if (!held.has(index) && size * scale < floors[index])
+                held.add(index);
+        });
+    }
+}
+
+/**
+ * One axis of a resized box, whose moving edges each go outward by `growth`, or inward when it is negative. The
+ * growth stops where the box would become smaller than the smallest node size, or where a band would become smaller
+ * than the smallest cell size. When the bands scale, the first `fixedCount` bands keep their sizes, and a band at the
+ * smallest size stays there while the others go on shrinking.
+ */
+function resizeAxis(
+    axis: AxisSize,
+    growth: number,
+    moves: { start: boolean; end: boolean },
+    proportional: boolean,
+    fixedCount: number,
+): AxisSize {
+    const movingCount = Number(moves.start) + Number(moves.end);
+
+    if (movingCount === 0)
+        return axis;
+
+    const { start, length, lines } = axis;
+    const edges = [0, ...lines, length];
+    const fixed = edges[fixedCount];
+    const sizes = edges.slice(fixedCount + 1).map((edge, index) => edge - edges[fixedCount + index]);
+    let least: number;
+
+    // A band that is already smaller than the limit does not force the box to grow; it only stops it shrinking.
+    if (lines.length === 0) {
+        least = Math.ceil(Math.min(0, MIN_NODE_SIZE - length) / movingCount);
+    } else if (proportional) {
+        const smallestBody = sizes.reduce((sum, size) => sum + Math.min(size, MIN_CELL_SIZE), 0);
+        least = Math.ceil((smallestBody - (length - fixed)) / movingCount);
+    } else {
+        const limits = [
+            moves.start ? MIN_CELL_SIZE - lines[0] : -Infinity,
+            moves.end ? MIN_CELL_SIZE - (length - lines[lines.length - 1]) : -Infinity,
+        ];
+        least = Math.min(0, Math.max(...limits));
+    }
+
+    const amount = Math.max(growth, least);
+    const startGrowth = moves.start ? amount : 0;
+    const nextLength = length + amount * movingCount;
+
+    if (!proportional)
+        return { start: start - startGrowth, length: nextLength, lines: lines.map((line) => line + startGrowth) };
+
+    // The edges round to whole pixels, and a band that rounding took below its floor takes the pixel back.
+    const scaled = scaleBands(sizes, nextLength - fixed);
+    const floors = sizes.map((size) => Math.min(size, MIN_CELL_SIZE));
+    const nextEdges = edges.slice(0, fixedCount + 1);
+    let edge = fixed;
+
+    for (const size of scaled) {
+        edge += size;
+        nextEdges.push(Math.round(edge));
+    }
+
+    nextEdges[nextEdges.length - 1] = nextLength;
+
+    for (const [band, floor] of floors.entries()) {
+        const index = fixedCount + band + 1;
+
+        if (index < nextEdges.length - 1)
+            nextEdges[index] = Math.max(nextEdges[index], nextEdges[index - 1] + floor);
+    }
+
+    for (let band = floors.length - 1; band > 0; band--) {
+        const index = fixedCount + band;
+        nextEdges[index] = Math.min(nextEdges[index], nextEdges[index + 1] - floors[band]);
+    }
+
+    return { start: start - startGrowth, length: nextLength, lines: nextEdges.slice(1, -1) };
+}
+
+/**
+ * Resizes a box by dragging one of its handles, named by the sides it moves, to a canvas point. The box cannot shrink
+ * past its children, and its containers grow to hold it.
+ */
+export function resizeBox(diagram: Diagram, nodeId: string, handle: string, point: Point, mode: ResizeMode): Diagram {
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+    if (node === undefined)
+        return diagram;
+
+    const children = diagram.nodes.filter((child) => child.parentId === nodeId);
+    const childCells = children.map((child) => getChildCellIndex(node, child));
+
+    const getGrowth = (start: number, end: number, value: number, startSide: string, endSide: string): number => {
+        if (handle.includes(startSide))
+            return start - value;
+
+        return handle.includes(endSide) ? value - end : 0;
     };
 
-    const columns = fit(
-        base.columnLines,
-        rect.x,
-        rect.x + rect.width,
-        base.x,
-        handle.includes('w'),
-        handle.includes('e'),
+    const getMoves = (startSide: string, endSide: string): { start: boolean; end: boolean } => {
+        const movesStart = handle.includes(startSide);
+        const movesEnd = handle.includes(endSide);
+        return {
+            start: movesStart || (mode.symmetric && movesEnd),
+            end: movesEnd || (mode.symmetric && movesStart),
+        };
+    };
+
+    const columns = resizeAxis(
+        { start: node.x, length: node.width, lines: node.columnLines },
+        getGrowth(node.x, node.x + node.width, point.x, 'w', 'e'),
+        getMoves('w', 'e'),
+        mode.proportional,
+        0,
     );
-    const rows = fit(base.rowLines, rect.y, rect.y + rect.height, base.y, handle.includes('n'), handle.includes('s'));
-    return {
+    const rows = resizeAxis(
+        { start: node.y, length: node.height, lines: node.rowLines },
+        getGrowth(node.y, node.y + node.height, point.y, 'n', 's'),
+        getMoves('n', 's'),
+        mode.proportional,
+        mode.proportional ? countNameRows(node, childCells) : 0,
+    );
+    const resized: DiagramNode = {
+        ...node,
         x: columns.start,
         y: rows.start,
-        width: columns.end - columns.start,
-        height: rows.end - rows.start,
+        width: columns.length,
+        height: rows.length,
         columnLines: columns.lines,
         rowLines: rows.lines,
     };
+    let next = updateNode(diagram, nodeId, resized);
+
+    // Children keep their places in their cells, measured from the cell's top left corner.
+    if (mode.proportional) {
+        for (const [index, child] of children.entries()) {
+            const cell = node.cells[childCells[index]];
+            const before = getCellRect(node, cell);
+            const after = getCellRect(resized, cell);
+            next = moveItems(next, [child.id], [], after.x - before.x, after.y - before.y);
+        }
+    }
+
+    return growContainers(next, [nodeId], diagram);
 }
 
 
