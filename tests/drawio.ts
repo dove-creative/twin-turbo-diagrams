@@ -9,7 +9,7 @@ import { exportDrawio } from '../src/renderer/src/model/drawio/exportDrawio';
 import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
 import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio/xml';
 import { parseDiagram, serializeDiagram } from '../src/renderer/src/model/fileFormat';
-import { getSideAnchor, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
+import { getSideAnchor, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type { Diagram, DiagramLine, DiagramNode, LineSide, Point } from '../src/renderer/src/model/types';
 import {
     commitDiagram, isDirty, loadDocument, redo, undo, useEditorStore,
@@ -157,6 +157,102 @@ tests.set('draw.io connection points on a side become fixed sides', async () => 
     check(sides.join(' ') === 'bottom/left top/- -/- -/-', 'sides ' + sides.join(' '));
     check(changes.get('변 위의 연결점을 변의 가운데로 옮깁니다.') === 1, 'moved point');
     check(changes.get('변 위에 있지 않은 연결점을 자동 연결로 바꿉니다.') === 1, 'corner point');
+});
+
+function formatRoute(points: Point[]): string {
+    return points.map((point) => `${point.x},${point.y}`).join(' ');
+}
+
+function shape(line: DiagramLine, nodes: DiagramNode[], index: number, value: number): DiagramLine {
+    const nodeMap = buildNodeMap({ nodes, lines: [] });
+    return { ...line, manualRoute: moveSegment(routeLine(line, nodeMap), index, value, line, nodeMap) };
+}
+
+tests.set('Moved segments keep their place while the boxes move', async () => {
+    const nodes = [box('a', 0, 0), box('b', 200, 200)];
+    const nodeMap = buildNodeMap({ nodes, lines: [] });
+    const route = (line: DiagramLine, at: DiagramNode[] = nodes) => formatRoute(routeLine(line, buildNodeMap({
+        nodes: at, lines: [],
+    })));
+    const fixed = link('ab', 'a', 'bottom', 'b', 'top');
+    const base = routeLine(fixed, nodeMap);
+    check(formatRoute(base) === '60,40 60,120 260,120 260,200', 'automatic ' + formatRoute(base));
+
+    const shaped = shape(fixed, nodes, 1, 150);
+    check(route(shaped) === '60,40 60,150 260,150 260,200', 'moved middle ' + route(shaped));
+    const keptAway = formatRoute(moveSegment(base, 1, 30, fixed, nodeMap));
+    check(keptAway === '60,40 60,50 260,50 260,200', 'kept one grid step from the box ' + keptAway);
+
+    const moved = [nodes[0], { ...nodes[1], x: 300 }];
+    check(route(shaped, moved) === '60,40 60,150 360,150 360,200', 'end followed the box ' + route(shaped, moved));
+    checkRoute(shaped, { nodes: moved, lines: [shaped] }, 'followed box');
+
+    const passed = [nodes[0], { ...nodes[1], y: 140 }];
+    check(route(shaped, passed) === route(fixed, passed), 'automatic while the box passes the segment');
+    check(!serializeDiagram({ nodes: passed, lines: [shaped] }).includes('manualRoute'), 'unused route saved');
+
+    const stub = formatRoute(moveSegment(base, 0, 100, fixed, nodeMap));
+    check(stub === '60,40 60,60 100,60 100,120 260,120 260,200', 'stub at a fixed side ' + stub);
+
+    const auto = link('auto', 'a', undefined, 'b', undefined);
+    const autoBase = routeLine(auto, nodeMap);
+    check(formatRoute(autoBase) === formatRoute(base), 'automatic sides ' + formatRoute(autoBase));
+    const slid = shape(auto, nodes, 0, 100);
+    check(route(slid) === '100,40 100,120 260,120 260,200', 'slid along the side ' + route(slid));
+    const shifted = [{ ...nodes[0], x: -50 }, nodes[1]];
+    check(route(slid, shifted) === '70,40 70,120 260,120 260,200', 'stayed on the side ' + route(slid, shifted));
+    const beyond = formatRoute(moveSegment(autoBase, 0, 150, auto, nodeMap));
+    check(beyond === '60,40 60,60 150,60 150,120 260,120 260,200', 'stub beyond the side ' + beyond);
+
+    const free = { ...createLine({ nodeId: null, x: 0, y: 0 }, { nodeId: null, x: 0, y: 100 }, 'none'), id: 'free' };
+    const freeRoute = moveSegment(routeLine(free, nodeMap), 0, 50, free, nodeMap);
+    check(formatRoute(freeRoute) === '50,0 50,100', 'free line ' + formatRoute(freeRoute));
+    const freeShaped = {
+        ...free, manualRoute: freeRoute, start: { ...free.start, x: 50 }, end: { ...free.end, x: 50 },
+    };
+    check(route(freeShaped) === '50,0 50,100', 'free line route');
+
+    const both = moveItems({ nodes, lines: [shaped] }, ['a', 'b'], [], 10, 20).lines[0];
+    check(formatRoute(both.manualRoute!) === '70,60 70,170 270,170 270,220', 'moved with both boxes');
+    const one = moveItems({ nodes, lines: [shaped] }, ['b'], [], 10, 20).lines[0];
+    check(one.manualRoute === shaped.manualRoute, 'kept when one box moves');
+    const pasted = insertFragment(createEmptyDiagram(), { nodes, lines: [shaped] }, { x: 5, y: 5 }).diagram.lines[0];
+    check(formatRoute(pasted.manualRoute!) === '65,45 65,155 265,155 265,205', 'pasted');
+});
+
+tests.set('Moved segments survive TTD saves and draw.io round trips', async () => {
+    const nodes = [box('a', 0, 0), box('b', 200, 200), box('c', 400, 0)];
+    const lines = [
+        shape(link('ab', 'a', 'bottom', 'b', 'top'), nodes, 0, 100),
+        shape(link('cb', 'c', undefined, 'b', undefined), nodes, 1, 150),
+        link('ac', 'a', 'right', 'c', 'left'),
+    ];
+    const diagram = { nodes, lines };
+    const text = serializeDiagram(diagram);
+    check((text.match(/"manualRoute": true/g) ?? []).length === 2, 'saved routes');
+    const parsed = parseDiagram(text);
+    check(parsed.lines.map((line) => line.manualRoute !== undefined).join() === 'true,true,false', 'read routes');
+    check(serializeDiagram(parsed) === text, 'saved again');
+    await roundTrip(diagram);
+});
+
+tests.set('draw.io waypoints on right angles stay as a shaped route', async () => {
+    const edge = (id: string, points: string) => `<mxCell id="${id}" edge="1" source="a" target="b" parent="1"`
+        + ` style="edgeStyle=orthogonalEdgeStyle;"><mxGeometry relative="1" as="geometry"><Array as="points">`
+        + `${points}</Array></mxGeometry></mxCell>`;
+    const model = await read(`<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="a" vertex="1" parent="1"><mxGeometry width="120" height="40" as="geometry"/></mxCell>
+        <mxCell id="b" vertex="1" parent="1">
+            <mxGeometry x="300" y="200" width="120" height="40" as="geometry"/>
+        </mxCell>
+        ${edge('kept', '<mxPoint x="60" y="100"/><mxPoint x="360" y="100"/>')}
+        ${edge('diagonal', '<mxPoint x="200" y="100"/>')}
+    </root></mxGraphModel>`);
+    const { diagram, changes } = importDrawio(model, false);
+    const [kept, diagonal] = diagram.lines;
+    check(formatRoute(kept.manualRoute ?? []) === '60,40 60,100 360,100 360,200', 'kept route');
+    check(diagonal.manualRoute === undefined, 'diagonal route');
+    check(changes.get('곡선 또는 수동 경로를 편집기의 자동 경로로 변환합니다.') === 1, 'reported diagonal');
 });
 
 tests.set('Page-free TTD samples, fitted size, origin and complete model round trip', async () => {

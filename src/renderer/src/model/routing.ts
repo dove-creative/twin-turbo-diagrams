@@ -1,6 +1,6 @@
-import { LINE_SIDES, TITLE_HEIGHT } from './constants';
+import { GRID_SIZE, LINE_SIDES, TITLE_HEIGHT } from './constants';
 import { containsPoint, containsRect, getBottom, getCenter, getRight } from './geometry';
-import type { DiagramLine, DiagramNode, LineSide, Point, Rect } from './types';
+import type { DiagramLine, DiagramNode, LineEnd, LineSide, Point, Rect } from './types';
 
 // Orthogonal routes for lines. Routes are derived data: they are recomputed whenever nodes move.
 
@@ -8,7 +8,11 @@ import type { DiagramLine, DiagramNode, LineSide, Point, Rect } from './types';
 const DETOUR_MARGIN = 20;
 /** Extra length that one bend is worth when routes are compared. */
 const BEND_COST = 100;
+/** Length of the short segment that keeps a moved end segment leaving its side head-on. */
+const STUB_LENGTH = 20;
 const EPSILON = 0.001;
+
+type Axis = 'x' | 'y';
 
 export const SIDE_DIRECTIONS: Record<LineSide, Point> = {
     top: { x: 0, y: -1 },
@@ -30,6 +34,11 @@ interface Port {
 }
 
 export function routeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, DiagramNode>): Point[] {
+    const manualRoute = getManualRoute(line, nodeMap);
+
+    if (manualRoute !== null)
+        return manualRoute;
+
     const startNode = line.start.nodeId === null ? undefined : nodeMap.get(line.start.nodeId);
     const endNode = line.end.nodeId === null ? undefined : nodeMap.get(line.end.nodeId);
     const startPoint = { x: line.start.x, y: line.start.y };
@@ -80,6 +89,211 @@ export function getSideAnchor(node: DiagramNode, side: LineSide): Point {
         case 'left':
             return { x: node.x, y: getSideAnchorY(node) };
     }
+}
+
+// Routes shaped by the user
+
+/** Route that the user shaped, fitted to the current boxes, or `null` when the line has none or it no longer fits. */
+export function getManualRoute(line: DiagramLine, nodeMap: ReadonlyMap<string, DiagramNode>): Point[] | null {
+    const start = getTerminal(line.start, nodeMap);
+    const end = getTerminal(line.end, nodeMap);
+
+    if (!line.manualRoute || (start.node && start.node === end.node))
+        return null;
+
+    return fitManualRoute(line.manualRoute, start, end);
+}
+
+/**
+ * Moves one segment of a route across its length to `value` and returns the route to keep. A segment next to an end
+ * segment keeps one grid step from the box. An end segment moved away from a fixed side gets a short stub, so the
+ * route still leaves the side head-on, while an automatic end slides along its side and a free end moves along.
+ */
+export function moveSegment(
+    route: Point[],
+    index: number,
+    value: number,
+    line: DiagramLine,
+    nodeMap: ReadonlyMap<string, DiagramNode>,
+): Point[] {
+    const last = route.length - 1;
+    const from = route[index];
+    const to = route[index + 1];
+
+    if (from === undefined || to === undefined)
+        return route;
+
+    const across: Axis = isVertical(from, to) ? 'x' : 'y';
+    const along: Axis = across === 'x' ? 'y' : 'x';
+    const length = Math.abs(to[along] - from[along]);
+
+    if (length < EPSILON)
+        return route;
+
+    const start = getTerminal(line.start, nodeMap);
+    const end = getTerminal(line.end, nodeMap);
+    let low = -Infinity;
+    let high = Infinity;
+
+    // The end segment next to the moved one must keep leaving its box.
+    const keepAway = (endPoint: Point, next: Point): void => {
+        const direction = Math.sign(next[across] - endPoint[across]);
+
+        if (direction > 0)
+            low = Math.max(low, endPoint[across] + GRID_SIZE);
+        else if (direction < 0)
+            high = Math.min(high, endPoint[across] - GRID_SIZE);
+    };
+
+    if (index === 1 && start.node)
+        keepAway(route[0], route[1]);
+
+    if (index + 1 === last - 1 && end.node)
+        keepAway(route[last], route[last - 1]);
+
+    const target = low > high ? (low + high) / 2 : Math.min(high, Math.max(low, value));
+    const moved = (point: Point): Point => ({ ...point, [across]: target });
+    const toward = (point: Point, other: Point): Point => ({
+        ...point,
+        [along]: point[along] + Math.sign(other[along] - point[along]) * Math.min(STUB_LENGTH, length / 2),
+    });
+    const startStub = toward(from, to);
+    const endStub = toward(to, from);
+    const head = index > 0 || slides(start, across, target) ? [moved(from)] : [from, startStub, moved(startStub)];
+    const tail = index + 1 < last || slides(end, across, target) ? [moved(to)] : [moved(endStub), endStub, to];
+
+    return simplifyPath([...route.slice(0, index), ...head, ...tail, ...route.slice(index + 2)]);
+}
+
+function getTerminal(end: LineEnd, nodeMap: ReadonlyMap<string, DiagramNode>): Terminal {
+    return {
+        node: end.nodeId === null ? undefined : nodeMap.get(end.nodeId),
+        side: end.side,
+        point: { x: end.x, y: end.y },
+    };
+}
+
+/** Range of a node's outline that an automatic end segment running across `axis` may attach to. */
+function getAttachRange(node: DiagramNode, axis: Axis): [number, number] {
+    return axis === 'x' ? [node.x, getRight(node)] : getSideBand(node);
+}
+
+/** Whether an end segment can move to `value` and keep its end on the box, or keep it as a free end. */
+function slides({ node, side }: Terminal, axis: Axis, value: number): boolean {
+    if (!node)
+        return true;
+
+    const [min, max] = getAttachRange(node, axis);
+    return !side && value >= min - EPSILON && value <= max + EPSILON;
+}
+
+/**
+ * Fits a route the user shaped to the current boxes. The middle segments keep their place, and each end segment runs
+ * from its end to the next bend: a fixed side keeps its anchor, an automatic end slides along its side, and a free end
+ * stays at its point. A route that would leave a box backwards no longer fits.
+ */
+function fitManualRoute(route: Point[], start: Terminal, end: Terminal): Point[] | null {
+    const path = simplifyPath(route.map((point) => ({ ...point })));
+    const last = path.length - 1;
+
+    if (last < 1 || !isOrthogonal(path))
+        return null;
+
+    // Each end segment keeps one coordinate across its length.
+    const startAcross: Axis = isVertical(path[0], path[1]) ? 'x' : 'y';
+    const endAcross: Axis = isVertical(path[last - 1], path[last]) ? 'x' : 'y';
+    const startValue = getAcrossValue(start, startAcross, path[0]);
+    const endValue = getAcrossValue(end, endAcross, path[last]);
+
+    if (startValue === null || endValue === null || (last === 1 && Math.abs(startValue - endValue) > EPSILON))
+        return null;
+
+    path[0][startAcross] = startValue;
+    path[1][startAcross] = startValue;
+    path[last - 1][endAcross] = endValue;
+    path[last][endAcross] = endValue;
+
+    // A straight route has no bend, so each end looks at the other end instead.
+    const startNext = last === 1 ? getReference(end) : path[1];
+    const endNext = last === 1 ? getReference(start) : path[last - 1];
+    const startPoint = getEndPoint(start, startAcross, path[0], startNext);
+    const endPoint = getEndPoint(end, endAcross, path[last], endNext);
+
+    if (startPoint === null || endPoint === null)
+        return null;
+
+    path[0] = startPoint;
+    path[last] = endPoint;
+
+    if (!leavesHeadOn(start, path[0], path[1]) || !leavesHeadOn(end, path[last], path[last - 1]))
+        return null;
+
+    return simplifyPath(path);
+}
+
+function getAcrossValue({ node, side, point }: Terminal, axis: Axis, current: Point): number | null {
+    if (!node)
+        return point[axis];
+
+    if (side) {
+        const isVerticalSide = side === 'top' || side === 'bottom';
+        return isVerticalSide === (axis === 'x') ? getSideAnchor(node, side)[axis] : null;
+    }
+
+    const [min, max] = getAttachRange(node, axis);
+    return Math.min(max, Math.max(min, current[axis]));
+}
+
+function getReference({ node, side, point }: Terminal): Point {
+    if (!node)
+        return point;
+
+    return side ? getSideAnchor(node, side) : getCenter(node);
+}
+
+/** Position of an end. An automatic end attaches to the side of its box that faces the next point. */
+function getEndPoint({ node, side, point }: Terminal, across: Axis, current: Point, next: Point): Point | null {
+    if (!node)
+        return point;
+
+    if (side)
+        return getSideAnchor(node, side);
+
+    const along: Axis = across === 'x' ? 'y' : 'x';
+    const min = along === 'x' ? node.x : node.y;
+    const max = along === 'x' ? getRight(node) : getBottom(node);
+
+    if (next[along] > max + EPSILON)
+        return { ...current, [along]: max };
+
+    if (next[along] < min - EPSILON)
+        return { ...current, [along]: min };
+
+    return null;
+}
+
+function leavesHeadOn({ node, side }: Terminal, endPoint: Point, next: Point): boolean {
+    if (!node)
+        return true;
+
+    const distance = { x: next.x - endPoint.x, y: next.y - endPoint.y };
+
+    if (!side)
+        return Math.abs(distance.x) + Math.abs(distance.y) > EPSILON;
+
+    const direction = SIDE_DIRECTIONS[side];
+    return distance.x * direction.x + distance.y * direction.y > EPSILON;
+}
+
+function isVertical(from: Point, to: Point): boolean {
+    return Math.abs(from.x - to.x) < EPSILON;
+}
+
+function isOrthogonal(path: Point[]): boolean {
+    return path.every((point, index) => {
+        const previous = path[index - 1];
+        return previous === undefined || isVertical(previous, point) || Math.abs(previous.y - point.y) < EPSILON;
+    });
 }
 
 // Routes with a fixed side

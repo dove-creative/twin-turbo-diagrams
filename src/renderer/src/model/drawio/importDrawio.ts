@@ -1,7 +1,8 @@
 import { FONT_SIZE, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
-import { getSideAnchor, routeLine } from '../routing';
-import type { Diagram, DiagramNode, LineEnd, LineMarker, LineSide, Point } from '../types';
+import { distanceToPolyline, getBottom, getRight } from '../geometry';
+import { getManualRoute, getSideAnchor, routeLine } from '../routing';
+import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, LineSide, Point } from '../types';
 import { getTitleShift, isTitledBox, readCells, readLabel, resolveCells, type Cell, type Report } from './cells';
 import { restoreTtc } from './restoreTtc';
 import { A4, numberAttribute } from './xml';
@@ -96,7 +97,7 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
         const startMarker = marker(style.startArrow ?? 'none', style.startFill, report);
         const endMarker = marker(style.endArrow ?? 'classic', style.endFill, report);
         const size = Number(endMarker === 'none' ? style.startSize ?? style.endSize : style.endSize);
-        const line = {
+        const line: DiagramLine = {
             id: item.id, start, end, startMarker, endMarker, dashed: style.dashed === '1',
             markerSize: Number.isFinite(size) && size > 0 ? size * 10 : 100,
         };
@@ -107,7 +108,13 @@ export function importDrawio(model: Element, recoverTtc: boolean): DrawioImport 
             return Math.abs(route[i].x - x) > 0.01 || Math.abs(route[i].y - y) > 0.01;
         }));
 
-        if (style.curved === '1' || changedPath)
+        const manualRoute = changedPath && style.curved !== '1'
+            ? readManualRoute(style, line, nodes, points.map((point) => readPoint(point, base)))
+            : null;
+
+        if (manualRoute !== null)
+            line.manualRoute = manualRoute;
+        else if (style.curved === '1' || changedPath)
             report('곡선 또는 수동 경로를 편집기의 자동 경로로 변환합니다.');
 
         if (hasCustomStroke(style))
@@ -216,6 +223,55 @@ function readSide(style: Cell['style'], prefix: 'exit' | 'entry', node: DiagramN
         report('변 위의 연결점을 변의 가운데로 옮깁니다.');
 
     return side;
+}
+
+/**
+ * Waypoints that run only horizontally and vertically and leave each box head-on become a route the user shaped.
+ * draw.io draws such a path through its waypoints with or without an orthogonal edge style.
+ */
+function readManualRoute(
+    style: Cell['style'],
+    line: DiagramLine,
+    nodes: ReadonlyMap<string, DiagramNode>,
+    waypoints: Point[],
+): Point[] | null {
+    const getTerminal = (end: LineEnd, prefix: 'exit' | 'entry', next: Point): Point | null => {
+        const node = end.nodeId === null ? undefined : nodes.get(end.nodeId);
+
+        if (!node)
+            return { x: end.x, y: end.y };
+
+        const x = Number(style[`${prefix}X`] ?? NaN);
+        const y = Number(style[`${prefix}Y`] ?? NaN);
+
+        if (Number.isFinite(x) && Number.isFinite(y))
+            return { x: node.x + x * node.width, y: node.y + y * node.height };
+
+        // A floating end meets the outline where a horizontal or vertical segment from the next point does.
+        const isWithinX = next.x >= node.x && next.x <= getRight(node);
+        const isWithinY = next.y >= node.y && next.y <= getBottom(node);
+
+        if (isWithinX && !isWithinY)
+            return { x: next.x, y: next.y > getBottom(node) ? getBottom(node) : node.y };
+
+        if (isWithinY && !isWithinX)
+            return { x: next.x > getRight(node) ? getRight(node) : node.x, y: next.y };
+
+        return null;
+    };
+
+    const start = getTerminal(line.start, 'exit', waypoints[0]);
+    const end = getTerminal(line.end, 'entry', waypoints[waypoints.length - 1]);
+
+    if (start === null || end === null)
+        return null;
+
+    const path = [start, ...waypoints, end];
+    const fitted = getManualRoute({ ...line, manualRoute: path }, nodes);
+    const isSamePath = fitted !== null
+        && path.every((point) => distanceToPolyline(point, fitted) < 0.01)
+        && fitted.every((point) => path.some((other) => Math.hypot(other.x - point.x, other.y - point.y) < 0.01));
+    return isSamePath ? fitted : null;
 }
 
 function readPoint(point: Element, base: Point): Point {

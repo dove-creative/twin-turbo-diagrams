@@ -56,6 +56,11 @@ export interface DiagramLine {
     /** Size of both end markers, in percent of the default size. */
     markerSize: number;
     dashed: boolean;
+    /**
+     * Route from start to end that the user shaped by moving its segments. Its middle segments keep their place
+     * and its end segments follow the attached boxes. Without it, the route is automatic.
+     */
+    manualRoute?: Point[];
 }
 
 /** Optional source paper settings for interchange. They never constrain the canvas. */

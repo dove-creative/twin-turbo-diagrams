@@ -944,6 +944,13 @@ kbd {
   stroke-width: 2;
 }
 
+.overlay-segment-handle {
+  fill: var(--accent);
+  fill-opacity: 0.55;
+  stroke: #ffffff;
+  stroke-width: 1;
+}
+
 .overlay-anchor {
   fill: none;
   stroke: var(--accent);

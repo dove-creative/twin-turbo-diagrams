@@ -36,7 +36,7 @@ import {
     unionRects,
 } from '../model/geometry';
 import { LINE_SIDES } from '../model/constants';
-import { getSideAnchor, routeLine } from '../model/routing';
+import { getSideAnchor, moveSegment, routeLine } from '../model/routing';
 import type { Diagram, DiagramNode, LineEnd, LineMarker, LineSide, Point, Rect } from '../model/types';
 import { isTypingTarget } from '../dom';
 import {
@@ -71,6 +71,8 @@ import {
     getConnectionHandlePoints,
     getDividerX,
     getResizeHandlePoints,
+    getSegmentHandlePoints,
+    getShapedLineId,
     hasResizeHandles,
     RESIZE_CURSORS,
     toScreen,
@@ -88,6 +90,7 @@ export const LINE_DRAG_TYPE = 'application/x-twin-turbo-line';
 const DRAG_THRESHOLD = 3;
 const HANDLE_HIT_DISTANCE = 6;
 const LINE_END_HIT_DISTANCE = 7;
+const SEGMENT_HIT_DISTANCE = 7;
 const CONNECTION_HIT_DISTANCE = 8;
 /** Screen distance within which a dragged line end stays on a side's anchor. */
 const ANCHOR_HIT_DISTANCE = 10;
@@ -148,7 +151,8 @@ type Gesture =
     }
     | { kind: 'divider'; nodeId: string; baseDiagram: Diagram; baseNode: DiagramNode }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
-    | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean };
+    | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean }
+    | { kind: 'segment'; lineId: string; index: number; baseRoute: Point[]; startClient: Point; hasMoved: boolean };
 
 /** Node that a line end attaches to, and the side it stays on, or `null` for an automatic side. */
 interface Attachment {
@@ -159,7 +163,12 @@ interface Attachment {
 type HandleHit =
     | { kind: 'resize'; node: DiagramNode; handle: ResizeHandle }
     | { kind: 'divider'; node: DiagramNode }
-    | { kind: 'line-end'; lineId: string; which: 'start' | 'end' };
+    | { kind: 'line-end'; lineId: string; which: 'start' | 'end' }
+    | { kind: 'segment'; lineId: string; index: number; route: Point[] };
+
+function isVerticalSegment(route: Point[], index: number): boolean {
+    return Math.abs(route[index].x - route[index + 1].x) < 0.001;
+}
 
 export function Canvas() {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -243,6 +252,17 @@ export function Canvas() {
                 if (Math.hypot(endScreen.x - screen.x, endScreen.y - screen.y) <= LINE_END_HIT_DISTANCE)
                     return { kind: 'line-end', lineId, which };
             }
+        }
+
+        const shapedLine = current.lines.find((candidate) => candidate.id === getShapedLineId(selected));
+
+        if (shapedLine !== undefined) {
+            const route = routeLine(shapedLine, currentNodeMap);
+            const hit = getSegmentHandlePoints(route, view)
+                .find(([, point]) => Math.hypot(point.x - screen.x, point.y - screen.y) <= SEGMENT_HIT_DISTANCE);
+
+            if (hit !== undefined)
+                return { kind: 'segment', lineId: shapedLine.id, index: hit[0], route };
         }
 
         return null;
@@ -450,6 +470,19 @@ export function Canvas() {
         if (handleHit?.kind === 'line-end') {
             beginGesture();
             startGesture(event, { kind: 'line-end', lineId: handleHit.lineId, which: handleHit.which, isNew: false });
+            return;
+        }
+
+        if (handleHit?.kind === 'segment') {
+            beginGesture();
+            startGesture(event, {
+                kind: 'segment',
+                lineId: handleHit.lineId,
+                index: handleHit.index,
+                baseRoute: handleHit.route,
+                startClient: { x: event.clientX, y: event.clientY },
+                hasMoved: false,
+            });
             return;
         }
 
@@ -680,13 +713,49 @@ export function Canvas() {
                     end = { nodeId: null, x: point.x, y: point.y };
                 }
 
-                updateGesture(updateLine(state.diagram, line.id, gesture.which === 'end' ? { end } : { start: end }));
+                // A line end that moves gives up the route the user shaped.
+                const patch = gesture.which === 'end' ? { end } : { start: end };
+                updateGesture(updateLine(state.diagram, line.id, { ...patch, manualRoute: undefined }));
                 setOverlay({
                     ...EMPTY_OVERLAY,
                     highlightId: target?.node.id ?? null,
                     showsAnchors: true,
                     anchorSide: target?.side ?? null,
                 });
+                break;
+            }
+
+            case 'segment': {
+                const line = state.diagram.lines.find((candidate) => candidate.id === gesture.lineId);
+
+                if (line === undefined)
+                    return;
+
+                if (!gesture.hasMoved) {
+                    const distance = Math.hypot(
+                        event.clientX - gesture.startClient.x,
+                        event.clientY - gesture.startClient.y,
+                    );
+
+                    if (distance < DRAG_THRESHOLD)
+                        return;
+
+                    gesture.hasMoved = true;
+                }
+
+                // A segment moves across its length in grid steps. Alt moves it freely.
+                const raw = isVerticalSegment(gesture.baseRoute, gesture.index) ? world.x : world.y;
+                const value = event.altKey ? raw : snapToGrid(raw);
+                const route = moveSegment(gesture.baseRoute, gesture.index, value, line, buildNodeMap(state.diagram));
+                const followRoute = (end: LineEnd, point: Point): LineEnd => {
+                    return end.nodeId === null ? { ...end, x: point.x, y: point.y } : end;
+                };
+
+                updateGesture(updateLine(state.diagram, line.id, {
+                    manualRoute: route,
+                    start: followRoute(line.start, route[0]),
+                    end: followRoute(line.end, route[route.length - 1]),
+                }));
                 break;
             }
         }
@@ -735,7 +804,8 @@ export function Canvas() {
             }
 
             case 'resize':
-            case 'divider': {
+            case 'divider':
+            case 'segment': {
                 endGesture();
                 return;
             }
@@ -849,6 +919,9 @@ export function Canvas() {
 
         if (handleHit?.kind === 'divider')
             return 'col-resize';
+
+        if (handleHit?.kind === 'segment')
+            return isVerticalSegment(handleHit.route, handleHit.index) ? 'ew-resize' : 'ns-resize';
 
         if (handleHit?.kind === 'line-end' || hitTestConnectionHandle(state, screen) !== null)
             return 'crosshair';

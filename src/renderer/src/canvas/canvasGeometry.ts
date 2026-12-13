@@ -10,6 +10,8 @@ export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 /** Screen distance, in pixels, from a node side to its connection handle. */
 export const CONNECTION_HANDLE_OFFSET = 16;
+/** Shortest segment on screen that gets a handle, so that the handle stays clear of the line ends. */
+const MIN_SEGMENT_HANDLE_LENGTH = 24;
 
 export const RESIZE_CURSORS: Record<ResizeHandle, string> = {
     nw: 'nwse-resize',
@@ -24,6 +26,26 @@ export const RESIZE_CURSORS: Record<ResizeHandle, string> = {
 
 export function toScreen(point: Point, viewport: Viewport): Point {
     return { x: point.x * viewport.zoom + viewport.x, y: point.y * viewport.zoom + viewport.y };
+}
+
+/** Screen positions of the handles in the middle of each segment of a route, with the index of the segment. */
+export function getSegmentHandlePoints(route: Point[], viewport: Viewport): [number, Point][] {
+    const handles: [number, Point][] = [];
+
+    for (let index = 1; index < route.length; index++) {
+        const from = toScreen(route[index - 1], viewport);
+        const to = toScreen(route[index], viewport);
+
+        if (Math.hypot(to.x - from.x, to.y - from.y) >= MIN_SEGMENT_HANDLE_LENGTH)
+            handles.push([index - 1, { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }]);
+    }
+
+    return handles;
+}
+
+/** Line whose segments can be moved: the only selected item. */
+export function getShapedLineId(selection: Selection): string | null {
+    return selection.lineIds.length === 1 && selection.nodeIds.length === 0 ? selection.lineIds[0] : null;
 }
 
 export function toScreenRect(rect: Rect, viewport: Viewport): Rect {

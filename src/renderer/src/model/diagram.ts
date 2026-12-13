@@ -215,13 +215,30 @@ export function moveItems(diagram: Diagram, nodeIds: string[], lineIds: string[]
         return end.nodeId === null ? { ...end, x: end.x + dx, y: end.y + dy } : end;
     };
 
+    // A shaped route moves along only when both of its ends move.
+    const moveRoute = (line: DiagramLine): Partial<DiagramLine> => {
+        const isMoved = (end: DiagramLine['start']) => {
+            return end.nodeId === null ? movedLineIds.has(line.id) : movedNodeIds.has(end.nodeId);
+        };
+
+        if (!line.manualRoute || !isMoved(line.start) || !isMoved(line.end))
+            return {};
+
+        return { manualRoute: line.manualRoute.map((point) => ({ x: point.x + dx, y: point.y + dy })) };
+    };
+
     return {
         ...diagram,
         nodes: diagram.nodes.map((node) => {
             return movedNodeIds.has(node.id) ? { ...node, x: node.x + dx, y: node.y + dy } : node;
         }),
         lines: diagram.lines.map((line) => {
-            return movedLineIds.has(line.id) ? { ...line, start: moveEnd(line.start), end: moveEnd(line.end) } : line;
+            const route = moveRoute(line);
+
+            if (!movedLineIds.has(line.id))
+                return route.manualRoute ? { ...line, ...route } : line;
+
+            return { ...line, ...route, start: moveEnd(line.start), end: moveEnd(line.end) };
         }),
     };
 }
@@ -332,6 +349,9 @@ export function insertFragment(diagram: Diagram, fragment: DiagramFragment, offs
         id: createId(),
         start: remapEnd(line.start),
         end: remapEnd(line.end),
+        ...(line.manualRoute
+            ? { manualRoute: line.manualRoute.map((point) => ({ x: point.x + offset.x, y: point.y + offset.y })) }
+            : {}),
     }));
 
     const nodeIdSet = new Set(nodes.map((node) => node.id));

@@ -1,6 +1,6 @@
 import { DEFAULT_MARKER_SIZE, DEFAULT_NODE_FILLS, LINE_MARKERS, LINE_SIDES, TRANSPARENT_FILL } from './constants';
 import { buildChildrenMap, buildNodeMap } from './diagram';
-import { routeLine } from './routing';
+import { getManualRoute, routeLine } from './routing';
 import type { Diagram, DiagramLine, DiagramNode, LineEnd, LineMarker, LineSide, NodeType } from './types';
 
 // Saved file format. It is written for people and agents to read, so containment is a nested tree,
@@ -38,6 +38,8 @@ interface FileLine {
     endMarker: LineMarker;
     markerSize?: number;
     dashed?: true;
+    /** The points are a route the user shaped, and they are kept instead of an automatic route. */
+    manualRoute?: true;
     points: [number, number][];
 }
 
@@ -107,6 +109,7 @@ export function serializeDiagram(diagram: Diagram): string {
         endMarker: line.endMarker,
         ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
         ...(line.dashed ? { dashed: true as const } : {}),
+        ...(getManualRoute(line, nodeMap) === null ? {} : { manualRoute: true as const }),
         points: routeLine(line, nodeMap).map((point): [number, number] => [round(point.x), round(point.y)]),
     });
 
@@ -200,7 +203,7 @@ export function parseDiagram(text: string): Diagram {
             return end;
         };
 
-        lines.push({
+        const line: DiagramLine = {
             id: value.id,
             start: readEnd(value.from, value.fromSide, first),
             end: readEnd(value.to, value.toSide, last),
@@ -209,7 +212,12 @@ export function parseDiagram(text: string): Diagram {
             endMarker: readMarker(value.endMarker, value.arrowhead === false ? 'none' : 'arrow'),
             markerSize: readMarkerSize(value.markerSize),
             dashed: value.dashed === true,
-        });
+        };
+
+        if (value.manualRoute === true && points.length >= 2)
+            line.manualRoute = points.map(([x, y]) => ({ x, y }));
+
+        lines.push(line);
     }
 
     const diagram: Diagram = { nodes, lines };

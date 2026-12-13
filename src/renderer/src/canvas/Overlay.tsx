@@ -6,6 +6,8 @@ import {
     getConnectionHandlePoints,
     getDividerX,
     getResizeHandlePoints,
+    getSegmentHandlePoints,
+    getShapedLineId,
     hasResizeHandles,
     toScreen,
     toScreenRect,
@@ -48,6 +50,10 @@ export function Overlay(props: OverlayProps) {
     const singleNode = selectedNodes.length === 1 && selection.lineIds.length === 0 ? selectedNodes[0] : null;
     const highlighted = overlay.highlightId === null ? null : nodeMap.get(overlay.highlightId) ?? null;
     const resizeHandles = singleNode !== null && singleNode.type !== 'text' ? getResizeHandlePoints(singleNode) : [];
+    const shapedLineId = getShapedLineId(selection);
+    const segmentHandles = shapedLineId === null
+        ? []
+        : getSegmentHandlePoints(routes.get(shapedLineId) ?? [], viewport);
 
     const showsHoverAnchors = props.showConnectionHandles && hoveredNode !== null
         && !hasResizeHandles(hoveredNode, selection);
@@ -100,6 +106,10 @@ export function Overlay(props: OverlayProps) {
                     </g>
                 );
             })}
+
+            {segmentHandles.map(([index, point]) => (
+                <circle key={`segment-${index}`} className="overlay-segment-handle" cx={point.x} cy={point.y} r={4} />
+            ))}
 
             {resizeHandles.map(([handle, point]) => {
                 const screen = toScreen(point, viewport);

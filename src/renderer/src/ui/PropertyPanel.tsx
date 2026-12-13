@@ -234,6 +234,20 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                     점선
                 </label>
             </section>
+            <section className="panel-section">
+                <h3 className="panel-section-title">경로</h3>
+                <p className="hint">선을 선택하고 선분 가운데의 점을 끌면 경로를 격자 단위로 옮깁니다.</p>
+                <div className="button-row">
+                    <button
+                        type="button"
+                        className="button"
+                        disabled={!lines.some((line) => line.manualRoute)}
+                        onClick={() => updateLineProperties(lineIds, { manualRoute: undefined })}
+                    >
+                        자동 경로로 되돌리기
+                    </button>
+                </div>
+            </section>
         </>
     );
 }
