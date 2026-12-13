@@ -597,8 +597,80 @@ kbd {
   font-weight: 700;
 }
 
+.button.style-italic {
+  font-style: italic;
+}
+
 .button.style-underline {
   text-decoration: underline;
+}
+
+.button.icon-only {
+  padding: 5px 7px;
+}
+
+.toggle-row.align-row {
+  margin-top: 6px;
+}
+
+.toggle-row .group-start {
+  margin-left: 8px;
+}
+
+.select-row.spacing-row {
+  margin-top: 8px;
+}
+
+.select-row + .field-label {
+  margin-top: 10px;
+}
+
+.fill-swatch.text-color-swatch {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* A section header that folds the section. */
+.section-toggle {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.section-toggle .field-label {
+  margin: 0;
+  cursor: pointer;
+}
+
+.section-toggle svg {
+  flex: none;
+  transition: transform 0.15s;
+}
+
+.section-toggle.is-open svg {
+  transform: rotate(90deg);
+}
+
+.section-toggle.is-open {
+  margin-bottom: 6px;
+}
+
+.section-summary {
+  overflow: hidden;
+  min-width: 0;
+  margin-left: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .checkbox-row {
@@ -874,7 +946,7 @@ kbd {
 }
 
 .node-label {
-  max-width: 100%;
+  width: 100%;
   max-height: 100%;
   overflow: hidden;
   white-space: pre-wrap;
@@ -882,11 +954,31 @@ kbd {
   overflow-wrap: anywhere;
 }
 
-.node-label.is-bold {
+.node-label.align-left {
+  text-align: left;
+}
+
+.node-label.align-right {
+  text-align: right;
+}
+
+.node-label.valign-top {
+  align-self: flex-start;
+}
+
+.node-label.valign-bottom {
+  align-self: flex-end;
+}
+
+.node-label .is-bold {
   font-weight: 700;
 }
 
-.node-label.is-underlined {
+.node-label .is-italic {
+  font-style: italic;
+}
+
+.node-label .is-underlined {
   text-decoration: underline;
 }
 
@@ -984,23 +1076,36 @@ kbd {
 
 /* Inline text editor */
 
+/* A box centers its text vertically; a text node grows with its text. */
 .text-editor {
   position: absolute;
   z-index: 5;
+  display: flex;
+  align-items: center;
   margin: 0;
   overflow: hidden;
   border: 1.5px solid var(--accent);
   border-radius: 2px;
-  outline: none;
   background: #ffffff;
   color: var(--ink);
   font-family: var(--font);
-  text-align: center;
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-  resize: none;
+  cursor: text;
+}
+
+.text-editor-content {
+  width: 100%;
+  max-height: 100%;
+  overflow: hidden auto;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .text-editor.is-text {
-  field-sizing: content;
+  display: block;
+}
+
+.text-editor.is-text .text-editor-content {
   white-space: pre;
 }

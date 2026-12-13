@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { isTypingTarget } from './dom';
 import { GRID_SIZE } from './model/constants';
 import {
+    addTextAtPointer,
     cancelLinkPick,
     clearSelection,
     closeHelp,
@@ -15,6 +16,7 @@ import {
     nudgeSelection,
     openHelp,
     PALETTE_ITEMS,
+    PALETTE_KEYS,
     pasteClipboard,
     redo,
     resetZoom,
@@ -122,6 +124,9 @@ function runModifierShortcut(event: KeyboardEvent): boolean {
         case 'KeyB':
             toggleStyle('bold');
             return true;
+        case 'KeyI':
+            toggleStyle('italic');
+            return true;
         case 'KeyU':
             toggleStyle('underline');
             return true;
@@ -195,7 +200,7 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
 
     // Number keys add shape panel items under the pointer.
     const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
-    const item = digit === null ? undefined : PALETTE_ITEMS[Number(digit[1]) - 1];
+    const item = digit === null ? undefined : PALETTE_ITEMS.find((candidate) => PALETTE_KEYS[candidate] === digit[1]);
 
     if (item !== undefined) {
         insertPaletteItem(item, getPointerOrViewportCenter());
@@ -214,6 +219,9 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
             return true;
         case 'KeyL':
             setTool('line');
+            return true;
+        case 'KeyT':
+            addTextAtPointer();
             return true;
         default:
             return false;

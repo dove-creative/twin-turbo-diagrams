@@ -44,13 +44,27 @@ import {
     removeGridLines,
     splitGridCells,
     updateCells,
+    type CellPatch,
     type GridAxis,
 } from '../model/gridEditing';
+import { hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
 import { measureTextNode } from '../model/textMeasure';
-import type { CellRef, Diagram, DiagramLine, DiagramNode, NodeType, Point } from '../model/types';
+import type {
+    CellRef,
+    Diagram,
+    DiagramLine,
+    DiagramNode,
+    GridCell,
+    NodeType,
+    Point,
+    TextAlign,
+    TextRun,
+    TextStyle,
+    VerticalAlign,
+} from '../model/types';
 
 export type Tool = 'select' | 'hand' | 'arrow' | 'line';
-export type ToggleStyle = 'bold' | 'underline' | 'dashed';
+export type ToggleStyle = TextStyleName | 'dashed';
 export type HelpTopic = 'usage' | 'shortcuts';
 
 /** Problem with keeping the editor and its file in step, shown above the canvas. */
@@ -67,6 +81,9 @@ export type NodeItem = Exclude<PaletteItem, 'line'>;
 
 /** Shape panel items in order. The number keys from 1 add them. */
 export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'text', 'line'];
+
+/** Keys that add shape panel items under the pointer. `T` starts a text with its editor open. */
+export const PALETTE_KEYS: Record<PaletteItem, string> = { box: '1', 'titled-box': '2', text: 'T', line: '4' };
 
 /** Cells selected inside a box, from the first clicked cell to the last. */
 export interface CellSelection {
@@ -108,6 +125,8 @@ export interface EditorState {
     editingCell: CellRef | null;
     /** Text node created for immediate editing. It disappears if the edit ends empty. */
     pendingTextNodeId: string | null;
+    /** Styles of the text selected in the open text editor, which its style changes apply to. */
+    textEditorStyle: TextStyle | null;
     /** Node whose link is being set by clicking another node. */
     linkPickSourceId: string | null;
     isShapePanelOpen: boolean;
@@ -137,6 +156,7 @@ export const useEditorStore = create<EditorState>(() => ({
     editingNodeId: null,
     editingCell: null,
     pendingTextNodeId: null,
+    textEditorStyle: null,
     linkPickSourceId: null,
     // The shape panel starts collapsed. The top bar button and the number keys still reach its shapes.
     isShapePanelOpen: false,
@@ -452,7 +472,7 @@ export function focusNode(nodeId: string): void {
 export function insertNode(item: NodeItem, center: Point, parentId: string | null): string {
     const { diagram } = getState();
     const size = item === 'text'
-        ? measureTextNode(DEFAULT_NODE_TEXTS.text, false)
+        ? measureTextNode(createSingleCell('text', DEFAULT_NODE_TEXTS.text)[0])
         : item === 'titled-box' ? DEFAULT_TITLED_BOX_SIZE : DEFAULT_NODE_SIZES[item];
     let position = snapPointToGrid({ x: center.x - size.width / 2, y: center.y - size.height / 2 });
 
@@ -472,7 +492,6 @@ export function insertNode(item: NodeItem, center: Point, parentId: string | nul
     return node.id;
 }
 
-/** Adds an empty text node and opens its editor. The node and its text become one history step. */
 /** Adds a shape panel item centered on a point. A node goes into the topmost container at that point. */
 export function insertPaletteItem(item: PaletteItem, center: Point): void {
     if (item === 'line') {
@@ -484,24 +503,31 @@ export function insertPaletteItem(item: PaletteItem, center: Point): void {
     insertNode(item, center, container?.id ?? null);
 }
 
+/** Adds an empty text node and opens its editor. The node and its text become one history step. */
 export function createTextAndEdit(point: Point, parentId: string | null): void {
     const { diagram } = getState();
-    const size = measureTextNode('', false);
+    const cells = createSingleCell('text', '');
+    const size = measureTextNode(cells[0]);
     const position = { x: snapToGrid(point.x), y: snapToGrid(point.y - size.height / 2) };
-    const node: DiagramNode = {
-        ...createNode('text', position, parentId),
-        cells: createSingleCell('text', ''),
-        ...size,
-    };
+    const node: DiagramNode = { ...createNode('text', position, parentId), cells, ...size };
+    const added = addNodes(diagram, [node]);
 
     beginGesture();
-    updateGesture(addNodes(diagram, [node]));
+    // A text inside a box settles into the cell under it.
+    updateGesture(parentId === null ? added : settleIntoContainers(added, [node.id]));
     setState({
         selection: { nodeIds: [node.id], lineIds: [] },
         editingNodeId: node.id,
         editingCell: { row: 0, column: 0 },
         pendingTextNodeId: node.id,
     });
+}
+
+/** Adds an empty text at the pointer, inside the box under it, and opens its editor. */
+export function addTextAtPointer(): void {
+    const point = getPointerOrViewportCenter();
+    const container = findTopmostNodeAt(getState().diagram, point, { containersOnly: true });
+    createTextAndEdit(point, container?.id ?? null);
 }
 
 /**
@@ -525,8 +551,10 @@ export function startEditing(nodeId: string, cell?: CellRef): void {
     });
 }
 
-export function commitNodeText(nodeId: string, cellRef: CellRef, text: string): void {
+/** Applies the styled text of the text editor to its cell and closes the editor. */
+export function commitNodeText(nodeId: string, cellRef: CellRef, runs: TextRun[]): void {
     const { diagram, pendingTextNodeId } = getState();
+    const text = runs.map((run) => run.text).join('');
     const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
     const isPending = pendingTextNodeId === nodeId;
     setState({ editingNodeId: null, editingCell: null, pendingTextNodeId: null });
@@ -554,12 +582,9 @@ export function commitNodeText(nodeId: string, cellRef: CellRef, text: string): 
         return;
 
     const cell = node.cells[index];
-    const cells = node.cells.map((candidate, candidateIndex) => {
-        return candidateIndex === index ? { ...cell, text } : candidate;
-    });
-    const patch: Partial<DiagramNode> = node.type === 'text'
-        ? { cells, ...measureTextNode(text, cell.bold) }
-        : { cells };
+    const edited = withTextRuns(cell, runs);
+    const cells = node.cells.map((candidate, candidateIndex) => (candidateIndex === index ? edited : candidate));
+    const patch: Partial<DiagramNode> = node.type === 'text' ? { cells, ...measureTextNode(edited) } : { cells };
 
     // Longer text widens a text node, which its container must still hold.
     const next = growParentsOf(updateNode(diagram, nodeId, patch), [nodeId], diagram);
@@ -570,8 +595,31 @@ export function commitNodeText(nodeId: string, cellRef: CellRef, text: string): 
         return;
     }
 
-    if (text !== cell.text)
+    if (!hasSameText(edited, cell))
         commitDiagram(next);
+}
+
+/** The open text editor, which applies text styles to its selected text. */
+export interface TextEditorHandle {
+    applyStyle(style: TextStyleName, isEnabled: boolean): void;
+    applyColor(color: string): void;
+}
+
+let activeTextEditor: TextEditorHandle | null = null;
+
+/** Connects the open text editor to the style commands, or disconnects it with `null`. */
+export function connectTextEditor(handle: TextEditorHandle | null): void {
+    activeTextEditor = handle;
+
+    if (handle === null)
+        setState({ textEditorStyle: null });
+}
+
+export function setTextEditorStyle(style: TextStyle): void {
+    const current = getState().textEditorStyle;
+
+    if (current === null || !hasSameStyle(current, style))
+        setState({ textEditorStyle: style });
 }
 
 export function updateNodeProperties(nodeId: string, patch: Partial<DiagramNode>): void {
@@ -668,39 +716,61 @@ export function removesEveryLine(node: DiagramNode, range: CellRange, axis: Grid
 
 /**
  * Turns a style on or off for the selection. Each style applies to the selected cells, or to every cell of the
- * selected nodes. A dashed outline also applies to the selected lines.
+ * selected nodes. A dashed outline also applies to the selected lines. While the text editor is open, a text style
+ * applies to its selected text instead.
  */
 export function setStyle(style: ToggleStyle, isEnabled: boolean): void {
-    const { diagram, selection } = getState();
-    const range = getSelectedCells(diagram, selection)?.range;
-    let next = updateCells(diagram, selection.nodeIds, { [style]: isEnabled }, range);
-
-    if (style === 'dashed') {
-        next = updateLines(next, selection.lineIds, { dashed: isEnabled });
-    } else {
-        // Bold text is wider, so a text node grows with it.
-        next = {
-            ...next,
-            nodes: next.nodes.map((node) => {
-                return node.type === 'text' && selection.nodeIds.includes(node.id)
-                    ? { ...node, ...measureTextNode(node.cells[0].text, node.cells[0].bold) }
-                    : node;
-            }),
-        };
+    if (style !== 'dashed' && activeTextEditor !== null) {
+        activeTextEditor.applyStyle(style, isEnabled);
+        return;
     }
 
+    if (style !== 'dashed') {
+        updateSelectedCells({ [style]: isEnabled });
+        return;
+    }
+
+    const { diagram, selection } = getState();
+    const range = getSelectedCells(diagram, selection)?.range;
+    const next = updateCells(diagram, selection.nodeIds, { dashed: isEnabled }, range);
+    commitDiagram(updateLines(next, selection.lineIds, { dashed: isEnabled }));
+}
+
+/** The selected cells changed, or every cell of the selected nodes. A text node fits its changed text. */
+function changeSelectedCells(diagram: Diagram, selection: Selection, patch: CellPatch): Diagram {
+    const range = getSelectedCells(diagram, selection)?.range;
+    const next = updateCells(diagram, selection.nodeIds, patch, range);
+    const fitted = {
+        ...next,
+        nodes: next.nodes.map((node) => {
+            return node.type === 'text' && selection.nodeIds.includes(node.id)
+                ? { ...node, ...measureTextNode(node.cells[0]) }
+                : node;
+        }),
+    };
+
     // Containers of text nodes may need to grow.
-    commitDiagram(growParentsOf(next, selection.nodeIds, diagram));
+    return growParentsOf(fitted, selection.nodeIds, diagram);
+}
+
+function updateSelectedCells(patch: CellPatch): void {
+    const { diagram, selection } = getState();
+    commitDiagram(changeSelectedCells(diagram, selection, patch));
+}
+
+/** The selected cells, or every cell of the selected nodes. */
+export function getTargetCells(diagram: Diagram, selection: Selection): GridCell[] {
+    const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id));
+    const range = getSelectedCells(diagram, selection)?.range;
+    return nodes.flatMap((node) => {
+        const indexes = range === undefined ? [...node.cells.keys()] : getCellIndexesInRange(node, range);
+        return indexes.map((index) => node.cells[index]);
+    });
 }
 
 /** Values of a style across the selected cells, or every cell of the selected nodes, and the selected lines. */
 export function getStyleValues(diagram: Diagram, selection: Selection, style: ToggleStyle): boolean[] {
-    const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id));
-    const range = getSelectedCells(diagram, selection)?.range;
-    const values = nodes.flatMap((node) => {
-        const indexes = range === undefined ? [...node.cells.keys()] : getCellIndexesInRange(node, range);
-        return indexes.map((index) => node.cells[index][style]);
-    });
+    const values = getTargetCells(diagram, selection).map((cell) => cell[style]);
 
     if (style === 'dashed')
         values.push(...diagram.lines.filter((line) => selection.lineIds.includes(line.id)).map((line) => line.dashed));
@@ -709,11 +779,58 @@ export function getStyleValues(diagram: Diagram, selection: Selection, style: To
 }
 
 export function toggleStyle(style: ToggleStyle): void {
-    const { diagram, selection } = getState();
+    const { diagram, selection, textEditorStyle } = getState();
+
+    if (style !== 'dashed' && activeTextEditor !== null && textEditorStyle !== null) {
+        setStyle(style, !textEditorStyle[style]);
+        return;
+    }
+
     const values = getStyleValues(diagram, selection, style);
 
     if (values.length > 0)
         setStyle(style, !values.every(Boolean));
+}
+
+/** Aligns the text of the selected cells, or of every cell of the selected nodes. */
+export function setTextAlign(align: TextAlign): void {
+    updateSelectedCells({ align });
+}
+
+export function setVerticalAlign(verticalAlign: VerticalAlign): void {
+    updateSelectedCells({ verticalAlign });
+}
+
+/** Sets the line height of the selected cells in percent of the default line height. */
+export function setLineSpacing(lineSpacing: number): void {
+    updateSelectedCells({ lineSpacing });
+}
+
+/**
+ * Colors the text of the selected cells, or of every cell of the selected nodes. While the text editor is open, the
+ * color applies to its selected text instead.
+ */
+export function setTextColor(color: string): void {
+    if (activeTextEditor !== null) {
+        activeTextEditor.applyColor(color);
+        return;
+    }
+
+    updateSelectedCells({ color });
+}
+
+/** Shows a text color while a color picker is open. The picker's first change starts one history step. */
+export function previewTextColor(color: string): void {
+    if (activeTextEditor !== null) {
+        activeTextEditor.applyColor(color);
+        return;
+    }
+
+    if (getState().gestureBase === null)
+        beginGesture();
+
+    const { diagram, selection } = getState();
+    updateGesture(changeSelectedCells(diagram, selection, { color }));
 }
 
 // Lines

@@ -5,6 +5,7 @@ import {
     insertLine,
     insertNode,
     PALETTE_ITEMS,
+    PALETTE_KEYS,
     toggleShapePanel,
     type PaletteItem,
 } from '../store/editorStore';
@@ -36,9 +37,9 @@ export function ShapePanel() {
             </div>
             <div className="panel-body">
                 <div className="shape-grid">
-                    {PALETTE_ITEMS.map((item, index) => {
+                    {PALETTE_ITEMS.map((item) => {
                         const { label, description } = SHAPE_TEXTS[item];
-                        const key = String(index + 1);
+                        const key = PALETTE_KEYS[item];
 
                         return (
                             <button

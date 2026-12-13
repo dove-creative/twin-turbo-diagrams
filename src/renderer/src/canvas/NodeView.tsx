@@ -1,7 +1,8 @@
-import { memo, type CSSProperties } from 'react';
+import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
-import { TRANSPARENT_FILL } from '../model/constants';
+import { FONT_SIZE, LINE_HEIGHT, TRANSPARENT_FILL } from '../model/constants';
 import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
+import { DEFAULT_TEXT_COLOR, getTextRuns } from '../model/richText';
 import type { CellRef, DiagramNode, GridCell } from '../model/types';
 import { LinkIcon, MemoIcon } from '../ui/icons';
 
@@ -15,17 +16,51 @@ function toCssColor(fill: string): string {
     return fill === TRANSPARENT_FILL ? 'transparent' : fill;
 }
 
+/**
+ * Lines of text that would overflow their cell come closer together, down to the font size, so that as much of the
+ * text as possible stays in view. The file keeps the line spacing that the user chose.
+ */
+function fitLineHeight(label: HTMLElement, lineHeight: number): void {
+    label.style.lineHeight = `${lineHeight}px`;
+    const container = label.parentElement;
+
+    if (container === null)
+        return;
+
+    const style = getComputedStyle(container);
+    const available = container.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const lineCount = Math.round(label.scrollHeight / lineHeight);
+
+    if (lineCount > 0 && lineCount * lineHeight > available + 0.5)
+        label.style.lineHeight = `${Math.max(FONT_SIZE, available / lineCount)}px`;
+}
+
 function CellLabel({ cell, isEditing }: { cell: GridCell; isEditing: boolean }) {
+    const labelRef = useRef<HTMLSpanElement>(null);
+
+    // Every change of the text or of the cell's size may change how the lines fit.
+    useLayoutEffect(() => fitLineHeight(labelRef.current!, LINE_HEIGHT * cell.lineSpacing / 100));
+
     return (
         <span
+            ref={labelRef}
             className={joinClassNames(
                 'node-label',
-                cell.bold && 'is-bold',
-                cell.underline && 'is-underlined',
+                `align-${cell.align}`,
+                `valign-${cell.verticalAlign}`,
                 isEditing && 'is-hidden',
             )}
         >
-            {cell.text}
+            {getTextRuns(cell).map((run, index) => (
+                <span
+                    key={index}
+                    className={joinClassNames(run.bold && 'is-bold', run.italic && 'is-italic',
+                        run.underline && 'is-underlined') || undefined}
+                    style={run.color === DEFAULT_TEXT_COLOR ? undefined : { color: run.color }}
+                >
+                    {run.text}
+                </span>
+            ))}
         </span>
     );
 }

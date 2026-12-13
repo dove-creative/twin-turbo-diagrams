@@ -1,5 +1,14 @@
 import { TITLE_HEIGHT } from '../constants';
-import type { Point } from '../types';
+import { normalizeColor, readHtmlRuns } from '../htmlText';
+import {
+    DEFAULT_LINE_SPACING,
+    DEFAULT_TEXT_COLOR,
+    joinTextRuns,
+    TEXT_ALIGNS,
+    VERTICAL_ALIGNS,
+    type StyledText,
+} from '../richText';
+import type { GridCell, Point, TextAlign, TextRun, TextStyle, VerticalAlign } from '../types';
 import { numberAttribute } from './xml';
 
 /** Header height of draw.io's default swimlane style, used when a style does not set `startSize`. */
@@ -148,12 +157,31 @@ export function getStartSize({ style }: Cell): number {
     return Number.isFinite(size) ? Math.max(0, size) : DEFAULT_START_SIZE;
 }
 
-/** Read text from inert template content. Never insert the source HTML into the editor. */
-export function readLabel({ label, style }: Cell, report: Report) {
+export type Label = StyledText & Pick<GridCell, 'align' | 'verticalAlign' | 'lineSpacing'>;
+
+/**
+ * Styled text and layout of a label. HTML is read from inert template content and never inserted into the editor.
+ * `fontStyle` and `fontColor` give the styles of the whole label, and the tags of an HTML label change them. draw.io
+ * centers a label without an alignment. Line spacing has no draw.io style, so an exported copy keeps it aside.
+ */
+export function readLabel({ label, style, data }: Cell, report: Report): Label {
     const flags = Number(style.fontStyle);
-    let bold = (flags & 1) !== 0;
-    let underline = (flags & 4) !== 0;
-    let text = label;
+    const fontColor = style.fontColor === undefined || ['default', 'none'].includes(style.fontColor)
+        ? null
+        : normalizeColor(style.fontColor);
+    const base: TextStyle = {
+        bold: (flags & 1) !== 0,
+        italic: (flags & 2) !== 0,
+        underline: (flags & 4) !== 0,
+        color: fontColor ?? DEFAULT_TEXT_COLOR,
+    };
+    const align = TEXT_ALIGNS.includes(style.align as TextAlign) ? style.align as TextAlign : 'center';
+    const verticalAlign = VERTICAL_ALIGNS.includes(style.verticalAlign as VerticalAlign)
+        ? style.verticalAlign as VerticalAlign
+        : 'middle';
+    const spacing = Number(data.getAttribute('ttdLineSpacing'));
+    const lineSpacing = Number.isFinite(spacing) && spacing > 0 ? spacing : DEFAULT_LINE_SPACING;
+    let runs: TextRun[] = [{ text: label, ...base }];
 
     if (style.html === '1' && label) {
         const template = document.createElement('template');
@@ -168,49 +196,8 @@ export function readLabel({ label, style }: Cell, report: Report) {
         for (const item of embedded)
             item.remove();
 
-        const runs: { bold: boolean; underline: boolean }[] = [];
-        const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-
-        while (walker.nextNode()) {
-            if (!walker.currentNode.textContent?.trim())
-                continue;
-
-            let weight: boolean | undefined;
-            let underlined = underline;
-
-            for (let parent = walker.currentNode.parentElement; parent; parent = parent.parentElement) {
-                const fontWeight = parent.style.fontWeight;
-
-                if (fontWeight)
-                    weight ??= fontWeight === 'bold' || Number(fontWeight) >= 600;
-
-                if (parent.matches('b,strong'))
-                    weight ??= true;
-
-                underlined ||= parent.tagName === 'U' || parent.style.textDecoration.includes('underline');
-            }
-
-            runs.push({ bold: weight ?? bold, underline: underlined });
-        }
-
-        if (runs.length) {
-            bold = runs.every((run) => run.bold);
-            underline = runs.every((run) => run.underline);
-
-            if (runs.some((run) => run.bold !== bold || run.underline !== underline))
-                report('일부 글자에만 적용된 서식을 생략합니다.');
-        }
-
-        for (const br of content.querySelectorAll('br'))
-            br.replaceWith('\n');
-
-        for (const block of content.querySelectorAll('div,p,li')) {
-            if (block.previousSibling && !block.previousSibling.textContent?.endsWith('\n'))
-                block.before('\n');
-        }
-
-        text = content.textContent.replaceAll('\u00a0', ' ');
+        runs = readHtmlRuns(content, base);
     }
 
-    return { text, bold, underline };
+    return { ...joinTextRuns(runs, base), align, verticalAlign, lineSpacing };
 }

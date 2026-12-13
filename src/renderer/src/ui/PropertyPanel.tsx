@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { getMarkerInset, MarkerShape } from '../canvas/lineMarkers';
 import { joinClassNames } from '../dom';
 import {
@@ -7,6 +7,7 @@ import {
     LINE_MARKERS,
     MARKER_SIZES,
     NODE_TYPE_LABELS,
+    TEXT_COLOR_SWATCHES,
     TRANSPARENT_FILL,
 } from '../model/constants';
 import { updateNode } from '../model/diagram';
@@ -18,31 +19,48 @@ import {
     hasGrid,
     type CellRange,
 } from '../model/grid';
-import type { DiagramLine, DiagramNode, LineMarker } from '../model/types';
+import { DEFAULT_TEXT_COLOR, getTextRuns, LINE_SPACINGS, type TextStyleName } from '../model/richText';
+import type { DiagramLine, DiagramNode, LineMarker, TextAlign, VerticalAlign } from '../model/types';
 import {
     addGridLine,
     beginGesture,
     endGesture,
     getSelectedCells,
     getStyleValues,
+    getTargetCells,
     hasMergedCells,
     mergeSelectedCells,
     openNodeLink,
     previewNodeFill,
+    previewTextColor,
     removeSelectedGridLines,
     removesEveryLine,
     setNodeFill,
     setStyle,
+    setLineSpacing,
+    setTextAlign,
+    setTextColor,
+    setVerticalAlign,
     splitSelectedCells,
     startLinkPick,
     togglePropertyPanel,
     updateGesture,
     updateLineProperties,
     useEditorStore,
-    type ToggleStyle,
 } from '../store/editorStore';
 import { IconButton } from './IconButton';
-import { CloseIcon, LinkIcon, TargetIcon } from './icons';
+import {
+    AlignBottomIcon,
+    AlignCenterIcon,
+    AlignLeftIcon,
+    AlignMiddleIcon,
+    AlignRightIcon,
+    AlignTopIcon,
+    ChevronRightIcon,
+    CloseIcon,
+    LinkIcon,
+    TargetIcon,
+} from './icons';
 
 export function PropertyPanel() {
     const diagram = useEditorStore((state) => state.diagram);
@@ -93,8 +111,6 @@ interface NodePropertiesProps {
 }
 
 function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
-    const linkTargetId = node.link.startsWith('#') ? node.link.slice(1) : null;
-    const linkTarget = linkTargetId === null ? undefined : nodes.find((candidate) => candidate.id === linkTargetId);
     const parent = node.parentId === null ? undefined : nodes.find((candidate) => candidate.id === node.parentId);
 
     const editLive = (patch: Partial<DiagramNode>): void => {
@@ -124,48 +140,18 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
                 />
             </section>
 
-            <section className="panel-section">
-                <label className="field-label" htmlFor="node-link">링크</label>
-                <input
-                    id="node-link"
-                    className="text-input"
-                    value={node.link}
-                    placeholder="https://, 파일 경로, 또는 상자 선택"
-                    spellCheck={false}
-                    onFocus={beginGesture}
-                    onBlur={endGesture}
-                    onChange={(event) => editLive({ link: event.target.value })}
-                />
-                {linkTargetId !== null && (
-                    <p className="hint">
-                        {linkTarget === undefined
-                            ? '연결된 상자를 찾을 수 없습니다.'
-                            : `다이어그램 안의 ‘${describeNode(linkTarget)}’ 상자로 연결됩니다.`}
-                    </p>
-                )}
-                <div className="button-row">
-                    <button
-                        type="button"
-                        className="button"
-                        disabled={node.link.trim() === ''}
-                        onClick={() => void openNodeLink(node.id)}
-                    >
-                        <LinkIcon size={14} />
-                        열기
-                    </button>
-                    <button type="button" className="button" onClick={() => startLinkPick(node.id)}>
-                        <TargetIcon size={14} />
-                        상자 선택
-                    </button>
-                </div>
-                <p className="hint">파일 경로는 다이어그램 파일이 있는 폴더를 기준으로 한 상대 경로도 쓸 수 있습니다.</p>
-            </section>
+            <LinkSection node={node} nodes={nodes} editLive={editLive} />
 
             {node.type === 'box' && <CellSection node={node} range={range} />}
 
             <section className="panel-section">
-                <h3 className="panel-section-title">{range === null ? '스타일' : '칸 스타일'}</h3>
-                <StyleToggles />
+                <h3 className="panel-section-title">글자 스타일</h3>
+                <TextStyleControls />
+            </section>
+
+            <section className="panel-section">
+                <h3 className="panel-section-title">칸 스타일</h3>
+                <CellStyleControls />
             </section>
 
             <section className="panel-section">
@@ -173,6 +159,80 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
                 <FillPicker nodes={[node]} range={range ?? undefined} />
             </section>
         </>
+    );
+}
+
+/** Whether the link section is open. It starts folded and stays as the user leaves it while the app runs. */
+let isLinkSectionOpen = false;
+
+interface LinkSectionProps {
+    node: DiagramNode;
+    nodes: DiagramNode[];
+    editLive: (patch: Partial<DiagramNode>) => void;
+}
+
+/** Link of a node, in a section that starts folded. A folded section still shows the link. */
+function LinkSection({ node, nodes, editLive }: LinkSectionProps) {
+    const [isOpen, setIsOpen] = useState(isLinkSectionOpen);
+    const linkTargetId = node.link.startsWith('#') ? node.link.slice(1) : null;
+    const linkTarget = linkTargetId === null ? undefined : nodes.find((candidate) => candidate.id === linkTargetId);
+
+    return (
+        <section className="panel-section">
+            <button
+                type="button"
+                className={joinClassNames('section-toggle', isOpen && 'is-open')}
+                aria-expanded={isOpen}
+                aria-controls="node-link-section"
+                onClick={() => {
+                    isLinkSectionOpen = !isOpen;
+                    setIsOpen(!isOpen);
+                }}
+            >
+                <ChevronRightIcon size={12} />
+                <span className="field-label">링크</span>
+                {!isOpen && node.link !== '' && <span className="section-summary">{node.link}</span>}
+            </button>
+            {isOpen && (
+                <div id="node-link-section">
+                    <input
+                        className="text-input"
+                        aria-label="링크"
+                        value={node.link}
+                        placeholder="https://, 파일 경로, 또는 상자 선택"
+                        spellCheck={false}
+                        onFocus={beginGesture}
+                        onBlur={endGesture}
+                        onChange={(event) => editLive({ link: event.target.value })}
+                    />
+                    {linkTargetId !== null && (
+                        <p className="hint">
+                            {linkTarget === undefined
+                                ? '연결된 상자를 찾을 수 없습니다.'
+                                : `다이어그램 안의 ‘${describeNode(linkTarget)}’ 상자로 연결됩니다.`}
+                        </p>
+                    )}
+                    <div className="button-row">
+                        <button
+                            type="button"
+                            className="button"
+                            disabled={node.link.trim() === ''}
+                            onClick={() => void openNodeLink(node.id)}
+                        >
+                            <LinkIcon size={14} />
+                            열기
+                        </button>
+                        <button type="button" className="button" onClick={() => startLinkPick(node.id)}>
+                            <TargetIcon size={14} />
+                            상자 선택
+                        </button>
+                    </div>
+                    <p className="hint">
+                        파일 경로는 다이어그램 파일이 있는 폴더를 기준으로 한 상대 경로도 쓸 수 있습니다.
+                    </p>
+                </div>
+            )}
+        </section>
     );
 }
 
@@ -237,12 +297,12 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
                     </div>
                 </>
             )}
-            <p className="hint">
-                {hasGrid(node)
-                    ? '선택한 상자의 칸을 클릭하면 칸을 선택하고, Shift+클릭으로 여러 칸을 선택합니다. '
-                        + '칸 사이의 선을 끌어 크기를 바꿉니다.'
-                    : '열이나 행을 추가하면 상자의 크기는 그대로 두고 칸을 고르게 나눕니다.'}
-            </p>
+            {hasGrid(node) && (
+                <p className="hint">
+                    선택한 상자의 칸을 클릭하면 칸을 선택하고, Shift+클릭으로 여러 칸을 선택합니다. 칸 사이의 선을 끌어
+                    크기를 바꿉니다.
+                </p>
+            )}
         </section>
     );
 }
@@ -332,8 +392,12 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
                 <span className="node-type">{nodes.length + lines.length}개 선택됨</span>
             </div>
             <section className="panel-section">
-                <h3 className="panel-section-title">스타일</h3>
-                <StyleToggles />
+                <h3 className="panel-section-title">글자 스타일</h3>
+                <TextStyleControls />
+            </section>
+            <section className="panel-section">
+                <h3 className="panel-section-title">{lines.length > 0 ? '칸과 선 스타일' : '칸 스타일'}</h3>
+                <CellStyleControls />
             </section>
             <section className="panel-section">
                 <h3 className="panel-section-title">배경</h3>
@@ -343,35 +407,187 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
     );
 }
 
-const STYLE_TOGGLES: { style: ToggleStyle; label: string; title: string }[] = [
-    { style: 'bold', label: '굵게', title: '굵은 이름 (Ctrl+B)' },
-    { style: 'underline', label: '밑줄', title: '밑줄 친 이름 (Ctrl+U)' },
-    { style: 'dashed', label: '점선 테두리', title: '점선 테두리' },
+const TEXT_STYLE_TOGGLES: { style: TextStyleName; label: string; title: string }[] = [
+    { style: 'bold', label: '굵게', title: '굵게 (Ctrl+B)' },
+    { style: 'italic', label: '기울임', title: '기울임 (Ctrl+I)' },
+    { style: 'underline', label: '밑줄', title: '밑줄 (Ctrl+U)' },
 ];
 
-/** Style buttons for the selection: bold and underline of the selected cells, and the outline of the nodes. */
-function StyleToggles() {
+const ALIGN_OPTIONS: { align: TextAlign; label: string; icon: ReactNode }[] = [
+    { align: 'left', label: '왼쪽 정렬', icon: <AlignLeftIcon size={16} /> },
+    { align: 'center', label: '가운데 정렬', icon: <AlignCenterIcon size={16} /> },
+    { align: 'right', label: '오른쪽 정렬', icon: <AlignRightIcon size={16} /> },
+];
+
+const VERTICAL_ALIGN_OPTIONS: { align: VerticalAlign; label: string; icon: ReactNode }[] = [
+    { align: 'top', label: '위쪽 정렬', icon: <AlignTopIcon size={16} /> },
+    { align: 'middle', label: '중간 정렬', icon: <AlignMiddleIcon size={16} /> },
+    { align: 'bottom', label: '아래쪽 정렬', icon: <AlignBottomIcon size={16} /> },
+];
+
+/** Keeps the focus in the open text editor, so that a style applies to its selected text. */
+function keepEditorFocus(event: MouseEvent): void {
+    event.preventDefault();
+}
+
+/**
+ * Text style buttons for the selection: the styles, alignment, line spacing and color of the selected cells, or of
+ * every cell of the selected nodes. While the text editor is open, the styles and colors apply to its selected text.
+ */
+function TextStyleControls() {
     const diagram = useEditorStore((state) => state.diagram);
     const selection = useEditorStore((state) => state.selection);
+    const editorStyle = useEditorStore((state) => state.textEditorStyle);
+    const cells = getTargetCells(diagram, selection);
+    const align = getCommonValue(cells.map((cell) => cell.align));
+    const verticalAlign = getCommonValue(cells.map((cell) => cell.verticalAlign));
+    const lineSpacing = getCommonValue(cells.map((cell) => cell.lineSpacing));
+    const spacings = lineSpacing === null || LINE_SPACINGS.includes(lineSpacing)
+        ? LINE_SPACINGS
+        : [...LINE_SPACINGS, lineSpacing].sort((a, b) => a - b);
+    const color = editorStyle?.color
+        ?? getCommonValue(cells.flatMap((cell) => getTextRuns(cell).map((run) => run.color)));
+
+    return (
+        <>
+            <div className="toggle-row">
+                {TEXT_STYLE_TOGGLES.map(({ style, label, title }) => {
+                    const values = getStyleValues(diagram, selection, style);
+                    const isActive = editorStyle === null
+                        ? values.length > 0 && values.every(Boolean)
+                        : editorStyle[style];
+                    return (
+                        <button
+                            key={style}
+                            type="button"
+                            className={joinClassNames('button', isActive && 'is-active', `style-${style}`)}
+                            title={title}
+                            aria-pressed={isActive}
+                            onMouseDown={keepEditorFocus}
+                            onClick={() => setStyle(style, !isActive)}
+                        >
+                            {label}
+                        </button>
+                    );
+                })}
+            </div>
+            <div className="toggle-row align-row" role="group" aria-label="정렬">
+                {ALIGN_OPTIONS.map((option) => (
+                    <button
+                        key={option.align}
+                        type="button"
+                        className={joinClassNames('button', 'icon-only', align === option.align && 'is-active')}
+                        title={option.label}
+                        aria-label={option.label}
+                        aria-pressed={align === option.align}
+                        onMouseDown={keepEditorFocus}
+                        onClick={() => setTextAlign(option.align)}
+                    >
+                        {option.icon}
+                    </button>
+                ))}
+                {VERTICAL_ALIGN_OPTIONS.map((option, index) => (
+                    <button
+                        key={option.align}
+                        type="button"
+                        className={joinClassNames('button', 'icon-only', index === 0 && 'group-start',
+                            verticalAlign === option.align && 'is-active')}
+                        title={option.label}
+                        aria-label={option.label}
+                        aria-pressed={verticalAlign === option.align}
+                        onMouseDown={keepEditorFocus}
+                        onClick={() => setVerticalAlign(option.align)}
+                    >
+                        {option.icon}
+                    </button>
+                ))}
+            </div>
+            <label className="select-row spacing-row">
+                행간
+                <select
+                    className="select"
+                    value={lineSpacing ?? ''}
+                    onChange={(event) => setLineSpacing(Number(event.target.value))}
+                >
+                    {lineSpacing === null && <option value="" disabled>여러 값</option>}
+                    {spacings.map((spacing) => (
+                        <option key={spacing} value={spacing}>{(spacing / 100).toFixed(1)}배</option>
+                    ))}
+                </select>
+            </label>
+            <div className="field-label">글자 색</div>
+            <TextColorPicker color={color} />
+        </>
+    );
+}
+
+/** Text color swatches and a custom color. The custom picker keeps the text editor open while it chooses. */
+function TextColorPicker({ color }: { color: string | null }) {
+    const isCustom = color !== null && !TEXT_COLOR_SWATCHES.some((swatch) => swatch.color === color);
+    const colorInputRef = useRef<HTMLInputElement>(null);
+
+    // The picker reports each color while it is open; its native change event marks the final choice.
+    useEffect(() => {
+        const input = colorInputRef.current!;
+        input.addEventListener('change', endGesture);
+        return () => input.removeEventListener('change', endGesture);
+    }, []);
+
+    return (
+        <div className="fill-picker">
+            {TEXT_COLOR_SWATCHES.map((swatch) => (
+                <button
+                    key={swatch.color}
+                    type="button"
+                    className={joinClassNames('fill-swatch', 'text-color-swatch',
+                        color === swatch.color && 'is-active')}
+                    style={{ color: swatch.color }}
+                    title={swatch.label}
+                    aria-label={`글자 색 ${swatch.label}`}
+                    aria-pressed={color === swatch.color}
+                    onMouseDown={keepEditorFocus}
+                    onClick={() => setTextColor(swatch.color)}
+                >
+                    가
+                </button>
+            ))}
+            <label
+                className={joinClassNames('fill-swatch', 'is-custom', isCustom && 'is-active')}
+                style={isCustom ? { background: color } : undefined}
+                title="다른 색"
+            >
+                <input
+                    ref={colorInputRef}
+                    type="color"
+                    aria-label="다른 글자 색"
+                    data-keeps-text-editor=""
+                    value={color ?? DEFAULT_TEXT_COLOR}
+                    onChange={(event) => previewTextColor(event.target.value)}
+                    onBlur={endGesture}
+                />
+            </label>
+        </div>
+    );
+}
+
+/** Outline button for the selection: the border of the selected cells or nodes, and the selected lines. */
+function CellStyleControls() {
+    const diagram = useEditorStore((state) => state.diagram);
+    const selection = useEditorStore((state) => state.selection);
+    const values = getStyleValues(diagram, selection, 'dashed');
+    const isActive = values.length > 0 && values.every(Boolean);
 
     return (
         <div className="toggle-row">
-            {STYLE_TOGGLES.map(({ style, label, title }) => {
-                const values = getStyleValues(diagram, selection, style);
-                const isActive = values.length > 0 && values.every(Boolean);
-                return (
-                    <button
-                        key={style}
-                        type="button"
-                        className={joinClassNames('button', isActive && 'is-active', `style-${style}`)}
-                        title={title}
-                        aria-pressed={isActive}
-                        onClick={() => setStyle(style, !isActive)}
-                    >
-                        {label}
-                    </button>
-                );
-            })}
+            <button
+                type="button"
+                className={joinClassNames('button', isActive && 'is-active', 'style-dashed')}
+                title="점선 테두리"
+                aria-pressed={isActive}
+                onClick={() => setStyle('dashed', !isActive)}
+            >
+                점선 테두리
+            </button>
         </div>
     );
 }

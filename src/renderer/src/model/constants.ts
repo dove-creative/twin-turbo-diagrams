@@ -50,6 +50,19 @@ export const FILL_SWATCHES: { color: string; label: string }[] = [
     { color: '#e1d5e7', label: '보라' },
 ];
 
+/** Text colors that read well on the background swatches. The first is the default ink. */
+export const TEXT_COLOR_SWATCHES: { color: string; label: string }[] = [
+    { color: '#111111', label: '검정' },
+    { color: '#6b7280', label: '회색' },
+    { color: '#dc2626', label: '빨강' },
+    { color: '#ea580c', label: '주황' },
+    { color: '#ca8a04', label: '노랑' },
+    { color: '#16a34a', label: '초록' },
+    { color: '#2563eb', label: '파랑' },
+    { color: '#4338ca', label: '남색' },
+    { color: '#9333ea', label: '보라' },
+];
+
 export const LINE_MARKERS: readonly LineMarker[] = [
     'none',
     'arrow',

@@ -1,6 +1,14 @@
 import { FONT_SIZE, GRID_SIZE, TITLE_HEIGHT } from '../constants';
 import { getRenderOrder, measureDiagram } from '../diagram';
 import { getCellRect, getChildCellIndex, getColumnCount, hasGrid } from '../grid';
+import { writeHtmlRuns } from '../htmlText';
+import {
+    DEFAULT_LINE_SPACING,
+    DEFAULT_TEXT_ALIGNS,
+    DEFAULT_TEXT_COLOR,
+    DEFAULT_VERTICAL_ALIGN,
+    TEXT_STYLE_NAMES,
+} from '../richText';
 import type { Diagram, DiagramNode, GridCell, LineMarker, Point } from '../types';
 import { A4 } from './xml';
 
@@ -90,7 +98,8 @@ export function exportDrawio(diagram: Diagram, name: string): string {
         const isGrid = isCellGrid(node);
         const data = append(root, 'UserObject', {
             id: node.id,
-            label: isGrid ? '' : node.cells[0].text,
+            label: isGrid ? '' : getLabel(node.cells[0]),
+            ttdLineSpacing: isGrid ? undefined : getLineSpacing(node.cells[0]),
             ttdMemo: node.memo || undefined,
             link: isUrl ? link : undefined,
             ttdLink: !isUrl && link ? link : undefined,
@@ -110,7 +119,8 @@ export function exportDrawio(diagram: Diagram, name: string): string {
                 const id = reserve(`${node.id}-cell-${gridCell.row}-${gridCell.column}`);
                 const cellData = append(root, 'UserObject', {
                     id,
-                    label: gridCell.text,
+                    label: getLabel(gridCell),
+                    ttdLineSpacing: getLineSpacing(gridCell),
                     ttdCell: [gridCell.row, gridCell.column, gridCell.rowSpan, gridCell.columnSpan].join(','),
                 });
                 const vertex = append(cellData, 'mxCell', {
@@ -185,7 +195,14 @@ function isSwimlane(node: DiagramNode): boolean {
     const [title, ...body] = node.cells;
     return title.row === 0 && title.columnSpan === getColumnCount(node)
         && body.every((cell) => cell.row === 1 && cell.rowSpan === 1 && cell.columnSpan === 1 && cell.text === ''
-            && cell.fill === body[0].fill && cell.dashed === title.dashed);
+            && hasDefaultText(cell) && cell.fill === body[0].fill && cell.dashed === title.dashed);
+}
+
+/** Whether a cell's text settings are all defaults, so that an empty cell has nothing to keep. */
+function hasDefaultText(cell: GridCell): boolean {
+    return TEXT_STYLE_NAMES.every((name) => !cell[name]) && cell.color === DEFAULT_TEXT_COLOR
+        && cell.align === DEFAULT_TEXT_ALIGNS.box && cell.verticalAlign === DEFAULT_VERTICAL_ALIGN
+        && cell.lineSpacing === DEFAULT_LINE_SPACING;
 }
 
 /** A box with several cells that is not a swimlane, which draw.io gets as one rectangle per cell. */
@@ -197,14 +214,26 @@ function toSizes(lines: number[], length: number): string {
     return [...lines, length].map((value, index) => value - (index === 0 ? 0 : lines[index - 1])).join(',');
 }
 
-function fontStyle(cell: GridCell): number {
-    return Number(cell.bold) + (cell.underline ? 4 : 0);
+/** Label of a cell: its text, or HTML while its styles vary within the text. */
+function getLabel(cell: GridCell): string {
+    return cell.runs === undefined ? cell.text : writeHtmlRuns(cell.runs, cell);
+}
+
+/** Line spacing of a cell, which draw.io has no style for, when it is not the default. */
+function getLineSpacing(cell: GridCell): number | undefined {
+    return cell.lineSpacing === DEFAULT_LINE_SPACING ? undefined : cell.lineSpacing;
+}
+
+/** Label settings of a cell. `fontStyle` and `fontColor` hold the styles of the whole text. */
+function textStyle(cell: GridCell): string {
+    const fontStyle = Number(cell.bold) + (cell.italic ? 2 : 0) + (cell.underline ? 4 : 0);
+    return `html=${Number(cell.runs !== undefined)};whiteSpace=wrap;rounded=0;fontSize=${FONT_SIZE};`
+        + `fontStyle=${fontStyle};fontColor=${cell.color};align=${cell.align};verticalAlign=${cell.verticalAlign};`;
 }
 
 function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
     const [first] = node.cells;
-    const common = `html=0;whiteSpace=wrap;rounded=0;fontSize=${FONT_SIZE};fontStyle=${fontStyle(first)};`
-        + `align=center;verticalAlign=middle;dashed=${Number(first.dashed)};`;
+    const common = textStyle(first) + `dashed=${Number(first.dashed)};`;
 
     if (isSwimlane(node)) {
         return `swimlane;startSize=${TITLE_HEIGHT};horizontal=1;collapsible=0;strokeColor=#111111;`
@@ -221,8 +250,7 @@ function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
 }
 
 function cellStyle(cell: GridCell): string {
-    return 'container=1;collapsible=0;html=0;whiteSpace=wrap;rounded=0;'
-        + `fontSize=${FONT_SIZE};fontStyle=${fontStyle(cell)};align=center;verticalAlign=middle;`
+    return 'container=1;collapsible=0;' + textStyle(cell)
         + `dashed=${Number(cell.dashed)};strokeColor=#111111;fillColor=${cell.fill};`;
 }
 

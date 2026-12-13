@@ -10,6 +10,11 @@ import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
 import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio/xml';
 import { parseDiagram, serializeDiagram } from '../src/renderer/src/model/fileFormat';
 import { growContainers } from '../src/renderer/src/model/containment';
+import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
+import {
+    DEFAULT_TEXT_COLOR, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
+} from '../src/renderer/src/model/richText';
+import { measureTextNode } from '../src/renderer/src/model/textMeasure';
 import {
     createCell, getBorderSegments, getColumnCount, getNodeName, getRowCount,
 } from '../src/renderer/src/model/grid';
@@ -18,10 +23,13 @@ import {
     type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
 import { getSideAnchor, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
-import type { Diagram, DiagramLine, DiagramNode, LineSide, NodeType, Point } from '../src/renderer/src/model/types';
+import type {
+    Diagram, DiagramLine, DiagramNode, LineSide, NodeType, Point, TextRun, TextStyle,
+} from '../src/renderer/src/model/types';
 import {
-    commitDiagram, deleteSelection, isDirty, loadDocument, mergeSelectedCells, redo, selectCells, setNodeFill,
-    toggleStyle, undo, useEditorStore,
+    commitDiagram, commitNodeText, deleteSelection, getTargetCells, isDirty, loadDocument, mergeSelectedCells, redo,
+    selectCells, setLineSpacing, setNodeFill, setSelection, setTextAlign, setTextColor, setVerticalAlign, toggleStyle,
+    undo, useEditorStore,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDrawioDocument, importDrawioDocument, saveDocument,
@@ -877,6 +885,267 @@ tests.set('Dashed cells keep solid lines next to solid cells, in TTD files and d
     check(whole.nodes[0].cells.every((cell) => cell.dashed), 'a dashed node dashes every cell');
     const model = await roundTrip(diagram);
     check(model.querySelectorAll('[ttdCell] > mxCell[style*="dashed=1"]').length === 3, 'dashed rectangles');
+});
+
+/** A styled piece of text, with its styles as letters: b for bold, i for italic and u for underline. */
+function piece(text: string, styles = '', color = DEFAULT_TEXT_COLOR): TextRun {
+    return { text, bold: styles.includes('b'), italic: styles.includes('i'), underline: styles.includes('u'), color };
+}
+
+/** Styled text as `text[styles]` pieces joined by `|`, with the cell's own styles first. Colors follow the styles. */
+function formatRuns(text: Parameters<typeof getTextRuns>[0]): string {
+    const styles = (style: TextStyle) => {
+        return (style.bold ? 'b' : '') + (style.italic ? 'i' : '') + (style.underline ? 'u' : '')
+            + (style.color === DEFAULT_TEXT_COLOR ? '' : style.color);
+    };
+    const pieces = text.runs?.map((item) => `${item.text}[${styles(item)}]`).join('|') ?? text.text;
+    return `${styles(text)}:${pieces.replaceAll('\n', '/')}`;
+}
+
+tests.set('Styled pieces join, and styles that cannot show follow the text around them', async () => {
+    check(formatRuns(joinTextRuns([piece('Pla', 'b'), piece('yer', 'b'), piece(''), piece(' HP')], PLAIN_STYLE))
+        === ':Player[b]| HP[]', 'adjacent pieces join');
+    check(formatRuns(joinTextRuns([piece('Game', 'b'), piece(' '), piece('Manager', 'b')], PLAIN_STYLE))
+        === 'b:Game Manager', 'a plain space keeps a bold name whole');
+    check(formatRuns(joinTextRuns([piece('a', 'iu'), piece('\n'), piece('b', 'iu')], PLAIN_STYLE)) === 'iu:a/b',
+        'a line break takes every style');
+    check(formatRuns(joinTextRuns([piece('a', 'u'), piece(' '), piece('b', 'u')], PLAIN_STYLE)) === ':a[u]| []|b[u]',
+        'a space keeps its own underline');
+    check(formatRuns(joinTextRuns([piece('a', 'b'), piece(' '), piece('b')], PLAIN_STYLE)) === ':a[b]| b[]',
+        'a space between two styles keeps its style');
+    check(formatRuns(joinTextRuns([], { ...PLAIN_STYLE, italic: true })) === 'i:', 'empty text keeps the fallback');
+
+    const cell = withTextRuns(createCell(0, 0, 'old'), [piece('hp', 'b'), piece(': int')]);
+    check(formatRuns(cell) === ':hp[b]|: int[]' && cell.text === 'hp: int', 'cell text and pieces');
+    check(withTextRuns(cell, [piece('plain')]).runs === undefined, 'one style drops the pieces');
+    check(getTextRuns(createCell(0, 0, 'x')).length === 1, 'plain text is one piece');
+});
+
+tests.set('HTML text reads line breaks and styles as a browser shows them', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const read = (html: string, base = PLAIN_STYLE) => {
+        element.innerHTML = html;
+        return formatRuns(joinTextRuns(readHtmlRuns(element, base), base));
+    };
+
+    check(read('a<br>b') === ':a/b', 'break');
+    check(read('a<br>') === ':a', 'a break that ends the content');
+    check(read('a<br><br>') === ':a/', 'a last empty line');
+    check(read('<br>') === ':', 'an empty line only');
+    check(read('a<div>b</div>') === ':a/b' && read('<div>a</div><div>b</div>') === ':a/b', 'blocks');
+    check(read('<div>a</div><div><br></div><div>b</div>') === ':a//b', 'an empty block');
+    check(read('a<br><div>b</div>') === ':a/b', 'a break before a block');
+    check(read('<b>a<span style="font-weight: normal">b</span></b><i>c</i><u>d</u>') === ':a[b]|b[]|c[i]|d[u]',
+        'tags and inline styles');
+    check(read('<span style="font-style: italic; text-decoration: underline">x</span>&nbsp;y') === ':x[iu]| y[]',
+        'inline styles and a no-break space');
+    check(read('x<b>y</b>', { ...PLAIN_STYLE, italic: true }) === 'i:x[i]|y[bi]', 'base styles');
+
+    const runs = [piece('<a> & "b"', 'b'), piece('\nc', 'iu'), piece('\n')];
+    const html = writeHtmlRuns(runs, PLAIN_STYLE);
+    check(html === '<b>&lt;a&gt; &amp; &quot;b&quot;</b><i><u><br>c</u></i><br>', html);
+    check(read(html + '<br>') === formatRuns(joinTextRuns(runs, PLAIN_STYLE)), 'written HTML reads back');
+    check(writeHtmlRuns([piece('a', 'b'), piece('b', 'bi')], { ...PLAIN_STYLE, bold: true }) === 'a<i>b</i>', 'base');
+    element.remove();
+});
+
+tests.set('Styled text, italic and alignment survive TTD saves and draw.io round trips', async () => {
+    const single = box('a', 0, 0);
+    single.cells = [{ ...withTextRuns(single.cells[0], [piece('Player', 'bi'), piece(' HP', 'i')]), align: 'left' }];
+    let diagram: Diagram = { nodes: [single, { ...box('g', 200, 0), width: 240 }], lines: [] };
+    diagram = insertGridLine(diagram, 'g', 'column', 1);
+    diagram = {
+        ...diagram,
+        nodes: diagram.nodes.map((node) => node.id !== 'g' ? node : {
+            ...node,
+            cells: [
+                {
+                    ...withTextRuns(node.cells[0], [piece('hp', 'u'), piece(': int\n'), piece('mp', 'u')]),
+                    align: 'right',
+                },
+                { ...node.cells[1], text: 'Name', italic: true },
+            ],
+        }),
+    };
+
+    const text = serializeDiagram(diagram);
+    check(text.includes('"align": "left"') && text.includes('"align": "right"'), 'alignment saved');
+    check((text.match(/"italic": true/g) ?? []).length === 4 && text.includes('"runs": ['), 'italic and pieces saved');
+    check(serializeDiagram(parseDiagram(text)) === text, 'TTD round trip');
+
+    // Pieces that no longer match the text are left out, and the styles of the whole text stay.
+    const edited = parseDiagram(text.replace('"text": "Player HP"', '"text": "Player MP"')).nodes[0].cells[0];
+    check(formatRuns(edited) === 'i:Player MP' && edited.align === 'left', 'pieces of changed text');
+
+    const model = await roundTrip(diagram);
+    const label = model.querySelector('[id="a"]');
+    check(label?.getAttribute('label') === '<b>Player</b> HP', String(label?.getAttribute('label')));
+    const style = label?.querySelector('mxCell')?.getAttribute('style') ?? '';
+    check(style.includes('html=1;') && style.includes('fontStyle=2;') && style.includes('align=left;'), style);
+    const plain = model.querySelector('[ttdCell="0,1,1,1"] > mxCell')?.getAttribute('style') ?? '';
+    check(plain.includes('html=0;') && plain.includes('fontStyle=2;') && plain.includes('align=center;'), plain);
+});
+
+tests.set('draw.io labels keep partial styles, italic and alignment', async () => {
+    const xml = page(vertex('t', 'text;html=1;fontStyle=2;align=right;', 0, 0, 120, 40,
+        'value="&lt;b&gt;Bold&lt;/b&gt; rest&lt;br&gt;&lt;u&gt;line&lt;/u&gt;"')
+        + vertex('r', 'rounded=0;fontStyle=3;align=left;', 0, 80, 120, 40, 'value="Whole"'));
+    const { diagram, changes } = importDrawio(await read(xml), IMPORT);
+    const [label] = diagram.nodes[0].cells;
+    check(formatRuns(label) === 'i:Bold[bi]| rest/[i]|line[iu]' && label.align === 'right', formatRuns(label));
+    const [whole] = diagram.nodes[1].cells;
+    check(formatRuns(whole) === 'bi:Whole' && whole.align === 'left', formatRuns(whole));
+    check(![...changes.keys()].some((message) => message.includes('서식') || message.includes('정렬')),
+        [...changes.keys()].join(', '));
+});
+
+tests.set('Text styles apply to whole cells, merged cells keep pieces, and text nodes fit styled text', async () => {
+    let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 0 }, null), id: 'g' }], lines: [] };
+    diagram = insertGridLine(diagram, 'g', 'column', 1);
+    const [first, second] = diagram.nodes[0].cells;
+    diagram = {
+        ...diagram,
+        nodes: [{
+            ...diagram.nodes[0],
+            cells: [withTextRuns(first, [piece('A', 'b'), piece('a')]), withTextRuns(second, [piece('B', 'i')])],
+        }],
+    };
+
+    const bold = updateCells(diagram, ['g'], { bold: true }).nodes[0].cells;
+    check(formatRuns(bold[0]) === 'b:Aa' && formatRuns(bold[1]) === 'bi:B', 'bold on the whole text');
+    check(formatRuns(updateCells(diagram, ['g'], { text: 'new' }).nodes[0].cells[0]) === ':new', 'new plain text');
+    const merged = mergeGridCells(diagram, 'g', { row: 0, column: 0, rowEnd: 1, columnEnd: 2 }).nodes[0].cells[0];
+    check(formatRuns(merged) === ':A[b]|a/[]|B[i]', formatRuns(merged));
+
+    loadDocument(diagram, null);
+    selectCells('g', { row: 0, column: 0 });
+    toggleStyle('italic');
+    setTextAlign('right');
+    let cell = useEditorStore.getState().diagram.nodes[0].cells[0];
+    check(formatRuns(cell) === 'i:A[bi]|a[i]' && cell.align === 'right', 'italic and alignment of a selected cell');
+    commitNodeText('g', { row: 0, column: 0 }, [piece('x', 'u'), piece('y')]);
+    cell = useEditorStore.getState().diagram.nodes[0].cells[0];
+    check(formatRuns(cell) === ':x[u]|y[]' && cell.align === 'right', 'committed styled text');
+    commitNodeText('g', { row: 0, column: 0 }, []);
+    cell = useEditorStore.getState().diagram.nodes[0].cells[0];
+    check(cell.text === '' && cell.runs === undefined, 'emptied text');
+    undo();
+    check(formatRuns(useEditorStore.getState().diagram.nodes[0].cells[0]) === ':x[u]|y[]', 'undo text');
+
+    const plain = measureTextNode(createCell(0, 0, 'Wide text'));
+    const styled = measureTextNode(withTextRuns(createCell(0, 0), [piece('Wide ', 'b'), piece('text', 'bi')]));
+    check(styled.width > plain.width && styled.height === plain.height, 'styled text is wider');
+});
+
+const RED = '#dc2626';
+const BLUE = '#2563eb';
+
+tests.set('Text colors read from HTML and follow the text around spaces and line breaks', async () => {
+    check(formatRuns(joinTextRuns([piece('a', '', RED), piece(' '), piece('b', '', RED)], PLAIN_STYLE))
+        === `${RED}:a b`, 'a plain space takes the color around it');
+    check(formatRuns(joinTextRuns([piece('a', '', RED), piece(' ', 'u'), piece('b', '', RED)], PLAIN_STYLE))
+        === `:a[${RED}]| [u]|b[${RED}]`, 'an underlined space shows its own color');
+    check(formatRuns(joinTextRuns([piece('a', '', RED), piece('\n'), piece('b', '', BLUE)], PLAIN_STYLE))
+        === `:a/[${RED}]|b[${BLUE}]`, 'a line break between colors takes the color before it');
+
+    const element = document.createElement('div');
+    document.body.append(element);
+    element.innerHTML = '<font color="#DC2626">a</font><span style="color: rgb(37, 99, 235)">b</span>c';
+    check(formatRuns(joinTextRuns(readHtmlRuns(element, PLAIN_STYLE), PLAIN_STYLE)) === `:a[${RED}]|b[${BLUE}]|c[]`,
+        'font tags and inline colors');
+    element.remove();
+
+    const html = writeHtmlRuns([piece('a', 'b', RED), piece('b')], PLAIN_STYLE);
+    check(html === `<span style="color: ${RED}"><b>a</b></span>b`, html);
+    check(writeHtmlRuns([piece('a', '', RED)], { ...PLAIN_STYLE, color: RED }) === 'a', 'base color');
+});
+
+tests.set('Text colors, vertical alignment and line spacing survive TTD saves and draw.io round trips', async () => {
+    const single = box('a', 0, 0);
+    single.cells = [{
+        ...withTextRuns(single.cells[0], [piece('Red', 'b', RED), piece(' rest')]),
+        verticalAlign: 'top',
+        lineSpacing: 150,
+    }];
+    const text = { ...box('t', 0, 100, 'text'), height: 28 };
+    const centered = { ...box('c', 0, 200, 'text'), height: 28 };
+    centered.cells = [{ ...centered.cells[0], align: 'center' as const }];
+    let diagram: Diagram = { nodes: [single, text, centered, { ...box('g', 200, 0), width: 240 }], lines: [] };
+    diagram = insertGridLine(diagram, 'g', 'column', 1);
+    diagram = updateCells(diagram, ['g'], { color: BLUE, verticalAlign: 'bottom' },
+        { row: 0, column: 1, rowEnd: 1, columnEnd: 2 });
+    check(text.cells[0].align === 'left' && single.cells[0].align === 'center', 'text nodes start left aligned');
+
+    const saved = serializeDiagram(diagram);
+    check(saved.includes(`"textColor": "${RED}"`) && saved.includes(`"textColor": "${BLUE}"`), 'colors saved');
+    check(saved.includes('"verticalAlign": "top"') && saved.includes('"verticalAlign": "bottom"'), 'vertical saved');
+    check(saved.includes('"lineSpacing": 150') && (saved.match(/"lineSpacing"/g) ?? []).length === 1, 'spacing saved');
+    check((saved.match(/"align"/g) ?? []).length === 1 && saved.includes('"align": "center"'),
+        'only a centered text writes its alignment');
+    check(serializeDiagram(parseDiagram(saved)) === saved, 'TTD round trip');
+    const read = parseDiagram(saved);
+    check(read.nodes[1].cells[0].align === 'left' && read.nodes[2].cells[0].align === 'center', 'text alignment read');
+    check(read.nodes[3].cells[1].color === BLUE && read.nodes[3].cells[1].runs === undefined, 'whole cell color');
+
+    const model = await roundTrip(diagram);
+    const label = model.querySelector('[id="a"]');
+    check(label?.getAttribute('label') === `<span style="color: ${RED}"><b>Red</b></span> rest`,
+        String(label?.getAttribute('label')));
+    check(label?.getAttribute('ttdLineSpacing') === '150', 'spacing kept aside');
+    const style = label?.querySelector('mxCell')?.getAttribute('style') ?? '';
+    check(style.includes(`fontColor=${DEFAULT_TEXT_COLOR};`) && style.includes('verticalAlign=top;'), style);
+    const cell = model.querySelector('[ttdCell="0,1,1,1"]');
+    const cellStyle = cell?.querySelector('mxCell')?.getAttribute('style') ?? '';
+    check(cellStyle.includes(`fontColor=${BLUE};`) && cellStyle.includes('verticalAlign=bottom;')
+        && !cell?.hasAttribute('ttdLineSpacing'), cellStyle);
+});
+
+tests.set('draw.io font colors and vertical alignment import', async () => {
+    const xml = page(vertex('t', 'text;html=1;fontColor=#FF0000;verticalAlign=bottom;', 0, 0, 120, 40,
+        'value="a&lt;font color=&quot;#2563eb&quot;&gt;b&lt;/font&gt;"')
+        + vertex('d', 'rounded=0;fontColor=default;verticalAlign=top;', 0, 80, 120, 40, 'value="Plain"'));
+    const { diagram, changes } = importDrawio(await read(xml), IMPORT);
+    const [colored] = diagram.nodes[0].cells;
+    check(formatRuns(colored) === `:a[#ff0000]|b[${BLUE}]` && colored.verticalAlign === 'bottom', formatRuns(colored));
+    check(colored.align === 'center', 'a draw.io text without an alignment stays centered');
+    const [plain] = diagram.nodes[1].cells;
+    check(formatRuns(plain) === ':Plain' && plain.verticalAlign === 'top' && plain.lineSpacing === 100, 'default');
+    check(![...changes.keys()].some((message) => message.includes('색') || message.includes('정렬')),
+        [...changes.keys()].join(', '));
+});
+
+tests.set('Text colors, vertical alignment and line spacing apply to the selection', async () => {
+    const text = { ...createNode('text', { x: 0, y: 0 }, null), id: 't' };
+    let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 100 }, null), id: 'g' }, text], lines: [] };
+    diagram = insertGridLine(diagram, 'g', 'column', 1);
+    loadDocument(diagram, null);
+
+    selectCells('g', { row: 0, column: 1 });
+    setTextColor(RED);
+    setVerticalAlign('bottom');
+    setLineSpacing(120);
+    let [first, second] = useEditorStore.getState().diagram.nodes[0].cells;
+    check(second.color === RED && second.verticalAlign === 'bottom' && second.lineSpacing === 120, 'selected cell');
+    check(first.color === DEFAULT_TEXT_COLOR && first.verticalAlign === 'middle' && first.lineSpacing === 100,
+        'other cell');
+    check(getTargetCells(useEditorStore.getState().diagram, useEditorStore.getState().selection).length === 1,
+        'target cells');
+
+    // Colors apply to every piece, so a partly bold cell keeps its pieces.
+    commitNodeText('g', { row: 0, column: 0 }, [piece('A', 'b'), piece('a')]);
+    selectCells('g', { row: 0, column: 0 });
+    setTextColor(BLUE);
+    [first, second] = useEditorStore.getState().diagram.nodes[0].cells;
+    check(formatRuns(first) === `${BLUE}:A[b${BLUE}]|a[${BLUE}]`, formatRuns(first));
+
+    const height = useEditorStore.getState().diagram.nodes[1].height;
+    setSelection({ nodeIds: ['t'], lineIds: [] });
+    setLineSpacing(200);
+    const grown = useEditorStore.getState().diagram.nodes[1];
+    check(grown.height > height && grown.height === measureTextNode(grown.cells[0]).height, 'text node grows');
+    undo();
+    check(useEditorStore.getState().diagram.nodes[1].height === height, 'undo spacing');
 });
 
 async function run() {

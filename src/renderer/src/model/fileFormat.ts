@@ -9,8 +9,33 @@ import {
 import { buildChildrenMap, buildNodeMap } from './diagram';
 import { getCenter } from './geometry';
 import { createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from './grid';
+import {
+    DEFAULT_LINE_SPACING,
+    DEFAULT_TEXT_ALIGNS,
+    DEFAULT_TEXT_COLOR,
+    DEFAULT_VERTICAL_ALIGN,
+    getTextStyle,
+    joinTextRuns,
+    TEXT_ALIGNS,
+    TEXT_STYLE_NAMES,
+    VERTICAL_ALIGNS,
+} from './richText';
 import { getManualRoute, routeLine } from './routing';
-import type { CellRef, Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, LineMarker, LineSide } from './types';
+import type {
+    CellRef,
+    Diagram,
+    DiagramLine,
+    DiagramNode,
+    GridCell,
+    LineEnd,
+    LineMarker,
+    LineSide,
+    NodeType,
+    TextAlign,
+    TextRun,
+    TextStyle,
+    VerticalAlign,
+} from './types';
 
 // Saved file format. It is written for people and agents to read, so containment is a nested tree,
 // every coordinate is absolute, and each line records the route that the editor draws.
@@ -18,19 +43,42 @@ import type { CellRef, Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, Lin
 export const FILE_FORMAT = 'twin-turbo-diagrams';
 export const FILE_VERSION = 3;
 
-interface FileCell {
+/** Character styles. Each style is left out when it is off, and the color when it is the default. */
+interface FileCharacterStyle {
+    bold?: true;
+    italic?: true;
+    underline?: true;
+    textColor?: string;
+}
+
+/** A piece of a text in one style. */
+interface FileRun extends FileCharacterStyle {
+    text: string;
+}
+
+/**
+ * Styles of a text. Each character style holds for the whole text, and `runs` gives the pieces while the styles vary.
+ * The layout items are left out at their defaults.
+ */
+interface FileTextStyle extends FileCharacterStyle {
+    runs?: FileRun[];
+    align?: TextAlign;
+    verticalAlign?: VerticalAlign;
+    /** Line height in percent of the default line height. */
+    lineSpacing?: number;
+}
+
+interface FileCell extends FileTextStyle {
     row: number;
     column: number;
     rowSpan?: number;
     columnSpan?: number;
     text?: string;
-    bold?: true;
-    underline?: true;
     dashed?: true;
     fill?: string;
 }
 
-interface FileNode {
+interface FileNode extends FileTextStyle {
     id: string;
     type: 'box' | 'text';
     /** Cell of the container that holds this node, as `[row, column]`, when the container has several cells. */
@@ -46,8 +94,6 @@ interface FileNode {
     /** Row heights from top to bottom, when the node has several rows. */
     rows?: number[];
     cells?: FileCell[];
-    bold?: true;
-    underline?: true;
     dashed?: true;
     fill?: string;
     memo?: string;
@@ -110,15 +156,10 @@ export function serializeDiagram(diagram: Diagram): string {
             if (node.rowLines.length > 0)
                 fileNode.rows = toSizes(node.rowLines, node.height);
 
-            fileNode.cells = node.cells.map((cell) => toFileCell(cell, DEFAULT_NODE_FILLS[node.type]));
+            fileNode.cells = node.cells.map((cell) => toFileCell(cell, node.type));
         } else {
             const [cell] = node.cells;
-
-            if (cell.bold)
-                fileNode.bold = true;
-
-            if (cell.underline)
-                fileNode.underline = true;
+            writeTextStyle(fileNode, cell, node.type);
 
             if (cell.dashed)
                 fileNode.dashed = true;
@@ -171,7 +212,40 @@ function toSizes(lines: number[], length: number): number[] {
     return [...lines, length].map((value, index) => round(value - (index === 0 ? 0 : lines[index - 1])));
 }
 
-function toFileCell(cell: GridCell, defaultFill: string): FileCell {
+/** Writes the styles of a cell's text in the order that people read them. */
+function writeTextStyle(target: FileTextStyle, cell: GridCell, type: NodeType): void {
+    const writeStyles = (item: FileCharacterStyle, style: TextStyle): void => {
+        for (const name of TEXT_STYLE_NAMES) {
+            if (style[name])
+                item[name] = true;
+        }
+
+        if (style.color !== DEFAULT_TEXT_COLOR)
+            item.textColor = style.color;
+    };
+
+    writeStyles(target, cell);
+
+    if (cell.runs !== undefined) {
+        target.runs = cell.runs.map((run) => {
+            const fileRun: FileRun = { text: run.text };
+            writeStyles(fileRun, run);
+            return fileRun;
+        });
+    }
+
+    if (cell.align !== DEFAULT_TEXT_ALIGNS[type])
+        target.align = cell.align;
+
+    if (cell.verticalAlign !== DEFAULT_VERTICAL_ALIGN)
+        target.verticalAlign = cell.verticalAlign;
+
+    if (cell.lineSpacing !== DEFAULT_LINE_SPACING)
+        target.lineSpacing = cell.lineSpacing;
+}
+
+function toFileCell(cell: GridCell, type: NodeType): FileCell {
+    const defaultFill = DEFAULT_NODE_FILLS[type];
     const fileCell: FileCell = { row: cell.row, column: cell.column };
 
     if (cell.rowSpan > 1)
@@ -183,11 +257,7 @@ function toFileCell(cell: GridCell, defaultFill: string): FileCell {
     if (cell.text !== '')
         fileCell.text = cell.text;
 
-    if (cell.bold)
-        fileCell.bold = true;
-
-    if (cell.underline)
-        fileCell.underline = true;
+    writeTextStyle(fileCell, cell, type);
 
     if (cell.dashed)
         fileCell.dashed = true;
@@ -247,7 +317,7 @@ export function parseDiagram(text: string): Diagram {
         } else if (Array.isArray(value.cells)) {
             readGrid(node, value);
         } else {
-            const cell = readCell({ ...value, row: 0, column: 0 }, DEFAULT_NODE_FILLS[type]);
+            const cell = readCell({ ...value, row: 0, column: 0 }, DEFAULT_NODE_FILLS[type], type);
             node.cells = [cell];
         }
 
@@ -322,7 +392,7 @@ export function parseDiagram(text: string): Diagram {
 function readTitledBox(node: DiagramNode, value: Record<string, unknown>): void {
     const fill = readFill(value.fill, DEFAULT_NODE_FILLS.box);
     const dashed = value.dashed === true;
-    const title = readCell({ ...value, row: 0, column: 0, fill: value.titleFill ?? fill }, fill);
+    const title = readCell({ ...value, row: 0, column: 0, fill: value.titleFill ?? fill }, fill, 'box');
 
     // A titled box without a body is a box with one cell.
     if (node.height <= TITLE_HEIGHT) {
@@ -376,29 +446,62 @@ function readGrid(node: DiagramNode, value: Record<string, unknown>): void {
             throw new Error(`상자 ${node.id}의 칸 정보가 올바르지 않습니다.`);
 
         // A dashed outline on the node itself dashes every cell.
-        return readCell({ dashed: value.dashed, ...cell }, DEFAULT_NODE_FILLS[node.type]);
+        return readCell({ dashed: value.dashed, ...cell }, DEFAULT_NODE_FILLS[node.type], node.type);
     });
 
     if (!isValidGrid(node))
         throw new Error(`상자 ${node.id}의 칸이 격자를 빈틈없이 겹치지 않게 채우지 않습니다.`);
 }
 
-function readCell(value: Record<string, unknown>, defaultFill: string): GridCell {
+function readCell(value: Record<string, unknown>, defaultFill: string, type: NodeType): GridCell {
     const readIndex = (item: unknown, fallback: number): number => {
         return typeof item === 'number' && Number.isInteger(item) ? item : fallback;
     };
 
-    return {
+    const cell: GridCell = {
         row: readIndex(value.row, -1),
         column: readIndex(value.column, -1),
         rowSpan: readIndex(value.rowSpan, 1),
         columnSpan: readIndex(value.columnSpan, 1),
         text: typeof value.text === 'string' ? value.text : '',
         bold: value.bold === true,
+        italic: value.italic === true,
         underline: value.underline === true,
+        color: readTextColor(value.textColor),
+        align: TEXT_ALIGNS.includes(value.align as TextAlign) ? value.align as TextAlign : DEFAULT_TEXT_ALIGNS[type],
+        verticalAlign: VERTICAL_ALIGNS.includes(value.verticalAlign as VerticalAlign)
+            ? value.verticalAlign as VerticalAlign
+            : DEFAULT_VERTICAL_ALIGN,
+        lineSpacing: typeof value.lineSpacing === 'number' && value.lineSpacing > 0
+            ? value.lineSpacing
+            : DEFAULT_LINE_SPACING,
         fill: readFill(value.fill, defaultFill),
         dashed: value.dashed === true,
     };
+    const runs = readRuns(value.runs);
+
+    // Pieces that no longer join to the text, such as after another program changed only the text, are left out.
+    if (runs !== null && runs.map((run) => run.text).join('') === cell.text)
+        Object.assign(cell, joinTextRuns(runs, getTextStyle(cell)));
+
+    return cell;
+}
+
+function readRuns(value: unknown): TextRun[] | null {
+    if (!Array.isArray(value) || !value.every((run) => isRecord(run) && typeof run.text === 'string'))
+        return null;
+
+    return (value as Record<string, unknown>[]).map((run) => ({
+        text: run.text as string,
+        bold: run.bold === true,
+        italic: run.italic === true,
+        underline: run.underline === true,
+        color: readTextColor(run.textColor),
+    }));
+}
+
+function readTextColor(value: unknown): string {
+    return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : DEFAULT_TEXT_COLOR;
 }
 
 /**

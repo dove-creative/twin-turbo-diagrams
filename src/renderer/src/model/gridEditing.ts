@@ -16,6 +16,7 @@ import {
     transposeNode,
     type CellRange,
 } from './grid';
+import { joinTextLines, TEXT_STYLE_NAMES, withTextRuns, type TextStyleName } from './richText';
 import type { Diagram, DiagramNode, GridCell, Point } from './types';
 
 // Changes to the grid of a box. Each change also keeps the children in their cells, moving them with their cells.
@@ -247,12 +248,11 @@ export function mergeGridCells(diagram: Diagram, nodeId: string, range: CellRang
             return null;
 
         const merged = indexes.map((index) => node.cells[index]).sort(compareCells);
-        const anchor: GridCell = {
-            ...merged[0],
-            rowSpan: range.rowEnd - range.row,
-            columnSpan: range.columnEnd - range.column,
-            text: merged.map((cell) => cell.text).filter((text) => text.trim() !== '').join('\n'),
-        };
+        const texts = merged.filter((cell) => cell.text.trim() !== '');
+        const anchor = withTextRuns(
+            { ...merged[0], rowSpan: range.rowEnd - range.row, columnSpan: range.columnEnd - range.column },
+            joinTextLines(texts),
+        );
         const cells = node.cells.filter((_, index) => !indexes.includes(index) || node.cells[index] === merged[0]);
         const anchorIndex = cells.indexOf(merged[0]);
         cells[anchorIndex] = anchor;
@@ -525,14 +525,33 @@ export function resizeBox(diagram: Diagram, nodeId: string, handle: string, poin
 }
 
 
-/** Changes the cells of a block, or every cell when no block is given, in each of the nodes. */
-export function updateCells(
-    diagram: Diagram,
-    nodeIds: Iterable<string>,
-    patch: Partial<Pick<GridCell, 'text' | 'bold' | 'underline' | 'fill' | 'dashed'>>,
-    range?: CellRange,
-): Diagram {
+export type CellPatch = Partial<Pick<
+    GridCell,
+    'text' | TextStyleName | 'color' | 'align' | 'verticalAlign' | 'lineSpacing' | 'fill' | 'dashed'
+>>;
+
+/**
+ * Changes the cells of a block, or every cell when no block is given, in each of the nodes. New plain text replaces
+ * the styled text, and a text style applies to the whole text.
+ */
+export function updateCells(diagram: Diagram, nodeIds: Iterable<string>, patch: CellPatch, range?: CellRange): Diagram {
     const idSet = new Set(nodeIds);
+    const styles = Object.fromEntries([...TEXT_STYLE_NAMES, 'color' as const]
+        .filter((name) => patch[name] !== undefined).map((name) => [name, patch[name]]));
+    const update = (cell: GridCell): GridCell => {
+        const next: GridCell = { ...cell, ...patch };
+
+        if (patch.text !== undefined) {
+            delete next.runs;
+            return next;
+        }
+
+        if (cell.runs === undefined || Object.keys(styles).length === 0)
+            return next;
+
+        return withTextRuns(next, cell.runs.map((run) => ({ ...run, ...styles })));
+    };
+
     return {
         ...diagram,
         nodes: diagram.nodes.map((node) => {
@@ -540,8 +559,7 @@ export function updateCells(
                 return node;
 
             const indexes = new Set(range === undefined ? node.cells.keys() : getCellIndexesInRange(node, range));
-            const cells = node.cells.map((cell, index) => (indexes.has(index) ? { ...cell, ...patch } : cell));
-            return { ...node, cells };
+            return { ...node, cells: node.cells.map((cell, index) => (indexes.has(index) ? update(cell) : cell)) };
         }),
     };
 }

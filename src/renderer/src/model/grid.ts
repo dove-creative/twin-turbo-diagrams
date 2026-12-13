@@ -1,5 +1,11 @@
 import { DEFAULT_NODE_FILLS, TITLE_HEIGHT } from './constants';
 import { getCenter } from './geometry';
+import {
+    DEFAULT_LINE_SPACING,
+    DEFAULT_TEXT_ALIGNS,
+    DEFAULT_VERTICAL_ALIGN,
+    PLAIN_STYLE,
+} from './richText';
 import type { CellRef, DiagramNode, GridCell, NodeType, Point, Rect } from './types';
 
 // The grid of cells inside a node. The lines between columns and rows are distances from the node's top left, so a
@@ -32,12 +38,24 @@ export function createCell(
     fill = DEFAULT_NODE_FILLS.box,
     dashed = false,
 ): GridCell {
-    return { row, column, rowSpan: 1, columnSpan: 1, text, bold: false, underline: false, fill, dashed };
+    return {
+        row,
+        column,
+        rowSpan: 1,
+        columnSpan: 1,
+        text,
+        ...PLAIN_STYLE,
+        align: DEFAULT_TEXT_ALIGNS.box,
+        verticalAlign: DEFAULT_VERTICAL_ALIGN,
+        lineSpacing: DEFAULT_LINE_SPACING,
+        fill,
+        dashed,
+    };
 }
 
 /** The only cell of a node without a grid. */
 export function createSingleCell(type: NodeType, text: string): GridCell[] {
-    return [createCell(0, 0, text, DEFAULT_NODE_FILLS[type])];
+    return [{ ...createCell(0, 0, text, DEFAULT_NODE_FILLS[type]), align: DEFAULT_TEXT_ALIGNS[type] }];
 }
 
 /** What decides the grid of a node. */

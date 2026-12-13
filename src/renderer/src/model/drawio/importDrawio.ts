@@ -2,6 +2,7 @@ import { FONT_SIZE, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
 import { compareCells, createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from '../grid';
+import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
 import { getManualRoute, getSideAnchor, routeLine } from '../routing';
 import type {
     CellRef,
@@ -13,6 +14,8 @@ import type {
     LineMarker,
     LineSide,
     Point,
+    TextAlign,
+    VerticalAlign,
 } from '../types';
 import {
     getStartSize,
@@ -342,13 +345,14 @@ function readClass(box: Cell, children: Cell[], vertices: Cell[], report: Report
             const center = top(item) + numberAttribute(item.geometry, 'height') / 2;
             return center >= line && center < edges[index + 1];
         }).sort((a, b) => top(a) - top(b)).map((item) => readLabel(item, report));
-        const bold = rows.length > 0 && rows.every((row) => row.bold);
-        const underline = rows.length > 0 && rows.every((row) => row.underline);
-
-        if (rows.some((row) => row.bold !== bold || row.underline !== underline))
-            report('일부 글자에만 적용된 서식을 생략합니다.');
-
-        return { ...createCell(index + 1, 0, rows.map((row) => row.text).join('\n'), fill, dashed), bold, underline };
+        // The rows of a compartment stack from its top, so their shared layout becomes the cell's layout.
+        const isShared = (key: 'align' | 'verticalAlign') => rows.every((row) => row[key] === rows[0][key]);
+        return {
+            ...createCell(index + 1, 0, '', fill, dashed),
+            ...joinTextRuns(joinTextLines(rows), PLAIN_STYLE),
+            align: rows.length > 0 && isShared('align') ? rows[0].align : 'center',
+            verticalAlign: rows.length > 0 && isShared('verticalAlign') ? rows[0].verticalAlign : 'middle',
+        };
     });
 
     report('UML 클래스의 구획을 칸으로 가져옵니다.');
@@ -464,10 +468,10 @@ function readNode(
     if (hasCustomStroke(style) || (type !== 'text' && style.strokeColor === 'none' && !data.hasAttribute('ttdColumns')))
         report('테두리의 색상과 두께를 기본값으로 바꿉니다.');
 
-    if ((style.fontSize && Number(style.fontSize) !== FONT_SIZE) || (style.align && style.align !== 'center')
-        || (style.fontColor && !['default', '#111111', '#000000', 'none'].includes(style.fontColor))
-        || (Number(style.fontStyle) & 2) !== 0)
-        report('지원하지 않는 글자 크기·색·정렬·기울임을 기본 서식으로 바꿉니다.');
+    if ((style.fontSize && Number(style.fontSize) !== FONT_SIZE)
+        || (style.align && !TEXT_ALIGNS.includes(style.align as TextAlign))
+        || (style.verticalAlign && !VERTICAL_ALIGNS.includes(style.verticalAlign as VerticalAlign)))
+        report('지원하지 않는 글자 크기·정렬을 기본 서식으로 바꿉니다.');
 
     if (shift > 0)
         report('낮은 제목 영역을 30px로 늘리고 내부 도형을 그만큼 내립니다.');

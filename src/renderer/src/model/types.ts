@@ -8,13 +8,41 @@ export interface CellRef {
     column: number;
 }
 
-/** One cell of a node's grid. A cell may span several rows and columns, which is how cells are merged. */
-export interface GridCell extends CellRef {
+export type TextAlign = 'left' | 'center' | 'right';
+export type VerticalAlign = 'top' | 'middle' | 'bottom';
+
+/** Character styles of a piece of text. */
+export interface TextStyle {
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    /** Text color as `#rrggbb`. */
+    color: string;
+}
+
+/** A piece of a cell's text in one style. */
+export interface TextRun extends TextStyle {
+    text: string;
+}
+
+/**
+ * One cell of a node's grid. A cell may span several rows and columns, which is how cells are merged.
+ * Its text styles hold for the whole text.
+ */
+export interface GridCell extends CellRef, TextStyle {
     rowSpan: number;
     columnSpan: number;
+    /** Plain text of the cell. */
     text: string;
-    bold: boolean;
-    underline: boolean;
+    /**
+     * Pieces of the text in different styles, which join to `text`. Adjacent pieces differ in style. Without them,
+     * the whole text has the cell's styles.
+     */
+    runs?: TextRun[];
+    align: TextAlign;
+    verticalAlign: VerticalAlign;
+    /** Height of a line of text, in percent of the default line height. */
+    lineSpacing: number;
     /** Background color as `#rrggbb`, or `none` for a transparent background. */
     fill: string;
     /** Dashed border. A line between a dashed and a solid cell is solid. */

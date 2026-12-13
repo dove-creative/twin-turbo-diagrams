@@ -12,7 +12,8 @@ const SHORTCUT_GROUPS: { title: string; rows: [string, ReactNode][] }[] = [
     {
         title: '도형과 도구',
         rows: [
-            ['상자, 제목 상자, 텍스트, 선 추가', <><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></>],
+            ['상자, 제목 상자, 선 추가', <><kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd></>],
+            ['마우스 위치에 텍스트 입력', <kbd>T</kbd>],
             ['선택 도구', <kbd>V</kbd>],
             ['화면 이동 도구', <kbd>H</kbd>],
             ['화살표 도구', <kbd>A</kbd>],
@@ -29,7 +30,7 @@ const SHORTCUT_GROUPS: { title: string; rows: [string, ReactNode][] }[] = [
             ['복제', <kbd>Ctrl+D</kbd>],
             ['삭제', <><kbd>Delete</kbd> <kbd>Backspace</kbd></>],
             ['글자 고치기', <><kbd>Enter</kbd> <kbd>F2</kbd></>],
-            ['굵게, 밑줄', <><kbd>Ctrl+B</kbd> <kbd>Ctrl+U</kbd></>],
+            ['굵게, 기울임, 밑줄', <><kbd>Ctrl+B</kbd> <kbd>Ctrl+I</kbd> <kbd>Ctrl+U</kbd></>],
             ['1픽셀씩 옮기기, 1칸씩 옮기기', <><kbd>방향키</kbd> <kbd>Shift+방향키</kbd></>],
             ['칸 선택에서 상자 선택으로, 선택 해제', <kbd>Esc</kbd>],
         ],
@@ -96,8 +97,8 @@ function Usage() {
         <ul className="help-list">
             <li>
                 위쪽 막대의 도형 패널 버튼으로 왼쪽 도형 패널을 열고, 도형을 끌어 놓거나 눌러서 추가합니다.
-                캔버스에서 <kbd>1</kbd> <kbd>2</kbd>{' '}
-                <kbd>3</kbd> <kbd>4</kbd>를 누르면 마우스 위치에 상자, 제목 상자, 텍스트, 선을 추가합니다.
+                캔버스에서 <kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd>를 누르면 마우스 위치에 상자, 제목 상자, 선을
+                추가하고, <kbd>T</kbd>를 누르면 마우스 위치에 텍스트를 만들어 바로 입력합니다.
             </li>
             <li>상자를 다른 상자 안에 놓으면 그 안으로 들어갑니다.</li>
             <li>
@@ -137,6 +138,12 @@ function Usage() {
             </li>
             <li>빈 곳을 두 번 누르면 텍스트를 추가합니다.</li>
             <li>상자나 칸을 두 번 누르거나 <kbd>Enter</kbd>를 누르면 그 칸의 글자를 고칩니다.</li>
+            <li>
+                속성 패널의 글자 스타일에서 굵게, 기울임, 밑줄, 글자 색과 가로·세로 정렬, 행간을 정합니다. 글자를
+                고치는 중에 일부 글자를 끌어 고른 뒤 <kbd>Ctrl+B</kbd> <kbd>Ctrl+I</kbd> <kbd>Ctrl+U</kbd>나 속성
+                패널의 버튼과 색을 누르면 고른 글자에만 적용됩니다. 칸을 넘치는 글자는 줄 사이를 좁혀 보여 줍니다.
+                점선 테두리는 칸 스타일에 있습니다.
+            </li>
             <li><kbd>Ctrl</kbd>을 누른 채 상자를 누르면 링크를 엽니다.</li>
             <li>선을 그릴 때 <kbd>Shift</kbd>를 누르면 수평·수직으로 맞춥니다.</li>
             <li>휠로 확대·축소하고, <kbd>Space</kbd>나 휠 버튼을 누른 채 끌어 화면을 옮깁니다.</li>

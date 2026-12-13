@@ -93,3 +93,38 @@ export const MemoIcon = (props: IconProps) => (
 export const TargetIcon = (props: IconProps) => (
     <Icon {...props}><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" /></Icon>
 );
+
+export const ChevronRightIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M9 6l6 6-6 6" /></Icon>
+);
+
+/** Lines of text, each a start and an end on the x axis, with the alignment that the lines show. */
+const alignedLines = (lines: [number, number][]) => lines.map(([start, end], index) => (
+    <path key={index} d={`M${start} ${6 + index * 4}H${end}`} />
+));
+
+export const AlignLeftIcon = (props: IconProps) => (
+    <Icon {...props}>{alignedLines([[4, 20], [4, 14], [4, 20], [4, 14]])}</Icon>
+);
+
+export const AlignCenterIcon = (props: IconProps) => (
+    <Icon {...props}>{alignedLines([[4, 20], [7, 17], [4, 20], [7, 17]])}</Icon>
+);
+
+export const AlignRightIcon = (props: IconProps) => (
+    <Icon {...props}>{alignedLines([[4, 20], [10, 20], [4, 20], [10, 20]])}</Icon>
+);
+
+/** A cell's top and bottom edges with two lines of text placed between them. */
+const placedLines = (top: number) => (
+    <>
+        <path d="M4 4H20" />
+        <path d="M4 20H20" />
+        <path d={`M8 ${top}H16`} />
+        <path d={`M8 ${top + 3.5}H16`} />
+    </>
+);
+
+export const AlignTopIcon = (props: IconProps) => <Icon {...props}>{placedLines(7.5)}</Icon>;
+export const AlignMiddleIcon = (props: IconProps) => <Icon {...props}>{placedLines(10.25)}</Icon>;
+export const AlignBottomIcon = (props: IconProps) => <Icon {...props}>{placedLines(13)}</Icon>;
