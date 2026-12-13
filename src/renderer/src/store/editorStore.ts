@@ -100,7 +100,8 @@ export const useEditorStore = create<EditorState>(() => ({
     editingNodeId: null,
     pendingTextNodeId: null,
     linkPickSourceId: null,
-    isShapePanelOpen: true,
+    // The shape panel starts collapsed. The top bar button and the number keys still reach its shapes.
+    isShapePanelOpen: false,
     isPropertyPanelOpen: true,
     helpTopic: null,
     fileNotice: null,
