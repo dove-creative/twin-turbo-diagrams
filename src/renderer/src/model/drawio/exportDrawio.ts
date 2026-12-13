@@ -211,7 +211,7 @@ function isSwimlane(node: DiagramNode): boolean {
 function hasDefaultText(cell: GridCell): boolean {
     return TEXT_STYLE_NAMES.every((name) => !cell[name]) && cell.color === DEFAULT_TEXT_COLOR
         && cell.align === DEFAULT_TEXT_ALIGNS.box && cell.verticalAlign === DEFAULT_VERTICAL_ALIGN
-        && cell.lineSpacing === DEFAULT_LINE_SPACING;
+        && cell.fontSize === FONT_SIZE && cell.lineSpacing === DEFAULT_LINE_SPACING;
 }
 
 /** A box with several cells that is not a swimlane, which draw.io gets as one rectangle per cell. */
@@ -236,7 +236,7 @@ function getLineSpacing(cell: GridCell): number | undefined {
 /** Label settings of a cell. `fontStyle` and `fontColor` hold the styles of the whole text. */
 function textStyle(cell: GridCell): string {
     const fontStyle = Number(cell.bold) + (cell.italic ? 2 : 0) + (cell.underline ? 4 : 0);
-    return `html=${Number(cell.runs !== undefined)};whiteSpace=wrap;rounded=0;fontSize=${FONT_SIZE};`
+    return `html=${Number(cell.runs !== undefined)};whiteSpace=wrap;rounded=0;fontSize=${cell.fontSize};`
         + `fontStyle=${fontStyle};fontColor=${cell.color};align=${cell.align};verticalAlign=${cell.verticalAlign};`;
 }
 

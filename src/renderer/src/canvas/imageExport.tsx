@@ -44,6 +44,13 @@ interface FontMetrics {
     height: number;
 }
 
+/** Text of a cell, in its size. */
+interface LabelText {
+    runs: TextRun[];
+    fontSize: number;
+    metrics: FontMetrics;
+}
+
 /** One line of text in one style, or part of one. */
 interface TextPiece {
     x: number;
@@ -159,7 +166,12 @@ function layOutTexts(nodes: DiagramNode[]): string[] {
         ))));
 
         const origin = host.getBoundingClientRect();
-        const metrics = getFontMetrics();
+        const metrics = new Map<number, FontMetrics>();
+        const getMetrics = (fontSize: number): FontMetrics => {
+            const known = metrics.get(fontSize) ?? getFontMetrics(fontSize);
+            metrics.set(fontSize, known);
+            return known;
+        };
         let clipCount = 0;
         const nextClipId = (): string => `clip-${++clipCount}`;
 
@@ -167,7 +179,8 @@ function layOutTexts(nodes: DiagramNode[]): string[] {
             const labels = host.children[index].querySelectorAll<HTMLElement>('.node-label');
             const cells = hasGrid(node) ? node.cells : node.cells.slice(0, 1);
             return cells.map((cell, cellIndex) => {
-                return writeLabel(labels[cellIndex], getTextRuns(cell), origin, metrics, nextClipId);
+                const text = { runs: getTextRuns(cell), fontSize: cell.fontSize, metrics: getMetrics(cell.fontSize) };
+                return writeLabel(labels[cellIndex], text, origin, nextClipId);
             }).join('');
         });
     } finally {
@@ -176,9 +189,9 @@ function layOutTexts(nodes: DiagramNode[]): string[] {
     }
 }
 
-function getFontMetrics(): FontMetrics {
+function getFontMetrics(fontSize: number): FontMetrics {
     const context = document.createElement('canvas').getContext('2d')!;
-    context.font = `${FONT_SIZE}px ${FONT_FAMILY}`;
+    context.font = `${fontSize}px ${FONT_FAMILY}`;
     const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = context.measureText('');
     return { ascent, height: ascent + descent };
 }
@@ -186,9 +199,8 @@ function getFontMetrics(): FontMetrics {
 /** Writes the visible text of a label, line by line, at the places that the browser laid it out. */
 function writeLabel(
     label: HTMLElement,
-    runs: TextRun[],
+    { runs, fontSize, metrics }: LabelText,
     origin: DOMRect,
-    metrics: FontMetrics,
     nextClipId: () => string,
 ): string {
     const bounds = label.getBoundingClientRect();
@@ -240,6 +252,7 @@ function writeLabel(
             x: piece.x,
             y: piece.top - origin.top + (piece.height - metrics.height) / 2 + metrics.ascent,
             'xml:space': 'preserve',
+            'font-size': fontSize === FONT_SIZE ? undefined : fontSize,
             'font-weight': run.bold ? 700 : undefined,
             'font-style': run.italic ? 'italic' : undefined,
             'text-decoration': run.underline ? 'underline' : undefined,

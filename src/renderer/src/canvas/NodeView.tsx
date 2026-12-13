@@ -1,8 +1,9 @@
 import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
-import { FONT_SIZE, LINE_HEIGHT, TRANSPARENT_FILL } from '../model/constants';
+import { FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
 import { DEFAULT_TEXT_COLOR, getTextRuns } from '../model/richText';
+import { getLineHeight } from '../model/textMeasure';
 import type { CellRef, DiagramNode, GridCell, Rect } from '../model/types';
 import { LinkIcon, MemoIcon } from '../ui/icons';
 
@@ -28,9 +29,10 @@ function toCssColor(fill: string): string {
 
 /**
  * Lines of text that would overflow their cell come closer together, down to the font size, so that as much of the
- * text as possible stays in view. The file keeps the line spacing that the user chose.
+ * text as possible stays in view. When they still do not fit, the lines that fit share the cell's height and the rest
+ * stay hidden, so that no line shows in part. The file keeps the line spacing that the user chose.
  */
-function fitLineHeight(label: HTMLElement, lineHeight: number): void {
+function fitLineHeight(label: HTMLElement, lineHeight: number, fontSize: number): void {
     label.style.lineHeight = `${lineHeight}px`;
     const container = label.parentElement;
 
@@ -41,15 +43,18 @@ function fitLineHeight(label: HTMLElement, lineHeight: number): void {
     const available = container.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     const lineCount = Math.round(label.scrollHeight / lineHeight);
 
-    if (lineCount > 0 && lineCount * lineHeight > available + 0.5)
-        label.style.lineHeight = `${Math.max(FONT_SIZE, available / lineCount)}px`;
+    if (lineCount === 0 || lineCount * lineHeight <= available + 0.5)
+        return;
+
+    const shownCount = Math.max(1, Math.min(lineCount, Math.floor((available + 0.5) / fontSize)));
+    label.style.lineHeight = `${Math.max(fontSize, available / shownCount)}px`;
 }
 
 function CellLabel({ cell, isEditing }: { cell: GridCell; isEditing: boolean }) {
     const labelRef = useRef<HTMLSpanElement>(null);
 
     // Every change of the text or of the cell's size may change how the lines fit.
-    useLayoutEffect(() => fitLineHeight(labelRef.current!, LINE_HEIGHT * cell.lineSpacing / 100));
+    useLayoutEffect(() => fitLineHeight(labelRef.current!, getLineHeight(cell), cell.fontSize));
 
     return (
         <span
@@ -60,6 +65,7 @@ function CellLabel({ cell, isEditing }: { cell: GridCell; isEditing: boolean }) 
                 `valign-${cell.verticalAlign}`,
                 isEditing && 'is-hidden',
             )}
+            style={cell.fontSize === FONT_SIZE ? undefined : { fontSize: cell.fontSize }}
         >
             {getTextRuns(cell).map((run, index) => (
                 <span

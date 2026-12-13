@@ -3,7 +3,7 @@ import classSample from '../samples/class.ttd?raw';
 import ttcSample from '../samples/ttc.ttd?raw';
 import type { DesktopApi, ExportFormat, ExportRequest, OpenedFile } from '../src/shared/desktopApi';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
-import { FONT_FAMILY, FONT_SIZE } from '../src/renderer/src/model/constants';
+import { FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
 import {
     buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment, moveItems, removeItems,
@@ -16,9 +16,9 @@ import { createDocument, createPage } from '../src/renderer/src/model/pages';
 import { growContainers } from '../src/renderer/src/model/containment';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
 import {
-    DEFAULT_TEXT_COLOR, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
+    DEFAULT_TEXT_COLOR, getNextFontSize, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
 } from '../src/renderer/src/model/richText';
-import { measureTextNode } from '../src/renderer/src/model/textMeasure';
+import { measureTextNode, measureWidestWord } from '../src/renderer/src/model/textMeasure';
 import {
     createCell, getBorderSegments, getColumnCount, getNodeName, getRowCount,
 } from '../src/renderer/src/model/grid';
@@ -33,8 +33,9 @@ import type {
 import {
     addPage, closeExportDialog, closeImportDialog, commitDiagram, commitNodeText, deletePage, deleteSelection,
     duplicatePage, getPages, getTargetCells, importPage, isDirty, loadDocument, markSaved, mergeSelectedCells,
-    movePage, openNodeLink, redo, renamePage, selectCells, setLineSpacing, setNodeFill, setSelection, setTextAlign,
-    setTextColor, setVerticalAlign, switchPage, switchPageBy, toggleStyle, undo, useEditorStore,
+    movePage, openNodeLink, redo, renamePage, selectCells, setFontSize, setLineSpacing, setNodeFill, setSelection,
+    setTextAlign, setTextColor, setVerticalAlign, stepFontSize, switchPage, switchPageBy, toggleStyle, undo,
+    useEditorStore,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, saveDocument, writeExport,
@@ -1187,6 +1188,93 @@ tests.set('Text colors, vertical alignment and line spacing apply to the selecti
     check(useEditorStore.getState().diagram.nodes[1].height === height, 'undo spacing');
 });
 
+tests.set('Font sizes save, import from draw.io and scale text', async () => {
+    const big = box('a', 0, 0);
+    big.cells = [{ ...big.cells[0], text: 'Big', fontSize: 24 }];
+    const saved = serializeDiagram({ nodes: [big, box('b', 0, 100)], lines: [] });
+    check(saved.includes('"fontSize": 24') && (saved.match(/"fontSize"/g) ?? []).length === 1, 'only a set size saved');
+    const reread = parseDiagram(saved);
+    check(reread.nodes[0].cells[0].fontSize === 24 && reread.nodes[1].cells[0].fontSize === FONT_SIZE, 'sizes read');
+
+    // A shape without a size has draw.io's default size.
+    const xml = page(vertex('s', 'rounded=0;whiteSpace=wrap;html=1;fontSize=11;', 0, 0, 80, 20, 'value="Small"')
+        + vertex('d', 'rounded=0;whiteSpace=wrap;html=1;', 0, 40, 80, 20, 'value="Plain"'));
+    const { diagram: imported, changes } = importDrawio(await read(xml), IMPORT);
+    check(imported.nodes[0].cells[0].fontSize === 11 && imported.nodes[1].cells[0].fontSize === 12, 'draw.io sizes');
+    check(![...changes.keys()].some((message) => message.includes('글자')), [...changes.keys()].join(', '));
+    const model = await roundTrip({ nodes: [big], lines: [] });
+    const style = model.querySelector('[id="a"] mxCell')?.getAttribute('style');
+    check(style?.includes('fontSize=24;'), String(style));
+
+    // Headings and inline sizes of an HTML label set its size. Mixed sizes take the size of most characters.
+    const html = page(vertex('h', 'text;html=1;fontSize=9;', 0, 0, 120, 40, 'value="&lt;h1&gt;Head&lt;/h1&gt;"')
+        + vertex('i', 'text;html=1;', 0, 40, 120, 40,
+            'value="&lt;span style=&quot;font-size: 16px&quot;&gt;In&lt;/span&gt;"')
+        + vertex('m', 'text;html=1;fontSize=10;', 0, 80, 120, 40,
+            'value="a&lt;font style=&quot;font-size: 1.5em&quot;&gt;bbb&lt;/font&gt;"'));
+    const { diagram: sized, changes: sizeChanges } = importDrawio(await read(html), IMPORT);
+    const [heading, inline, mixed] = sized.nodes.map((node) => node.cells[0]);
+    check(heading.fontSize === 18 && heading.bold && inline.fontSize === 16 && mixed.fontSize === 15,
+        `${heading.fontSize} ${heading.bold} ${inline.fontSize} ${mixed.fontSize}`);
+    check([...sizeChanges.keys()].filter((message) => message.includes('크기')).length === 1,
+        [...sizeChanges.keys()].join(', '));
+
+    // A text grows until it breaks no word, and Korean text may break anywhere.
+    const narrow = page(vertex('w', 'text;html=1;fontSize=20;', 0, 0, 40, 30, 'value="Infrastructure"')
+        + vertex('k', 'text;html=1;', 0, 40, 40, 30, 'value="가나다라마바사"'));
+    const { diagram: fitted, changes: fitChanges } = importDrawio(await read(narrow), IMPORT);
+    check(fitted.nodes[0].width === measureWidestWord(fitted.nodes[0].cells[0]) && fitted.nodes[0].width > 120
+        && fitted.nodes[1].width === 40, `widths ${fitted.nodes[0].width}, ${fitted.nodes[1].width}`);
+    check([...fitChanges.keys()].some((message) => message.includes('폭')), [...fitChanges.keys()].join(', '));
+
+    // Lines grow with the text: 20 pixels for 14-pixel text, 40 for 28-pixel text, plus the padding.
+    const small = measureTextNode({ ...createCell(0, 0, 'Two\nlines'), fontSize: 14 });
+    const large = measureTextNode({ ...createCell(0, 0, 'Two\nlines'), fontSize: 28 });
+    const textWidth = (size: { width: number }) => size.width - TEXT_PADDING * 2 - 2;
+    check(small.height === 48 && large.height === 88 && textWidth(large) > textWidth(small) * 1.8,
+        `${small.width} x ${small.height}, ${large.width} x ${large.height}`);
+
+    const image = readSvg(drawDiagram({ nodes: [big, imported.nodes[0]], lines: [] })!.toSvg());
+    const sizeOf = (text: string) => Array.from(image.querySelectorAll('text'))
+        .find((element) => element.textContent === text)?.getAttribute('font-size');
+    check(sizeOf('Big') === '24' && sizeOf('Small') === '11', `image sizes ${sizeOf('Big')}, ${sizeOf('Small')}`);
+});
+
+tests.set('Font sizes apply to the selection and step through the listed sizes', async () => {
+    check(getNextFontSize(13, 1) === 14 && getNextFontSize(13, -1) === 12, 'unlisted size');
+    check(getNextFontSize(72, 1) === 72 && getNextFontSize(8, -1) === 8 && getNextFontSize(100, -1) === 72, 'ends');
+
+    const created = createNode('text', { x: 0, y: 0 }, null);
+    const text = { ...created, id: 't', ...measureTextNode(created.cells[0]) };
+    let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 100 }, null), id: 'g' }, text], lines: [] };
+    diagram = insertGridLine(diagram, 'g', 'column', 1);
+    loadDocument(toDocument(diagram), null);
+    const sizes = (id: string) => useEditorStore.getState().diagram.nodes.find((node) => node.id === id)!
+        .cells.map((cell) => cell.fontSize).join();
+
+    selectCells('g', { row: 0, column: 1 });
+    setFontSize(20);
+    check(sizes('g') === '14,20', sizes('g'));
+
+    // Mixed sizes grow from the largest and shrink from the smallest.
+    setSelection({ nodeIds: ['g'], lineIds: [] });
+    stepFontSize(1);
+    check(sizes('g') === '24,24', sizes('g'));
+    setFontSize(13);
+    stepFontSize(-1);
+    check(sizes('g') === '12,12', sizes('g'));
+
+    setSelection({ nodeIds: ['t'], lineIds: [] });
+    const before = useEditorStore.getState().diagram.nodes[1];
+    stepFontSize(1);
+    const grown = useEditorStore.getState().diagram.nodes[1];
+    check(grown.cells[0].fontSize === 16 && grown.height > before.height && grown.width > before.width
+        && grown.height === measureTextNode(grown.cells[0]).height,
+        `text node fits its larger text: ${before.width} x ${before.height} -> ${grown.width} x ${grown.height}`);
+    undo();
+    check(useEditorStore.getState().diagram.nodes[1].height === before.height && sizes('t') === '14', 'undo size');
+});
+
 /** A box, a titled box with a filled title and wrapped body, a dashed text node, an overflowing box and a line. */
 function imageDiagram(): Diagram {
     const alpha = box('a', 0, 0);
@@ -1203,8 +1291,10 @@ function imageDiagram(): Diagram {
     note.cells = [{ ...note.cells[0], text: 'left\nlines', dashed: true }];
     const full = box('c', 0, 300);
     full.cells = [{ ...full.cells[0], text: '1\n2\n3\n4\n5' }];
+    const short = { ...box('d', 300, 300), height: 16 };
+    short.cells = [{ ...short.cells[0], text: 'Tall' }];
     const line = { ...link('l', 'a', 'right', 'b', 'left'), dashed: true };
-    return { ...createEmptyDiagram(), nodes: [alpha, card, note, full], lines: [line] };
+    return { ...createEmptyDiagram(), nodes: [alpha, card, note, full, short], lines: [line] };
 }
 
 function readSvg(svg: string): Document {
@@ -1256,10 +1346,13 @@ tests.set('Images draw boxes, cells, wrapped text and lines as SVG', async () =>
     check(Math.abs(x(left) - 5) < 0.5 && Math.abs(x(lines) - 5) < 0.5 && y(lines) - y(left) > 15, 'text node');
     check(svg.querySelector('rect[stroke-dasharray="3 3"][x="0.5"][y="200.5"]'), 'dashed text node');
 
+    // Five lines in a box of 40 pixels: the two lines that fit share its height, and the rest stay hidden.
+    check(find('1') && find('2') && !find('3') && !find('5'), 'whole lines of overflowing text');
+    // A box lower than a line clips its text.
     const clipped = svg.querySelector('g[clip-path]')!;
-    check(clipped && Array.from(clipped.querySelectorAll('text'), (element) => element.textContent).join() === '1,2,3',
-        'overflowing text clips');
-    check(!find('4') && svg.querySelector(`clipPath${clipped.getAttribute('clip-path')!.slice(4, -1)}`), 'clip path');
+    const shown = Array.from(clipped?.querySelectorAll('text') ?? [], (element) => element.textContent).join();
+    check(shown === 'Tall', `overflowing text clips: ${shown}`);
+    check(svg.querySelector(`clipPath${clipped.getAttribute('clip-path')!.slice(4, -1)}`), 'clip path');
 
     check(svg.querySelectorAll('polyline[stroke-dasharray="6 4"]').length === 1, 'dashed line');
     check(svg.querySelectorAll('path[fill="none"][transform]').length === 1, 'open arrow');

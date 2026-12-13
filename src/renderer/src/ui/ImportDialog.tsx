@@ -18,6 +18,26 @@ interface DrawioOptions {
     recoverTtc: boolean;
 }
 
+/**
+ * How a draw.io page becomes boxes: shape by shape, or as TTC cards, whose touching boxes become cells of one box and
+ * which hold the shapes drawn on their bodies.
+ */
+type Conversion = 'none' | 'ttc';
+
+const CONVERSIONS: { value: Conversion; label: string; hint: string }[] = [
+    {
+        value: 'none',
+        label: '도형을 그대로 가져오기',
+        hint: 'draw.io의 도형을 하나씩 상자로 가져오고, 명시된 포함관계만 읽습니다.',
+    },
+    {
+        value: 'ttc',
+        label: 'TTC 포함관계 복원',
+        hint: '변 하나를 통째로 맞댄 상자를 한 상자의 칸으로 합친 뒤, 이름 칸이 있는 카드의 본문에 완전히 들어간 '
+            + '도형을 그 칸의 자식으로 묶습니다. 도형의 위치와 크기는 바꾸지 않습니다.',
+    },
+];
+
 /** A page of the file as it would come into the editor, with what the import had to change. */
 interface PagePreview {
     name: string;
@@ -33,8 +53,7 @@ export function ImportDialog({ request, onClose }: Props) {
     const { mode, source } = request;
     const ref = useRef<HTMLDialogElement>(null);
     const [index, setIndex] = useState(0);
-    const [mergeTouching, setMergeTouching] = useState(true);
-    const [recoverTtc, setRecoverTtc] = useState(false);
+    const [conversion, setConversion] = useState<Conversion>('ttc');
     const [isPaste, setIsPaste] = useState(false);
     const [previews, setPreviews] = useState<PagePreview[] | null>(null);
     const [error, setError] = useState('');
@@ -58,7 +77,10 @@ export function ImportDialog({ request, onClose }: Props) {
         setError('');
         setPreviews(null);
 
-        void Promise.all(indices.map((i) => readPreview(source, i, { mergeTouching, recoverTtc }))).then((result) => {
+        const isTtc = conversion === 'ttc';
+        const options = { mergeTouching: isTtc, recoverTtc: isTtc };
+
+        void Promise.all(indices.map((i) => readPreview(source, i, options))).then((result) => {
             if (current)
                 setPreviews(result);
         }).catch((reason: unknown) => {
@@ -67,7 +89,7 @@ export function ImportDialog({ request, onClose }: Props) {
         });
 
         return () => { current = false; };
-    }, [mode, source, index, mergeTouching, recoverTtc]);
+    }, [mode, source, index, conversion]);
 
     const confirm = async () => {
         if (!previews || busy)
@@ -135,30 +157,23 @@ export function ImportDialog({ request, onClose }: Props) {
                     </label>
                 )}
                 {isDrawio && (
-                    <>
-                        <label className="checkbox-row">
-                            <input
-                                type="checkbox"
-                                checked={mergeTouching || recoverTtc}
-                                disabled={busy || recoverTtc}
-                                onChange={(event) => setMergeTouching(event.target.checked)}
-                            />
-                            붙어 있는 상자를 한 상자의 칸으로 합치기
-                        </label>
-                        <p className="hint">
-                            변 하나를 통째로 맞댄 상자를 칸으로 합칩니다. 위아래로 붙인 카드는 이름 칸이 쌓인 한 상자가 됩니다.
-                        </p>
-                        <label className="checkbox-row">
-                            <input
-                                type="checkbox"
-                                checked={recoverTtc}
-                                disabled={busy}
-                                onChange={(event) => setRecoverTtc(event.target.checked)}
-                            />
-                            TTC 포함관계 복원
-                        </label>
-                        <p className="hint">제목 칸이 있는 상자의 본문에 그린 도형을 자식으로 묶고, 제목 칸을 30px로 맞춥니다.</p>
-                    </>
+                    <div role="radiogroup" aria-label="도형 변환">
+                        {CONVERSIONS.map(({ value, label, hint }) => (
+                            <div key={value}>
+                                <label className="checkbox-row">
+                                    <input
+                                        type="radio"
+                                        name="conversion"
+                                        checked={conversion === value}
+                                        disabled={busy}
+                                        onChange={() => setConversion(value)}
+                                    />
+                                    {label}
+                                </label>
+                                <p className="hint">{hint}</p>
+                            </div>
+                        ))}
+                    </div>
                 )}
                 <div className="import-summary" aria-live="polite">
                     {error && <div role="alert">{error}</div>}
@@ -191,11 +206,23 @@ export function ImportDialog({ request, onClose }: Props) {
                 {mode === 'import' && !isPageEmpty && (
                     <div role="radiogroup" aria-label="불러올 곳">
                         <label className="checkbox-row">
-                            <input type="radio" checked={!isPaste} disabled={busy} onChange={() => setIsPaste(false)} />
+                            <input
+                                type="radio"
+                                name="placement"
+                                checked={!isPaste}
+                                disabled={busy}
+                                onChange={() => setIsPaste(false)}
+                            />
                             새 페이지로 추가
                         </label>
                         <label className="checkbox-row">
-                            <input type="radio" checked={isPaste} disabled={busy} onChange={() => setIsPaste(true)} />
+                            <input
+                                type="radio"
+                                name="placement"
+                                checked={isPaste}
+                                disabled={busy}
+                                onChange={() => setIsPaste(true)}
+                            />
                             현재 페이지에 붙여넣기
                         </label>
                         <p className="hint">붙여넣은 도형은 화면 가운데에 놓이고 선택됩니다.</p>

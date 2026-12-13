@@ -527,7 +527,7 @@ export function resizeBox(diagram: Diagram, nodeId: string, handle: string, poin
 
 export type CellPatch = Partial<Pick<
     GridCell,
-    'text' | TextStyleName | 'color' | 'align' | 'verticalAlign' | 'lineSpacing' | 'fill' | 'dashed'
+    'text' | TextStyleName | 'color' | 'align' | 'verticalAlign' | 'fontSize' | 'lineSpacing' | 'fill' | 'dashed'
 >>;
 
 /**

@@ -100,9 +100,11 @@ kbd {
 }
 
 .document-status {
+  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .toolbar-separator {
@@ -151,6 +153,7 @@ kbd {
 
 .menu-bar {
   display: flex;
+  flex-shrink: 0;
   gap: 2px;
 }
 
@@ -160,6 +163,7 @@ kbd {
 
 .menu-button {
   padding: 6px 10px;
+  white-space: nowrap;
   border: none;
   border-radius: 6px;
   background: none;
@@ -629,6 +633,12 @@ kbd {
   margin-top: 10px;
 }
 
+.font-size-control {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
 .fill-swatch.text-color-swatch {
   font-size: 13px;
   font-weight: 700;
@@ -985,16 +995,18 @@ kbd {
   border: 1px dashed var(--ink);
 }
 
+/* A box gives its text the whole height, as a cell of a grid does, so that a short box still shows one line. */
 .node-box,
 .node-text {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px;
+  padding: 0 4px;
 }
 
-/* A box keeps its border lines visible, and its label clips itself. */
+/* A box keeps its border lines visible, and its label clips itself. A text keeps the room that its size counts in. */
 .node-text {
+  padding: 4px;
   overflow: hidden;
   background: transparent;
 }

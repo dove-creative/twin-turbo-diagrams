@@ -19,7 +19,14 @@ import {
     hasGrid,
     type CellRange,
 } from '../model/grid';
-import { DEFAULT_TEXT_COLOR, getTextRuns, LINE_SPACINGS, type TextStyleName } from '../model/richText';
+import {
+    DEFAULT_TEXT_COLOR,
+    FONT_SIZES,
+    getNextFontSize,
+    getTextRuns,
+    LINE_SPACINGS,
+    type TextStyleName,
+} from '../model/richText';
 import type { DiagramLine, DiagramNode, LineMarker, TextAlign, VerticalAlign } from '../model/types';
 import {
     addGridLine,
@@ -35,14 +42,16 @@ import {
     previewTextColor,
     removeSelectedGridLines,
     removesEveryLine,
+    setFontSize,
+    setLineSpacing,
     setNodeFill,
     setStyle,
-    setLineSpacing,
     setTextAlign,
     setTextColor,
     setVerticalAlign,
     splitSelectedCells,
     startLinkPick,
+    stepFontSize,
     togglePropertyPanel,
     updateGesture,
     updateLineProperties,
@@ -59,6 +68,8 @@ import {
     ChevronRightIcon,
     CloseIcon,
     LinkIcon,
+    MinusIcon,
+    PlusIcon,
     TargetIcon,
 } from './icons';
 
@@ -430,9 +441,15 @@ function keepEditorFocus(event: MouseEvent): void {
     event.preventDefault();
 }
 
+/** Listed values with a value that the list lacks, such as a size read from draw.io, in order. */
+function withValue(values: readonly number[], value: number | null): readonly number[] {
+    return value === null || values.includes(value) ? values : [...values, value].sort((a, b) => a - b);
+}
+
 /**
- * Text style buttons for the selection: the styles, alignment, line spacing and color of the selected cells, or of
- * every cell of the selected nodes. While the text editor is open, the styles and colors apply to its selected text.
+ * Text style buttons for the selection: the styles, alignment, size, line spacing and color of the selected cells, or
+ * of every cell of the selected nodes. While the text editor is open, the styles and colors apply to its selected
+ * text.
  */
 function TextStyleControls() {
     const diagram = useEditorStore((state) => state.diagram);
@@ -441,10 +458,11 @@ function TextStyleControls() {
     const cells = getTargetCells(diagram, selection);
     const align = getCommonValue(cells.map((cell) => cell.align));
     const verticalAlign = getCommonValue(cells.map((cell) => cell.verticalAlign));
+    const sizes = cells.map((cell) => cell.fontSize);
+    const fontSize = getCommonValue(sizes);
+    const canShrink = sizes.some((size) => getNextFontSize(size, -1) < size);
+    const canGrow = sizes.some((size) => getNextFontSize(size, 1) > size);
     const lineSpacing = getCommonValue(cells.map((cell) => cell.lineSpacing));
-    const spacings = lineSpacing === null || LINE_SPACINGS.includes(lineSpacing)
-        ? LINE_SPACINGS
-        : [...LINE_SPACINGS, lineSpacing].sort((a, b) => a - b);
     const color = editorStyle?.color
         ?? getCommonValue(cells.flatMap((cell) => getTextRuns(cell).map((run) => run.color)));
 
@@ -502,6 +520,42 @@ function TextStyleControls() {
                     </button>
                 ))}
             </div>
+            <div className="select-row spacing-row">
+                <span>글자 크기</span>
+                <div className="font-size-control">
+                    <button
+                        type="button"
+                        className="button icon-only"
+                        title="글자 작게 (Ctrl+Shift+<)"
+                        aria-label="글자 작게"
+                        disabled={!canShrink}
+                        onClick={() => stepFontSize(-1)}
+                    >
+                        <MinusIcon size={14} />
+                    </button>
+                    <select
+                        className="select"
+                        aria-label="글자 크기"
+                        value={fontSize ?? ''}
+                        onChange={(event) => setFontSize(Number(event.target.value))}
+                    >
+                        {fontSize === null && <option value="" disabled>여러 값</option>}
+                        {withValue(FONT_SIZES, fontSize).map((size) => (
+                            <option key={size} value={size}>{size}px</option>
+                        ))}
+                    </select>
+                    <button
+                        type="button"
+                        className="button icon-only"
+                        title="글자 크게 (Ctrl+Shift+>)"
+                        aria-label="글자 크게"
+                        disabled={!canGrow}
+                        onClick={() => stepFontSize(1)}
+                    >
+                        <PlusIcon size={14} />
+                    </button>
+                </div>
+            </div>
             <label className="select-row spacing-row">
                 행간
                 <select
@@ -510,7 +564,7 @@ function TextStyleControls() {
                     onChange={(event) => setLineSpacing(Number(event.target.value))}
                 >
                     {lineSpacing === null && <option value="" disabled>여러 값</option>}
-                    {spacings.map((spacing) => (
+                    {withValue(LINE_SPACINGS, lineSpacing).map((spacing) => (
                         <option key={spacing} value={spacing}>{(spacing / 100).toFixed(1)}배</option>
                     ))}
                 </select>

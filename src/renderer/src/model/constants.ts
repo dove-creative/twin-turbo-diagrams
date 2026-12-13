@@ -6,7 +6,9 @@ export const MIN_NODE_SIZE = 20;
 /** Narrowest column and lowest row that dragging a grid line or an edge of a box leaves. */
 export const MIN_CELL_SIZE = 20;
 
+/** Default size of text, in pixels. A cell may have another size. */
 export const FONT_SIZE = 14;
+/** Height of a line of text in the default size. Text of another size scales it. */
 export const LINE_HEIGHT = 20;
 export const FONT_FAMILY = '"Segoe UI", "Malgun Gothic", sans-serif';
 export const TEXT_PADDING = 4;

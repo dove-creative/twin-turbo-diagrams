@@ -1,13 +1,20 @@
 import type { TextRun, TextStyle } from './types';
 
 // Styled text as HTML, as the inline text editor and draw.io labels hold it. Only line breaks, the bold, italic and
-// underline styles and the text color are read; every other part of the HTML is left out.
+// underline styles and the text color are read; every other part of the HTML is left out. The size of the text is
+// read on its own, since a cell has one size.
 
 const BLOCK_TAGS = new Set([
     'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT', 'FIGURE', 'FOOTER', 'H1', 'H2', 'H3', 'H4',
     'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TR', 'UL',
 ]);
 const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'TITLE']);
+const HEADING_TAG_PATTERN = /^H[1-6]$/;
+/** Sizes of headings relative to the text around them, as browsers draw them. */
+const HEADING_SCALES: Record<string, number> = { H1: 2, H2: 1.5, H3: 1.17, H4: 1, H5: 0.83, H6: 0.67 };
+/** Sizes of `<font size="1">` to `<font size="7">`, in pixels. */
+const FONT_TAG_SIZES = [10, 13, 16, 18, 24, 32, 48];
+const CSS_FONT_SIZE_PATTERN = /^(\d+(?:\.\d+)?)(px|pt|em|rem|%)$/;
 
 type Token =
     | { kind: 'text'; text: string; style: TextStyle }
@@ -45,7 +52,7 @@ function getElementStyle(element: Element, outer: TextStyle): TextStyle {
     const style = { ...outer };
     const tag = element.tagName;
 
-    if (tag === 'B' || tag === 'STRONG')
+    if (tag === 'B' || tag === 'STRONG' || HEADING_TAG_PATTERN.test(tag))
         style.bold = true;
 
     if (tag === 'I' || tag === 'EM')
@@ -79,6 +86,58 @@ function getElementStyle(element: Element, outer: TextStyle): TextStyle {
         style.underline = true;
 
     return style;
+}
+
+/** Size of an element's text in pixels, from its tag and its inline style, inside text of the given size. */
+function getElementFontSize(element: Element, outer: number, base: number): number {
+    let size = outer * (HEADING_SCALES[element.tagName] ?? 1);
+    const tagSize = element.tagName === 'FONT' ? Number(element.getAttribute('size')) : NaN;
+
+    if (Number.isInteger(tagSize) && tagSize >= 1 && tagSize <= FONT_TAG_SIZES.length)
+        size = FONT_TAG_SIZES[tagSize - 1];
+
+    const match = element instanceof HTMLElement ? CSS_FONT_SIZE_PATTERN.exec(element.style.fontSize) : null;
+
+    if (match !== null) {
+        const value = Number(match[1]);
+        const scales: Record<string, number> = { px: 1, pt: 4 / 3, em: outer, rem: base, '%': outer / 100 };
+        size = value * scales[match[2]];
+    }
+
+    return size;
+}
+
+/**
+ * Size of the text of HTML content in pixels, with `base` as the size around it. Text in several sizes gives the size
+ * of most of its characters, and `sizeCount` tells how many sizes there were.
+ */
+export function readHtmlFontSize(root: Node, base: number): { size: number; sizeCount: number } {
+    const lengths = new Map<number, number>();
+    const visit = (node: Node, size: number): void => {
+        for (const child of node.childNodes) {
+            if (child.nodeType === Node.TEXT_NODE) {
+                const length = (child.textContent ?? '').replace(/\s/g, '').length;
+
+                if (length > 0)
+                    lengths.set(size, (lengths.get(size) ?? 0) + length);
+            } else if (child instanceof Element && !SKIPPED_TAGS.has(child.tagName)) {
+                visit(child, Math.round(getElementFontSize(child, size, base) * 10) / 10);
+            }
+        }
+    };
+
+    visit(root, base);
+    let size = base;
+    let longest = 0;
+
+    for (const [item, length] of lengths) {
+        if (length > longest) {
+            size = item;
+            longest = length;
+        }
+    }
+
+    return { size, sizeCount: lengths.size };
 }
 
 /**

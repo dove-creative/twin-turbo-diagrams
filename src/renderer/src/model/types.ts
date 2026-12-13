@@ -41,7 +41,9 @@ export interface GridCell extends CellRef, TextStyle {
     runs?: TextRun[];
     align: TextAlign;
     verticalAlign: VerticalAlign;
-    /** Height of a line of text, in percent of the default line height. */
+    /** Size of the text in pixels. */
+    fontSize: number;
+    /** Height of a line of text, in percent of the default line height for the text's size. */
     lineSpacing: number;
     /** Background color as `#rrggbb`, or `none` for a transparent background. */
     fill: string;

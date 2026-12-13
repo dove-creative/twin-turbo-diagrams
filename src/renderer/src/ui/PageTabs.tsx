@@ -18,27 +18,44 @@ interface PageMenu {
     y: number;
 }
 
-/** Tabs of the document's pages. A double click renames a page, and the context menu holds the other page commands. */
+/**
+ * Tabs of the document's pages. A double click or F2 renames a page, and the context menu holds the other page
+ * commands.
+ */
 export function PageTabs() {
     const pages = useEditorStore((state) => state.pages);
     const pageId = useEditorStore((state) => state.pageId);
     const [renamingId, setRenamingId] = useState<string | null>(null);
     const [menu, setMenu] = useState<PageMenu | null>(null);
     const activeTabRef = useRef<HTMLButtonElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+    // Page whose name field just closed. Its tab takes the focus back if the field had it.
+    const renamedIdRef = useRef<string | null>(null);
 
     useEffect(() => {
         activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }, [pageId]);
 
+    useEffect(() => {
+        const id = renamedIdRef.current;
+        renamedIdRef.current = null;
+
+        if (renamingId !== null || id === null || (document.activeElement ?? document.body) !== document.body)
+            return;
+
+        listRef.current?.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(id)}"]`)?.focus();
+    }, [renamingId]);
+
     return (
         <div className="page-tabs" role="tablist" aria-label="페이지">
-            <div className="page-tab-list">
+            <div ref={listRef} className="page-tab-list">
                 {pages.map((page) => page.id === renamingId
                     ? (
                         <PageNameInput
                             key={page.id}
                             name={page.name}
                             onDone={(name) => {
+                                renamedIdRef.current = page.id;
                                 setRenamingId(null);
 
                                 if (name !== null)
@@ -54,9 +71,19 @@ export function PageTabs() {
                             role="tab"
                             aria-selected={page.id === pageId}
                             className={joinClassNames('page-tab', page.id === pageId && 'is-active')}
-                            title={`${page.name} (두 번 누르면 이름 바꾸기)`}
+                            data-page-id={page.id}
+                            title={`${page.name} (두 번 누르거나 F2를 누르면 이름 바꾸기)`}
                             onClick={() => switchPage(page.id)}
                             onDoubleClick={() => setRenamingId(page.id)}
+                            onKeyDown={(event) => {
+                                // F2 on the canvas edits text, so the tab keeps the key to itself.
+                                if (event.key !== 'F2')
+                                    return;
+
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setRenamingId(page.id);
+                            }}
                             onContextMenu={(event) => {
                                 event.preventDefault();
                                 switchPage(page.id);

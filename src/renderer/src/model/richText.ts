@@ -19,6 +19,17 @@ export const DEFAULT_VERTICAL_ALIGN: VerticalAlign = 'middle';
 export const DEFAULT_LINE_SPACING = 100;
 export const LINE_SPACINGS: readonly number[] = [80, 90, 100, 120, 150, 200];
 
+/** Text sizes to choose from, in pixels. A cell may keep another size, such as one read from draw.io. */
+export const FONT_SIZES: readonly number[] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72];
+
+/** The listed size next above or below a size, which may itself be unlisted. A size past the list's end stays. */
+export function getNextFontSize(size: number, direction: 1 | -1): number {
+    const next = direction > 0
+        ? FONT_SIZES.find((item) => item > size)
+        : [...FONT_SIZES].reverse().find((item) => item < size);
+    return next ?? size;
+}
+
 /** The text of a cell and its styles. */
 export type StyledText = Pick<GridCell, 'text' | 'runs' | keyof TextStyle>;
 

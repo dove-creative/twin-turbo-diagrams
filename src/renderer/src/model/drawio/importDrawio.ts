@@ -1,9 +1,10 @@
-import { FONT_SIZE, TITLE_HEIGHT } from '../constants';
+import { TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
 import { compareCells, createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from '../grid';
 import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
 import { getManualRoute, getSideAnchor, routeLine } from '../routing';
+import { measureWidestWord } from '../textMeasure';
 import type {
     CellRef,
     Diagram,
@@ -345,13 +346,15 @@ function readClass(box: Cell, children: Cell[], vertices: Cell[], report: Report
             const center = top(item) + numberAttribute(item.geometry, 'height') / 2;
             return center >= line && center < edges[index + 1];
         }).sort((a, b) => top(a) - top(b)).map((item) => readLabel(item, report));
-        // The rows of a compartment stack from its top, so their shared layout becomes the cell's layout.
+        // The rows of a compartment stack from its top, so their shared layout becomes the cell's layout. The cell
+        // takes the size of its first row.
         const isShared = (key: 'align' | 'verticalAlign') => rows.every((row) => row[key] === rows[0][key]);
         return {
             ...createCell(index + 1, 0, '', fill, dashed),
             ...joinTextRuns(joinTextLines(rows), PLAIN_STYLE),
             align: rows.length > 0 && isShared('align') ? rows[0].align : 'center',
             verticalAlign: rows.length > 0 && isShared('verticalAlign') ? rows[0].verticalAlign : 'middle',
+            fontSize: rows.length > 0 ? rows[0].fontSize : title.fontSize,
         };
     });
 
@@ -468,10 +471,9 @@ function readNode(
     if (hasCustomStroke(style) || (type !== 'text' && style.strokeColor === 'none' && !data.hasAttribute('ttdColumns')))
         report('테두리의 색상과 두께를 기본값으로 바꿉니다.');
 
-    if ((style.fontSize && Number(style.fontSize) !== FONT_SIZE)
-        || (style.align && !TEXT_ALIGNS.includes(style.align as TextAlign))
+    if ((style.align && !TEXT_ALIGNS.includes(style.align as TextAlign))
         || (style.verticalAlign && !VERTICAL_ALIGNS.includes(style.verticalAlign as VerticalAlign)))
-        report('지원하지 않는 글자 크기·정렬을 기본 서식으로 바꿉니다.');
+        report('지원하지 않는 글자 정렬을 기본 정렬로 바꿉니다.');
 
     if (shift > 0)
         report('낮은 제목 영역을 30px로 늘리고 내부 도형을 그만큼 내립니다.');
@@ -493,9 +495,14 @@ function readNode(
     const dashed = style.dashed === '1';
     const label: GridCell = { ...createCell(0, 0, '', title, dashed), ...readLabel(item, report) };
     const hasBody = type === 'titled-box' && height > TITLE_HEIGHT;
+    // The editor's font can be wider than draw.io's, so a text grows until it breaks none of its words.
+    const fittedWidth = type === 'text' ? Math.max(width, measureWidestWord(label)) : width;
+
+    if (fittedWidth > width)
+        report('글자가 잘리지 않도록 텍스트의 폭을 늘립니다.');
 
     return {
-        id, type: type === 'text' ? 'text' : 'box', parentId, ...position, width, height,
+        id, type: type === 'text' ? 'text' : 'box', parentId, ...position, width: fittedWidth, height,
         columnLines: [],
         rowLines: hasBody ? [TITLE_HEIGHT] : [],
         cells: hasBody ? [label, createCell(1, 0, '', fill, dashed)] : [label],

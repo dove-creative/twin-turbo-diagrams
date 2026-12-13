@@ -51,11 +51,11 @@ export function ExportDialog({ target, onClose }: Props) {
                 <p className="file-dialog-name">{fileName}</p>
                 <div role="radiogroup" aria-label="내보낼 페이지">
                     <label className="checkbox-row">
-                        <input type="radio" checked={scope === 'page'} onChange={() => setScope('page')} />
+                        <input type="radio" name="scope" checked={scope === 'page'} onChange={() => setScope('page')} />
                         현재 페이지
                     </label>
                     <label className="checkbox-row">
-                        <input type="radio" checked={scope === 'all'} onChange={() => setScope('all')} />
+                        <input type="radio" name="scope" checked={scope === 'all'} onChange={() => setScope('all')} />
                         모든 페이지
                     </label>
                 </div>

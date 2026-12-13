@@ -24,6 +24,7 @@ import {
     setSelection,
     setTool,
     startEditing,
+    stepFontSize,
     switchPageBy,
     toggleStyle,
     undo,
@@ -154,6 +155,14 @@ function runModifierShortcut(event: KeyboardEvent): boolean {
                 return false;
 
             fitToContent();
+            return true;
+        // Ctrl+Shift+> and Ctrl+Shift+< step the text size, as in word processors.
+        case 'Period':
+        case 'Comma':
+            if (!event.shiftKey)
+                return false;
+
+            stepFontSize(event.code === 'Period' ? 1 : -1);
             return true;
         default:
             return false;

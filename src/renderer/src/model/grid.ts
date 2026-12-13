@@ -1,4 +1,4 @@
-import { DEFAULT_NODE_FILLS, TITLE_HEIGHT } from './constants';
+import { DEFAULT_NODE_FILLS, FONT_SIZE, TITLE_HEIGHT } from './constants';
 import { getCenter } from './geometry';
 import {
     DEFAULT_LINE_SPACING,
@@ -47,6 +47,7 @@ export function createCell(
         ...PLAIN_STYLE,
         align: DEFAULT_TEXT_ALIGNS.box,
         verticalAlign: DEFAULT_VERTICAL_ALIGN,
+        fontSize: FONT_SIZE,
         lineSpacing: DEFAULT_LINE_SPACING,
         fill,
         dashed,

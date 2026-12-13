@@ -1,6 +1,7 @@
 import {
     DEFAULT_MARKER_SIZE,
     DEFAULT_NODE_FILLS,
+    FONT_SIZE,
     LINE_MARKERS,
     LINE_SIDES,
     TITLE_HEIGHT,
@@ -67,7 +68,9 @@ interface FileTextStyle extends FileCharacterStyle {
     runs?: FileRun[];
     align?: TextAlign;
     verticalAlign?: VerticalAlign;
-    /** Line height in percent of the default line height. */
+    /** Text size in pixels. */
+    fontSize?: number;
+    /** Line height in percent of the default line height for the text size. */
     lineSpacing?: number;
 }
 
@@ -254,6 +257,9 @@ function writeTextStyle(target: FileTextStyle, cell: GridCell, type: NodeType): 
 
     if (cell.verticalAlign !== DEFAULT_VERTICAL_ALIGN)
         target.verticalAlign = cell.verticalAlign;
+
+    if (cell.fontSize !== FONT_SIZE)
+        target.fontSize = cell.fontSize;
 
     if (cell.lineSpacing !== DEFAULT_LINE_SPACING)
         target.lineSpacing = cell.lineSpacing;
@@ -513,6 +519,7 @@ function readCell(value: Record<string, unknown>, defaultFill: string, type: Nod
         verticalAlign: VERTICAL_ALIGNS.includes(value.verticalAlign as VerticalAlign)
             ? value.verticalAlign as VerticalAlign
             : DEFAULT_VERTICAL_ALIGN,
+        fontSize: typeof value.fontSize === 'number' && value.fontSize > 0 ? value.fontSize : FONT_SIZE,
         lineSpacing: typeof value.lineSpacing === 'number' && value.lineSpacing > 0
             ? value.lineSpacing
             : DEFAULT_LINE_SPACING,

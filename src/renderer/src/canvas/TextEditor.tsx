@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
-import { FONT_SIZE, LINE_HEIGHT, TEXT_PADDING } from '../model/constants';
+import { TEXT_PADDING } from '../model/constants';
 import { findCellIndex, getCellRect, hasGrid } from '../model/grid';
 import { normalizeColor, readHtmlRuns, writeHtmlRuns } from '../model/htmlText';
 import { DEFAULT_TEXT_COLOR, getTextRuns, PLAIN_STYLE, TEXT_STYLE_NAMES, type TextStyleName } from '../model/richText';
+import { getLineHeight } from '../model/textMeasure';
 import type { CellRef, DiagramNode, TextStyle } from '../model/types';
 import { commitNodeText, connectTextEditor, setTextEditorStyle, type Viewport } from '../store/editorStore';
 
@@ -121,7 +122,7 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
     const { zoom } = viewport;
     const isText = node.type === 'text';
     const area = hasGrid(node) ? getCellRect(node, cell) : node;
-    const lineHeight = LINE_HEIGHT * cell.lineSpacing / 100 * zoom;
+    const lineHeight = getLineHeight(cell) * zoom;
     const style: CSSProperties = {
         left: area.x * zoom + viewport.x,
         top: area.y * zoom + viewport.y,
@@ -130,7 +131,7 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
         minWidth: isText ? Math.max(area.width, 48) * zoom : undefined,
         minHeight: isText ? area.height * zoom : undefined,
         padding: `${(isText ? TEXT_PADDING : 0) * zoom}px ${TEXT_PADDING * zoom}px`,
-        fontSize: FONT_SIZE * zoom,
+        fontSize: cell.fontSize * zoom,
         lineHeight: `${lineHeight}px`,
         alignItems: VERTICAL_PLACEMENT[cell.verticalAlign],
     };

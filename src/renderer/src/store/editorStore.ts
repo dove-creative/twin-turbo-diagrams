@@ -48,7 +48,7 @@ import {
     type CellPatch,
     type GridAxis,
 } from '../model/gridEditing';
-import { hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
+import { getNextFontSize, hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
 import { createDocument, createPage, getNewPageName, isEmptyDiagram } from '../model/pages';
 import { measureTextNode } from '../model/textMeasure';
 import type {
@@ -1069,6 +1069,28 @@ export function setVerticalAlign(verticalAlign: VerticalAlign): void {
 /** Sets the line height of the selected cells in percent of the default line height. */
 export function setLineSpacing(lineSpacing: number): void {
     updateSelectedCells({ lineSpacing });
+}
+
+/** Sets the text size of the selected cells, or of every cell of the selected nodes, in pixels. */
+export function setFontSize(fontSize: number): void {
+    updateSelectedCells({ fontSize });
+}
+
+/**
+ * Gives the selected cells the listed text size next above or below their size. Cells of different sizes step from
+ * the largest size when growing and from the smallest when shrinking, and then share one size.
+ */
+export function stepFontSize(direction: 1 | -1): void {
+    const { diagram, selection } = getState();
+    const sizes = getTargetCells(diagram, selection).map((cell) => cell.fontSize);
+
+    if (sizes.length === 0)
+        return;
+
+    const size = getNextFontSize(direction > 0 ? Math.max(...sizes) : Math.min(...sizes), direction);
+
+    if (sizes.some((item) => item !== size))
+        setFontSize(size);
 }
 
 /**

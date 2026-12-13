@@ -1,5 +1,5 @@
 import { TITLE_HEIGHT } from '../constants';
-import { normalizeColor, readHtmlRuns } from '../htmlText';
+import { normalizeColor, readHtmlFontSize, readHtmlRuns } from '../htmlText';
 import {
     DEFAULT_LINE_SPACING,
     DEFAULT_TEXT_COLOR,
@@ -13,6 +13,8 @@ import { numberAttribute } from './xml';
 
 /** Header height of draw.io's default swimlane style, used when a style does not set `startSize`. */
 const DEFAULT_START_SIZE = 23;
+/** Text size of a shape whose style has no `fontSize`. */
+export const DRAWIO_FONT_SIZE = 12;
 
 export interface Cell {
     id: string;
@@ -157,12 +159,13 @@ export function getStartSize({ style }: Cell): number {
     return Number.isFinite(size) ? Math.max(0, size) : DEFAULT_START_SIZE;
 }
 
-export type Label = StyledText & Pick<GridCell, 'align' | 'verticalAlign' | 'lineSpacing'>;
+export type Label = StyledText & Pick<GridCell, 'align' | 'verticalAlign' | 'fontSize' | 'lineSpacing'>;
 
 /**
  * Styled text and layout of a label. HTML is read from inert template content and never inserted into the editor.
  * `fontStyle` and `fontColor` give the styles of the whole label, and the tags of an HTML label change them. draw.io
- * centers a label without an alignment. Line spacing has no draw.io style, so an exported copy keeps it aside.
+ * centers a label without an alignment, and draws it at `fontSize`, which headings and inline sizes of an HTML label
+ * change. Line spacing has no draw.io style, so an exported copy keeps it aside.
  */
 export function readLabel({ label, style, data }: Cell, report: Report): Label {
     const flags = Number(style.fontStyle);
@@ -179,6 +182,8 @@ export function readLabel({ label, style, data }: Cell, report: Report): Label {
     const verticalAlign = VERTICAL_ALIGNS.includes(style.verticalAlign as VerticalAlign)
         ? style.verticalAlign as VerticalAlign
         : 'middle';
+    const size = Number(style.fontSize);
+    let fontSize = Number.isFinite(size) && size > 0 ? size : DRAWIO_FONT_SIZE;
     const spacing = Number(data.getAttribute('ttdLineSpacing'));
     const lineSpacing = Number.isFinite(spacing) && spacing > 0 ? spacing : DEFAULT_LINE_SPACING;
     let runs: TextRun[] = [{ text: label, ...base }];
@@ -197,7 +202,13 @@ export function readLabel({ label, style, data }: Cell, report: Report): Label {
             item.remove();
 
         runs = readHtmlRuns(content, base);
+        const sizes = readHtmlFontSize(content, fontSize);
+
+        if (sizes.sizeCount > 1)
+            report('글자 일부의 크기를 도형에서 가장 많은 글자의 크기로 맞춥니다.');
+
+        fontSize = sizes.size;
     }
 
-    return { ...joinTextRuns(runs, base), align, verticalAlign, lineSpacing };
+    return { ...joinTextRuns(runs, base), align, verticalAlign, fontSize, lineSpacing };
 }
