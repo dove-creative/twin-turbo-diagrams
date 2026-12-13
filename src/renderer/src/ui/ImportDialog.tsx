@@ -3,7 +3,13 @@ import { importDrawio } from '../model/drawio/importDrawio';
 import { readPageModel } from '../model/drawio/xml';
 import { createPage, isEmptyDiagram } from '../model/pages';
 import type { Diagram } from '../model/types';
-import { importPage, useEditorStore, type ImportRequest, type ImportSource } from '../store/editorStore';
+import {
+    importPages,
+    pastePage,
+    useEditorStore,
+    type ImportRequest,
+    type ImportSource,
+} from '../store/editorStore';
 import { getErrorMessage, importDrawioDocument } from '../store/fileActions';
 import { IconButton } from './IconButton';
 import { CloseIcon } from './icons';
@@ -47,12 +53,15 @@ interface PagePreview {
 
 /**
  * Shows what a file brings before it comes in. Opening a draw.io file makes all its pages a new document. Importing
- * brings one page: an empty active page takes it, and otherwise it becomes a new page or goes onto the active page.
+ * brings the chosen pages as new pages after the active one, where an empty active page takes the first of them. A
+ * single chosen page can instead go onto the active page.
  */
 export function ImportDialog({ request, onClose }: Props) {
     const { mode, source } = request;
     const ref = useRef<HTMLDialogElement>(null);
-    const [index, setIndex] = useState(0);
+    const pageCount = source.kind === 'drawio' ? source.pages.length : source.document.pages.length;
+    // Indexes of the pages to import, in the file's order.
+    const [chosen, setChosen] = useState<number[]>(() => Array.from({ length: pageCount }, (_, i) => i));
     const [conversion, setConversion] = useState<Conversion>('ttc');
     const [isPaste, setIsPaste] = useState(false);
     const [previews, setPreviews] = useState<PagePreview[] | null>(null);
@@ -70,10 +79,10 @@ export function ImportDialog({ request, onClose }: Props) {
         return () => dialog.close();
     }, []);
 
+    // Every page is read once for each conversion, so that choosing pages needs no new reading.
     useEffect(() => {
         let current = true;
-        const pageCount = source.kind === 'drawio' ? source.pages.length : source.document.pages.length;
-        const indices = mode === 'open' ? Array.from({ length: pageCount }, (_, i) => i) : [index];
+        const indices = Array.from({ length: pageCount }, (_, i) => i);
         setError('');
         setPreviews(null);
 
@@ -89,22 +98,35 @@ export function ImportDialog({ request, onClose }: Props) {
         });
 
         return () => { current = false; };
-    }, [mode, source, index, conversion]);
+    }, [source, pageCount, conversion]);
+
+    const chosenPreviews = mode === 'open' ? previews : previews?.filter((_, i) => chosen.includes(i)) ?? null;
+    const canPaste = chosenPreviews?.length === 1;
+    const willPaste = isPaste && canPaste && !isPageEmpty;
+    const toggleChosen = (index: number): void => {
+        setChosen(chosen.includes(index)
+            ? chosen.filter((item) => item !== index)
+            : [...chosen, index].sort((a, b) => a - b));
+    };
 
     const confirm = async () => {
-        if (!previews || busy)
+        if (!chosenPreviews || chosenPreviews.length === 0 || busy)
             return;
 
         setBusy(true);
 
         try {
             if (mode === 'open') {
-                const pages = previews.map((preview) => createPage(preview.name, preview.diagram));
+                const pages = chosenPreviews.map((preview) => createPage(preview.name, preview.diagram));
 
                 if (await importDrawioDocument({ pages }, source.path))
                     onClose();
             } else {
-                importPage(previews[0], isPaste);
+                if (willPaste)
+                    pastePage(chosenPreviews[0]);
+                else
+                    importPages(chosenPreviews);
+
                 onClose();
             }
         } finally {
@@ -112,12 +134,12 @@ export function ImportDialog({ request, onClose }: Props) {
         }
     };
 
-    const nodeCount = previews?.reduce((sum, preview) => sum + preview.diagram.nodes.length, 0) ?? 0;
-    const lineCount = previews?.reduce((sum, preview) => sum + preview.diagram.lines.length, 0) ?? 0;
-    const paper = previews?.length === 1 ? previews[0].diagram.paper : undefined;
+    const nodeCount = chosenPreviews?.reduce((sum, preview) => sum + preview.diagram.nodes.length, 0) ?? 0;
+    const lineCount = chosenPreviews?.reduce((sum, preview) => sum + preview.diagram.lines.length, 0) ?? 0;
+    const paper = chosenPreviews?.length === 1 ? chosenPreviews[0].diagram.paper : undefined;
     const changes = new Map<string, number>();
 
-    for (const preview of previews ?? []) {
+    for (const preview of chosenPreviews ?? []) {
         for (const [message, count] of preview.changes)
             changes.set(message, (changes.get(message) ?? 0) + count);
     }
@@ -144,17 +166,36 @@ export function ImportDialog({ request, onClose }: Props) {
             <div className="dialog-body">
                 <p className="file-dialog-name">{source.path.split(/[\\/]/).pop()}</p>
                 {mode === 'import' && (
-                    <label className="select-row">
-                        페이지
-                        <select
-                            className="select"
-                            value={index}
-                            disabled={busy || pageNames.length < 2}
-                            onChange={(event) => setIndex(Number(event.target.value))}
-                        >
-                            {pageNames.map((name, i) => <option key={i} value={i}>{i + 1}. {name}</option>)}
-                        </select>
-                    </label>
+                    <div role="group" aria-labelledby="import-pages-label">
+                        <div className="select-row">
+                            <span id="import-pages-label">페이지</span>
+                            {pageCount > 1 && (
+                                <button
+                                    type="button"
+                                    className="button"
+                                    disabled={busy}
+                                    onClick={() => setChosen(chosen.length === pageCount
+                                        ? []
+                                        : Array.from({ length: pageCount }, (_, i) => i))}
+                                >
+                                    {chosen.length === pageCount ? '모두 해제' : '모두 선택'}
+                                </button>
+                            )}
+                        </div>
+                        <div className="page-checklist">
+                            {pageNames.map((name, i) => (
+                                <label key={i} className="checkbox-row">
+                                    <input
+                                        type="checkbox"
+                                        checked={chosen.includes(i)}
+                                        disabled={busy || pageCount === 1}
+                                        onChange={() => toggleChosen(i)}
+                                    />
+                                    {i + 1}. {name}
+                                </label>
+                            ))}
+                        </div>
+                    </div>
                 )}
                 {isDrawio && (
                     <div role="radiogroup" aria-label="도형 변환">
@@ -177,11 +218,12 @@ export function ImportDialog({ request, onClose }: Props) {
                 )}
                 <div className="import-summary" aria-live="polite">
                     {error && <div role="alert">{error}</div>}
-                    {!error && !previews && '페이지를 읽는 중입니다…'}
-                    {previews && (
+                    {!error && !chosenPreviews && '페이지를 읽는 중입니다…'}
+                    {chosenPreviews?.length === 0 && '불러올 페이지를 고르세요.'}
+                    {chosenPreviews && chosenPreviews.length > 0 && (
                         <>
                             <strong>
-                                {mode === 'open' && `페이지 ${previews.length}개 · `}
+                                {(mode === 'open' || chosenPreviews.length > 1) && `페이지 ${chosenPreviews.length}개 · `}
                                 상자 {nodeCount}개 · 선 {lineCount}개
                             </strong>
                             {paper && <span> · 원본 용지 {paper.width} × {paper.height}px</span>}
@@ -202,14 +244,20 @@ export function ImportDialog({ request, onClose }: Props) {
                         모든 페이지를 새 문서로 열고 선의 경로를 다시 계산합니다. 저장할 때 .ttd 파일을 만듭니다.
                     </p>
                 )}
-                {mode === 'import' && isPageEmpty && <p className="hint">현재 페이지가 비어 있어 이 페이지에 불러옵니다.</p>}
+                {mode === 'import' && isPageEmpty && (
+                    <p className="hint">
+                        {chosen.length > 1
+                            ? '현재 페이지가 비어 있어 첫 페이지는 이 페이지에, 나머지는 그 뒤에 새 페이지로 불러옵니다.'
+                            : '현재 페이지가 비어 있어 이 페이지에 불러옵니다.'}
+                    </p>
+                )}
                 {mode === 'import' && !isPageEmpty && (
                     <div role="radiogroup" aria-label="불러올 곳">
                         <label className="checkbox-row">
                             <input
                                 type="radio"
                                 name="placement"
-                                checked={!isPaste}
+                                checked={!willPaste}
                                 disabled={busy}
                                 onChange={() => setIsPaste(false)}
                             />
@@ -219,19 +267,27 @@ export function ImportDialog({ request, onClose }: Props) {
                             <input
                                 type="radio"
                                 name="placement"
-                                checked={isPaste}
-                                disabled={busy}
+                                checked={willPaste}
+                                disabled={busy || !canPaste}
                                 onChange={() => setIsPaste(true)}
                             />
                             현재 페이지에 붙여넣기
                         </label>
-                        <p className="hint">붙여넣은 도형은 화면 가운데에 놓이고 선택됩니다.</p>
+                        <p className="hint">
+                            {canPaste
+                                ? '붙여넣은 도형은 화면 가운데에 놓이고 선택됩니다.'
+                                : '붙여넣기는 페이지를 하나만 골랐을 때 할 수 있습니다.'}
+                        </p>
                     </div>
                 )}
             </div>
             <div className="button-row">
                 <button className="button" disabled={busy} onClick={onClose}>취소</button>
-                <button className="button primary" disabled={!previews || busy} onClick={() => void confirm()}>
+                <button
+                    className="button primary"
+                    disabled={!chosenPreviews || chosenPreviews.length === 0 || busy}
+                    onClick={() => void confirm()}
+                >
                     {mode === 'open' ? '열기' : '불러오기'}
                 </button>
             </div>

@@ -32,10 +32,10 @@ import type {
 } from '../src/renderer/src/model/types';
 import {
     addPage, closeExportDialog, closeImportDialog, commitDiagram, commitNodeText, deletePage, deleteSelection,
-    duplicatePage, getPages, getTargetCells, importPage, isDirty, loadDocument, markSaved, mergeSelectedCells,
-    movePage, openNodeLink, redo, renamePage, selectCells, setFontSize, setLineSpacing, setNodeFill, setSelection,
-    setTextAlign, setTextColor, setVerticalAlign, stepFontSize, switchPage, switchPageBy, toggleStyle, undo,
-    useEditorStore,
+    duplicatePage, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
+    movePage, openNodeLink, pastePage, redo, renamePage, selectCells, setFontSize, setLineSpacing, setNodeFill,
+    setSelection, setTextAlign, setTextColor, setVerticalAlign, stepFontSize, switchPage, switchPageBy, toggleStyle,
+    undo, useEditorStore,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, saveDocument, writeExport,
@@ -1566,14 +1566,16 @@ tests.set('Imports fill an empty page, add a page, or paste into the middle of t
     const get = useEditorStore.getState;
     useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
 
-    importPage({ name: 'Rack', diagram: imported }, true);
-    check(get().pages.length === 1 && get().diagram === imported && get().pages[0].name === '페이지 1', 'empty page');
-    importPage({ name: 'Rack', diagram: parseDiagram(classSample) }, false);
-    check(get().pages.length === 2 && get().pages[1].name === 'Rack' && get().pageId === get().pages[1].id, 'new page');
+    // An empty page gives its place to the imported page, name and all.
+    pastePage({ name: 'Rack', diagram: imported });
+    check(get().pages.length === 1 && get().diagram === imported && get().pages[0].name === 'Rack', 'empty page');
+    importPages([{ name: 'Class', diagram: parseDiagram(classSample) }]);
+    check(get().pages.length === 2 && get().pages[1].name === 'Class' && get().pageId === get().pages[1].id,
+        'new page');
 
     switchPage(get().pages[0].id);
     useEditorStore.setState({ viewport: { x: 0, y: 0, zoom: 1 } });
-    importPage({ name: 'Rack', diagram: imported }, true);
+    pastePage({ name: 'Rack', diagram: imported });
     const { diagram, selection } = get();
     check(get().pages.length === 2 && diagram.nodes.length === 6 && diagram.lines.length === 2, 'pasted');
     const pasted = diagram.nodes.slice(3);
@@ -1589,6 +1591,40 @@ tests.set('Imports fill an empty page, add a page, or paste into the middle of t
     check(left % 10 === source.x % 10, 'on the grid');
     undo();
     check(get().diagram === imported, 'undo paste');
+});
+
+tests.set('Imports bring several pages after the active page in one undo step', async () => {
+    const get = useEditorStore.getState;
+    const names = () => get().pages.map((page) => page.name).join();
+    const sources = [
+        { name: 'X', diagram: parseDiagram(classSample) },
+        { name: 'Y', diagram: parseDiagram(ttcSample) },
+    ];
+
+    loadDocument(createDocument(parseDiagram(classSample)), null);
+    renamePage(get().pageId, 'A');
+    addPage();
+    renamePage(get().pageId, 'B');
+    switchPage(get().pages[0].id);
+    importPages(sources);
+    check(names() === 'A,X,Y,B' && get().pageId === get().pages[1].id, `added after the active page: ${names()}`);
+    check(get().diagram === sources[0].diagram && get().pages[2].diagram === sources[1].diagram, 'page contents');
+    undo();
+    check(names() === 'A,B' && get().pageId === get().pages[0].id, `one undo step: ${names()}`);
+    redo();
+    check(names() === 'A,X,Y,B' && get().pageId === get().pages[1].id, `redo: ${names()}`);
+
+    // An empty active page takes the first page, and the rest follow it.
+    loadDocument(createDocument(), null);
+    const emptyId = get().pageId;
+    addPage();
+    renamePage(get().pageId, 'Q');
+    switchPage(emptyId);
+    importPages(sources);
+    check(names() === 'X,Y,Q' && get().pageId === emptyId && get().diagram === sources[0].diagram,
+        `empty page replaced: ${names()}`);
+    undo();
+    check(names() === '페이지 1,Q' && get().diagram.nodes.length === 0, `undo: ${names()}`);
 });
 
 tests.set('Import reads Twin Turbo and draw.io files into the import dialog without opening them', async () => {

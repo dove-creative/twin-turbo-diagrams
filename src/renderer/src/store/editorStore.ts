@@ -508,24 +508,42 @@ export function movePage(pageId: string, step: number): void {
     commitPages(pages, state.pageId);
 }
 
+/** A page of another file to bring into the document. */
+export type PageSource = Pick<DiagramPage, 'name' | 'diagram'>;
+
 /**
- * Brings a page of another file into the document. An empty active page takes it. Otherwise it becomes a new page
- * after the active one, or with `paste` its shapes go into the middle of the view on the active page, selected.
+ * Brings pages of another file into the document as new pages after the active one, in their order, and shows the
+ * first of them. An empty active page gives its place to the first page. One undo step takes them all back.
  */
-export function importPage(source: Pick<DiagramPage, 'name' | 'diagram'>, paste: boolean): void {
+export function importPages(sources: readonly PageSource[]): void {
+    if (sources.length === 0)
+        return;
+
+    const state = getState();
+    const pages = getPages(state);
+    const index = getPageIndex(state, state.pageId);
+    const replacesActive = isEmptyDiagram(state.diagram);
+    const added = sources.map((source, i) => {
+        const page = createPage(source.name, source.diagram);
+        return replacesActive && i === 0 ? { ...page, id: state.pageId } : page;
+    });
+    commitPages([...pages.slice(0, replacesActive ? index : index + 1), ...added, ...pages.slice(index + 1)],
+        added[0].id);
+
+    // The active page kept the view of the empty page that it was.
+    if (replacesActive)
+        fitToContent();
+}
+
+/**
+ * Puts the shapes of another file's page into the middle of the view on the active page, selected. An empty active
+ * page takes the whole page instead.
+ */
+export function pastePage(source: PageSource): void {
     const state = getState();
 
     if (isEmptyDiagram(state.diagram)) {
-        commitDiagram(source.diagram);
-        fitToContent();
-        return;
-    }
-
-    if (!paste) {
-        const pages = getPages(state);
-        const page = createPage(source.name, source.diagram);
-        const index = getPageIndex(state, state.pageId) + 1;
-        commitPages([...pages.slice(0, index), page, ...pages.slice(index)], page.id);
+        importPages([source]);
         return;
     }
 

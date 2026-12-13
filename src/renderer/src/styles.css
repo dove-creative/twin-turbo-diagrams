@@ -442,6 +442,16 @@ kbd {
   width: 75%;
 }
 
+/* Pages of the file to import. A long list scrolls. */
+.page-checklist {
+  max-height: 180px;
+  margin-top: 8px;
+  padding: 0 12px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 .import-summary {
   margin: 18px 0 12px;
   padding: 14px 16px;
