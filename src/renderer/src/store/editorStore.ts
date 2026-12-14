@@ -9,12 +9,12 @@ import {
     MAX_ZOOM,
     MIN_ZOOM,
 } from '../model/constants';
-import { growParentsOf, settleIntoContainers } from '../model/containment';
+import { CONTAINER_MARGIN, growParentsOf, settleIntoContainers } from '../model/containment';
 import {
     addLine,
     addNodes,
     alignOrigin,
-    buildNodeMap,
+    collectWithDescendants,
     copyFragment,
     createLine,
     createNode,
@@ -32,12 +32,14 @@ import {
     type DiagramFragment,
 } from '../model/diagram';
 import type { DrawioPage } from '../model/drawio/xml';
-import { containsRect, getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
+import { getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
 import {
     createSingleCell,
     findCellIndex,
+    getCellIndexAt,
     getCellIndexesInRange,
     getCellRange,
+    getCellRect,
     getColumnCount,
     getRowCount,
     hasGrid,
@@ -269,8 +271,11 @@ export function joinSelectionSteps(nodeIds: string[]): void {
 }
 
 let clipboard: DiagramFragment | null = null;
-/** Offset of the last paste and how many pastes in a row took it, so that repeated pastes step aside. */
-let lastPaste: { offset: Point; count: number } | null = null;
+/**
+ * Offset of the last paste, how many pastes in a row took it and the copies they made, so that repeated pastes step
+ * aside.
+ */
+let lastPaste: { offset: Point; count: number; copyIds: Set<string> } | null = null;
 /** Pointer position in pixels from the canvas's top left corner, or `null` while the pointer is elsewhere. */
 let canvasPointer: Point | null = null;
 /** Views of the pages shown before, so that going back to a page shows it as it was left. */
@@ -861,13 +866,18 @@ export function setCanvasPointer(point: Point | null): void {
     canvasPointer = point;
 }
 
-/** Canvas point under the pointer while the pointer is over the canvas, and the center of the view otherwise. */
-export function getPointerOrViewportCenter(): Point {
+/** Canvas point under the pointer, or `null` while the pointer is off the canvas. */
+export function getCanvasPointer(): Point | null {
     if (canvasPointer === null)
-        return getViewportCenter();
+        return null;
 
     const { viewport } = getState();
     return { x: (canvasPointer.x - viewport.x) / viewport.zoom, y: (canvasPointer.y - viewport.y) / viewport.zoom };
+}
+
+/** Canvas point under the pointer while the pointer is over the canvas, and the center of the view otherwise. */
+export function getPointerOrViewportCenter(): Point {
+    return getCanvasPointer() ?? getViewportCenter();
 }
 
 export function focusNode(nodeId: string): void {
@@ -1589,8 +1599,9 @@ function keepSelectionToPaste(): boolean {
 }
 
 /**
- * Puts the copied shapes in the middle of the view, selected. They go into the innermost box under the middle that
- * can hold them. Pasting again without moving the view steps each copy down and right of the one before.
+ * Puts the copied shapes with their top left corner at the pointer, or in the middle of the view while the pointer is
+ * off the canvas, selected. A corner inside a box puts them in the cell there, within its margin, and the cell grows
+ * to hold them. Pasting again without moving the pointer or the view steps each copy down and right of the one before.
  */
 export function pasteClipboard(): void {
     const { diagram } = getState();
@@ -1599,33 +1610,47 @@ export function pasteClipboard(): void {
     if (clipboard === null || bounds === null)
         return;
 
+    const pointer = getCanvasPointer();
     const center = getViewportCenter();
-    const base = {
-        x: snapToGrid(center.x - bounds.x - bounds.width / 2),
-        y: snapToGrid(center.y - bounds.y - bounds.height / 2),
-    };
+    const base = pointer === null
+        ? {
+            x: snapToGrid(center.x - bounds.x - bounds.width / 2),
+            y: snapToGrid(center.y - bounds.y - bounds.height / 2),
+        }
+        : { x: snapToGrid(pointer.x) - bounds.x, y: snapToGrid(pointer.y) - bounds.y };
     const isRepeated = lastPaste !== null && lastPaste.offset.x === base.x && lastPaste.offset.y === base.y;
     const count = isRepeated ? lastPaste!.count + 1 : 0;
+    // A copy that steps aside overlaps the copies before it, which do not take it in.
+    const copyIds = isRepeated ? lastPaste!.copyIds : new Set<string>();
     const step = GRID_SIZE * 2 * count;
     const offset = { x: base.x + step, y: base.y + step };
-    lastPaste = { offset: base, count };
 
-    const placed = { ...bounds, x: bounds.x + offset.x, y: bounds.y + offset.y };
-    const nodeMap = buildNodeMap(diagram);
-    let container = findTopmostNodeAt(diagram, getCenter(placed), { containersOnly: true });
+    const corner = { x: bounds.x + offset.x, y: bounds.y + offset.y };
+    const container = findTopmostNodeAt(diagram, corner, { containersOnly: true, excludedIds: copyIds });
+    let parentCell: CellRef | undefined;
 
-    while (container !== null && !containsRect(container, placed))
-        container = container.parentId === null ? null : nodeMap.get(container.parentId) ?? null;
+    if (container !== null) {
+        const cell = container.cells[getCellIndexAt(container, corner)];
+        const rect = getCellRect(container, cell);
+        offset.x += Math.max(0, rect.x + CONTAINER_MARGIN - corner.x);
+        offset.y += Math.max(0, rect.y + CONTAINER_MARGIN - corner.y);
+        parentCell = hasGrid(container) ? { row: cell.row, column: cell.column } : undefined;
+    }
 
     const result = insertFragment(diagram, clipboard, offset);
-    // The copies leave the cells they were copied from and settle into the cell under them.
-    const placedNodes = updateNodes(
+    // The copies leave the cells they were copied from for the cell under the corner.
+    const placed = updateNodes(
         reparentNodes(result.diagram, result.nodeIds, container?.id ?? null),
         result.nodeIds,
-        { parentCell: undefined },
+        { parentCell },
     );
-    commitDiagram(settleIntoContainers(placedNodes, result.nodeIds));
+    commitDiagram(growParentsOf(placed, result.nodeIds));
     setSelection({ nodeIds: result.nodeIds, lineIds: result.lineIds });
+
+    for (const id of collectWithDescendants(placed, result.nodeIds))
+        copyIds.add(id);
+
+    lastPaste = { offset: base, count, copyIds };
 }
 
 export function duplicateSelection(): void {

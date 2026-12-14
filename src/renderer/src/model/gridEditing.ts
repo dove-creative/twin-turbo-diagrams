@@ -1,6 +1,6 @@
 import { MIN_CELL_SIZE, MIN_NODE_SIZE } from './constants';
 import { CONTAINER_MARGIN, growContainers, settleIntoContainers } from './containment';
-import { buildNodeMap, moveItems, updateNode } from './diagram';
+import { buildNodeMap, moveItems, removeItems, updateNode } from './diagram';
 import { getCenter } from './geometry';
 import {
     compactGrid,
@@ -13,6 +13,7 @@ import {
     getCellRect,
     getChildCellIndex,
     getColumnCount,
+    getRowCount,
     transposeNode,
     type CellRange,
 } from './grid';
@@ -238,11 +239,29 @@ export function insertGridLine(diagram: Diagram, nodeId: string, axis: GridAxis,
 }
 
 /**
- * Removes the columns of a block, and the box shrinks by their width. Children of a removed cell move into the
- * neighboring cell. At least one column stays.
+ * Removes the columns of a block, and the box shrinks by their width. Children of a removed cell go with it, with
+ * their descendants and the lines attached to them. Children of a merged cell that keeps some of its columns settle
+ * into what is left of it. At least one column stays.
  */
 export function removeGridLines(diagram: Diagram, nodeId: string, axis: GridAxis, start: number, end: number): Diagram {
-    return editGrid(diagram, nodeId, axis, (node, childCells) => {
+    const container = diagram.nodes.find((node) => node.id === nodeId);
+    const count = container === undefined ? 0 : axis === 'column' ? getColumnCount(container) : getRowCount(container);
+
+    if (container === undefined || start < 0 || end > count || end - start >= count || end <= start)
+        return diagram;
+
+    const removedChildIds = diagram.nodes
+        .filter((child) => {
+            if (child.parentId !== nodeId)
+                return false;
+
+            const cell = container.cells[getChildCellIndex(container, child)];
+            const [first, span] = axis === 'column' ? [cell.column, cell.columnSpan] : [cell.row, cell.rowSpan];
+            return first >= start && first + span <= end;
+        })
+        .map((child) => child.id);
+
+    return editGrid(removeItems(diagram, removedChildIds, []), nodeId, axis, (node, childCells) => {
         const count = getColumnCount(node);
 
         if (start < 0 || end > count || end - start >= count || end <= start)
@@ -281,7 +300,8 @@ export function removeGridLines(diagram: Diagram, nodeId: string, axis: GridAxis
                 };
             }
 
-            // The neighbor on the left, or on the right of the first column.
+            // Only line ends are left in a removed cell. They go to the neighbor on the left, or on the right of the
+            // first column.
             const neighbor = getCellIndexAtPosition(shrunk, cell.row, start > 0 ? start - 1 : start);
             return { cell: neighbor, shift: 0, settles: true };
         });

@@ -46,7 +46,7 @@ import {
     receivePreferences, setSelection, setTextAlign, setTextColor, setVerticalAlign, setViewport, stepFontSize,
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
     updateGesture, useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
-    pasteClipboard, copyLineStyle, mergeSelectedBoxes,
+    pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -852,10 +852,10 @@ tests.set('Cells keep their children as columns are added, moved and removed', a
     diagram = moveGridLine(diagram, 't', 'column', 0, 160);
     check(node('t').columnLines.join() === '160', 'line moves away from the child');
 
-    // Removing the child's column moves it into the neighboring cell, which grows to hold it.
+    // Removing the child's column removes the child, and the title that spans both columns keeps the other one.
     diagram = removeGridLines(diagram, 't', 'column', 0, 1);
     check(formatCells(node('t')) === '0,0,1,1:제목 1,0,1,1:', 'one column left');
-    check(node('c').x === 10 && node('t').width === 80, 'child settled in the remaining column');
+    check(diagram.nodes.length === 1 && node('t').width === 40, 'child removed with its column');
 
     // Adding a row to a plain box adds a cell instead of stretching the first one.
     let plain: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 0 }, null), id: 'p' }], lines: [] };
@@ -1297,7 +1297,7 @@ tests.set('Lines keep their colors through saves, draw.io, images and style copi
     check(useEditorStore.getState().diagram.lines[1].color === '#dc2626', 'style paste carries the color');
 });
 
-tests.set('Pasting puts the copies in the middle of the view, inside the box there', async () => {
+tests.set('Pasting puts the top left of the copies at the pointer, inside the box there', async () => {
     const get = useEditorStore.getState;
     const desktopApi = window.desktopApi;
     window.desktopApi = { writeClipboardText: () => {} } as Partial<DesktopApi> as Window['desktopApi'];
@@ -1310,19 +1310,34 @@ tests.set('Pasting puts the copies in the middle of the view, inside the box the
         setSelection({ nodeIds: ['a'], lineIds: [] });
         copySelection();
         const pasted = () => get().diagram.nodes.find((node) => node.id === get().selection.nodeIds[0])!;
-        pasteClipboard();
-        let node = pasted();
-        check(node.x === 140 && node.y === 130 && node.parentId === 'c', `centered in the box ${node.x} ${node.y}`);
-        pasteClipboard();
-        node = pasted();
-        check(node.x === 160 && node.y === 150 && node.parentId === 'c', 'a second paste steps aside');
+        // The pointer is in canvas element coordinates, 200 and 150 right of and below the diagram's origin.
+        const pasteAt = (x: number, y: number) => {
+            setCanvasPointer({ x: x + 200, y: y + 150 });
+            pasteClipboard();
+            return pasted();
+        };
 
-        // Elsewhere in the view, a paste starts again in the middle, and it stays on the page outside boxes.
+        let node = pasteAt(101, 48);
+        check(node.x === 100 && node.y === 50 && node.parentId === 'c', `in the box ${node.x} ${node.y}`);
+        node = pasteAt(101, 48);
+        // The copy overlaps the one before, and still goes into the box under the pointer.
+        check(node.x === 120 && node.y === 70 && node.parentId === 'c', `stepped aside into ${node.parentId}`);
+        node = pasteAt(2, 3);
+        check(node.x === 10 && node.y === 10 && node.parentId === 'c', `within the margin ${node.x} ${node.y}`);
+        node = pasteAt(350, 250);
+        const grown = get().diagram.nodes.find((item) => item.id === 'c')!;
+        check(node.x === 350 && grown.width === 480 && grown.height === 300, `the box grows ${grown.width}`);
+        node = pasteAt(600, 500);
+        check(node.x === 600 && node.y === 500 && node.parentId === null, `on the page ${node.x} ${node.y}`);
+
+        // Off the canvas, the copies go to the middle of the view.
+        setCanvasPointer(null);
         setViewport({ x: -600, y: -450, zoom: 1 });
         pasteClipboard();
         node = pasted();
-        check(node.x === 940 && node.y === 730 && node.parentId === null, `on the page ${node.x} ${node.y}`);
+        check(node.x === 940 && node.y === 730 && node.parentId === null, `in the middle ${node.x} ${node.y}`);
     } finally {
+        setCanvasPointer(null);
         window.desktopApi = desktopApi;
     }
 });
@@ -1347,6 +1362,25 @@ tests.set('Delete removes whole selected rows or columns and clears the text of 
     selectCells('g', { row: 0, column: 0 }, { row: 1, column: 0 });
     deleteSelection();
     check(formatCells(node()) === '0,0,1,1: 1,0,1,1:', 'text cleared ' + formatCells(node()));
+
+    // The boxes in a removed row go with it, with what they hold and the lines attached to them.
+    const titled = { ...createTitledBox({ x: 0, y: 300 }, null), id: 't' };
+    const inner = { ...createNode('box', { x: 10, y: 340 }, 't'), id: 'k', parentCell: { row: 1, column: 0 } };
+    const nested = { ...createNode('text', { x: 20, y: 350 }, 'k'), id: 'n' };
+    const lines = [
+        link('to-inner', 'o', undefined, 'k', undefined),
+        link('to-nested', 'n', undefined, 'o', undefined),
+        attach(link('to-box', 'o', undefined, 't', undefined), { row: 0, column: 0 }, { row: 1, column: 0 }),
+    ];
+    loadDocument(toDocument({ nodes: [titled, inner, nested, box('o', 400, 300)], lines }), null);
+    selectCells('t', { row: 1, column: 0 });
+    deleteSelection();
+    const { nodes, lines: kept } = get().diagram;
+    check(nodes.map((item) => item.id).join() === 't,o', 'boxes removed ' + nodes.map((item) => item.id));
+    check(kept.length === 1 && kept[0].id === 'to-box', 'lines removed ' + kept.map((line) => line.id));
+    check(kept[0].end.nodeId === 't' && kept[0].end.cell?.row === 0, 'a line on the box moves to the row left');
+    undo();
+    check(get().diagram.nodes.length === 4 && get().diagram.lines.length === 3, 'undo brings them back');
 });
 
 tests.set('Dividers push the rows or columns beyond them once the cells between are at their smallest', async () => {
