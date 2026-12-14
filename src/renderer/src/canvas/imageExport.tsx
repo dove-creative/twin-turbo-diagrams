@@ -338,7 +338,7 @@ function drawLine({ line, points, start, end }: DrawnLine): string {
     const parts = [element('polyline', {
         points: points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' '),
         fill: 'none',
-        stroke: INK,
+        stroke: line.color,
         'stroke-linejoin': 'round',
         'stroke-dasharray': line.dashed ? LINE_DASH_ARRAY : undefined,
     })];
@@ -353,8 +353,8 @@ function drawLine({ line, points, start, end }: DrawnLine): string {
         parts.push(element('path', {
             d: path,
             transform: getMarkerTransform({ tip: { x: round(tip.x), y: round(tip.y) }, angle: round(angle) }),
-            fill: isFilledMarker(marker) ? INK : 'none',
-            stroke: INK,
+            fill: isFilledMarker(marker) ? line.color : 'none',
+            stroke: line.color,
             'stroke-width': MARKER_STROKE_WIDTH,
             'stroke-linejoin': 'miter',
         }));

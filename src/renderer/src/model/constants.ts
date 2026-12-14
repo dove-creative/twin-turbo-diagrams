@@ -90,7 +90,11 @@ export const LINE_MARKER_LABELS: Record<LineMarker, string> = {
 export const LINE_SIDES: readonly LineSide[] = ['top', 'right', 'bottom', 'left'];
 
 export const DEFAULT_MARKER_SIZE = 100;
+/** Color of a line and its end markers until the user picks another. */
+export const DEFAULT_LINE_COLOR = '#111111';
 export const MARKER_SIZES: readonly number[] = [50, 75, 100, 125, 150, 200, 300];
+/** Sizes in percent that the user can type for end markers. */
+export const MARKER_SIZE_RANGE = { min: 10, max: 500 };
 
 /** Length of a line added from the shape panel. */
 export const DEFAULT_LINE_LENGTH = 400;

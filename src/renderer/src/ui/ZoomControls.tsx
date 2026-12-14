@@ -20,7 +20,7 @@ export function ZoomControls() {
             <IconButton label="확대 (Ctrl+=)" onClick={() => zoomBy(ZOOM_STEP)}>
                 <PlusIcon size={16} />
             </IconButton>
-            <IconButton label="전체 보기 (Ctrl+Shift+H)" onClick={fitToContent}>
+            <IconButton label="전체 보기 (Z)" onClick={fitToContent}>
                 <FitIcon size={16} />
             </IconButton>
         </div>

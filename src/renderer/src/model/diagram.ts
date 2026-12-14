@@ -1,4 +1,5 @@
 import {
+    DEFAULT_LINE_COLOR,
     DEFAULT_MARKER_SIZE,
     DEFAULT_NODE_SIZES,
     DEFAULT_NODE_TEXTS,
@@ -74,6 +75,7 @@ export function createLine(start: DiagramLine['start'], end: DiagramLine['end'],
         endMarker,
         markerSize: DEFAULT_MARKER_SIZE,
         dashed: false,
+        color: DEFAULT_LINE_COLOR,
     };
 }
 

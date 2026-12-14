@@ -14,6 +14,7 @@ import {
     addLine,
     addNodes,
     alignOrigin,
+    buildNodeMap,
     copyFragment,
     createLine,
     createNode,
@@ -24,12 +25,14 @@ import {
     measureDiagram,
     moveItems,
     removeItems,
+    reparentNodes,
     updateLines,
     updateNode,
+    updateNodes,
     type DiagramFragment,
 } from '../model/diagram';
 import type { DrawioPage } from '../model/drawio/xml';
-import { getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
+import { containsRect, getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
 import {
     createSingleCell,
     findCellIndex,
@@ -41,7 +44,9 @@ import {
     type CellRange,
 } from '../model/grid';
 import {
+    getBoxMerge,
     insertGridLine,
+    mergeBoxes,
     mergeGridCells,
     removeGridLines,
     splitGridCells,
@@ -51,6 +56,7 @@ import {
 } from '../model/gridEditing';
 import { getNextFontSize, hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
 import { createDocument, createPage, getNewPageName, isEmptyDiagram } from '../model/pages';
+import { describeSelection } from '../model/selectionReference';
 import { measureTextNode } from '../model/textMeasure';
 import type {
     LineEnd,
@@ -190,6 +196,10 @@ export interface EditorState {
     fileNotice: FileNotice | null;
     /** Style of new arrows, which the user sets from a line. */
     lineStyle: LineStyle;
+    /** Line style that the user copied to paste onto other lines. It lasts until the window closes. */
+    copiedLineStyle: LineStyle | null;
+    /** Two boxes, selected together and both with memos, that wait for the user to pick the memo that stays. */
+    boxMergeChoice: { firstId: string; secondId: string } | null;
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
     isGridVisible: boolean;
     propertyPanelWidth: number;
@@ -227,6 +237,8 @@ export const useEditorStore = create<EditorState>(() => ({
     importRequest: null,
     exportTarget: null,
     fileNotice: null,
+    copiedLineStyle: null,
+    boxMergeChoice: null,
     // The panels open as they were left, with the other settings of the app.
     ...loadPreferences(),
 }));
@@ -234,8 +246,31 @@ export const useEditorStore = create<EditorState>(() => ({
 const getState = useEditorStore.getState;
 const setState = useEditorStore.setState;
 
+/** Step at which each selected node joined the selection. Nodes that joined in one step share it. */
+let selectionSteps = new Map<string, number>();
+let selectionStepCount = 0;
+
+useEditorStore.subscribe((state, previous) => {
+    if (state.selection.nodeIds === previous.selection.nodeIds)
+        return;
+
+    selectionStepCount++;
+    selectionSteps = new Map(state.selection.nodeIds.map((id) => [id, selectionSteps.get(id) ?? selectionStepCount]));
+});
+
+/** Counts the given selected nodes as selected together, as a marquee selects them over several moves. */
+export function joinSelectionSteps(nodeIds: string[]): void {
+    selectionStepCount++;
+
+    for (const id of nodeIds) {
+        if (selectionSteps.has(id))
+            selectionSteps.set(id, selectionStepCount);
+    }
+}
+
 let clipboard: DiagramFragment | null = null;
-let pasteCount = 0;
+/** Offset of the last paste and how many pastes in a row took it, so that repeated pastes step aside. */
+let lastPaste: { offset: Point; count: number } | null = null;
 /** Pointer position in pixels from the canvas's top left corner, or `null` while the pointer is elsewhere. */
 let canvasPointer: Point | null = null;
 /** Views of the pages shown before, so that going back to a page shows it as it was left. */
@@ -1018,6 +1053,14 @@ export function updateLineProperties(lineIds: string[], patch: Partial<DiagramLi
     commitDiagram(updateLines(getState().diagram, lineIds, patch));
 }
 
+/** Shows a line color while a color picker is open. The picker's first change starts one history step. */
+export function previewLineColor(lineIds: string[], color: string): void {
+    if (getState().gestureBase === null)
+        beginGesture();
+
+    updateGesture(updateLines(getState().diagram, lineIds, { color }));
+}
+
 /** Sets the background of the nodes' cells: the given block of cells, or every cell. */
 export function setNodeFill(nodeIds: string[], fill: string, range?: CellRange): void {
     commitDiagram(updateCells(getState().diagram, nodeIds, { fill }, range));
@@ -1086,6 +1129,69 @@ export function splitSelectedCells(): void {
     commitDiagram(splitGridCells(diagram, node.id, range));
     const last = { row: range.rowEnd - 1, column: range.columnEnd - 1 };
     selectCells(node.id, { row: range.row, column: range.column }, last);
+}
+
+// Merging boxes
+
+/** The two selected boxes, when the selection is just two boxes that can merge. */
+export function getSelectedBoxPair(diagram: Diagram, selection: Selection): [DiagramNode, DiagramNode] | null {
+    if (selection.nodeIds.length !== 2 || selection.lineIds.length > 0)
+        return null;
+
+    const merge = getBoxMerge(diagram, selection.nodeIds[0], selection.nodeIds[1]);
+    return merge === null ? null : [merge.first, merge.second];
+}
+
+export function hasMemo(node: DiagramNode): boolean {
+    return node.summary.trim() !== '' || node.detail.trim() !== '';
+}
+
+/**
+ * Merges the two selected boxes into one. The merged box keeps the memo of the box with a memo, or of the box selected
+ * first when both have one. When both have memos and were selected together, the user picks the memo first.
+ */
+export function mergeSelectedBoxes(): void {
+    const { diagram, selection } = getState();
+    const pair = getSelectedBoxPair(diagram, selection);
+
+    if (pair === null)
+        return;
+
+    const [first, second] = selection.nodeIds;
+    const withMemo = pair.filter(hasMemo);
+
+    if (withMemo.length === 1) {
+        mergeBoxesKeeping(withMemo[0].id);
+        return;
+    }
+
+    const firstStep = selectionSteps.get(first) ?? 0;
+    const secondStep = selectionSteps.get(second) ?? 0;
+
+    if (withMemo.length === 2 && firstStep === secondStep) {
+        // The choice lists the boxes in reading order, top to bottom or left to right.
+        setState({ boxMergeChoice: { firstId: pair[0].id, secondId: pair[1].id } });
+        return;
+    }
+
+    mergeBoxesKeeping(secondStep < firstStep ? second : first);
+}
+
+/** Merges the two selected boxes, keeping the id, memos and link of the given one. */
+export function mergeBoxesKeeping(keptId: string): void {
+    const { diagram, selection } = getState();
+    const otherId = selection.nodeIds.find((id) => id !== keptId);
+    setState({ boxMergeChoice: null });
+
+    if (otherId === undefined || getBoxMerge(diagram, keptId, otherId) === null)
+        return;
+
+    commitDiagram(mergeBoxes(diagram, keptId, otherId));
+    setSelection({ nodeIds: [keptId], lineIds: [] });
+}
+
+export function cancelBoxMerge(): void {
+    setState({ boxMergeChoice: null });
 }
 
 /** Whether the selected cells include a merged cell. */
@@ -1279,15 +1385,67 @@ export function createNewLine(start: LineEnd, end: LineEnd, kind: 'arrow' | 'lin
     return kind === 'arrow' ? { ...line, ...lineStyle } : { ...line, markerSize: lineStyle.markerSize };
 }
 
+/** Whether a line has a marker at either end, which makes it an arrow rather than a plain line. */
+export function isArrow(line: LineStyle): boolean {
+    return line.startMarker !== 'none' || line.endMarker !== 'none';
+}
+
+export function hasLineStyle(line: LineStyle, style: LineStyle): boolean {
+    return line.startMarker === style.startMarker && line.endMarker === style.endMarker
+        && line.markerSize === style.markerSize && line.dashed === style.dashed && line.color === style.color;
+}
+
+/** The style that every line shares, or `null` when there are no lines or their styles differ. */
+export function getCommonLineStyle(lines: DiagramLine[]): LineStyle | null {
+    if (lines.length === 0 || !lines.every((line) => hasLineStyle(line, lines[0])))
+        return null;
+
+    const { startMarker, endMarker, markerSize, dashed, color } = lines[0];
+    return { startMarker, endMarker, markerSize, dashed, color };
+}
+
+/**
+ * Selected lines that line styles apply to. A selection of lines alone gives every line. A selection with nodes, such
+ * as one of everything, gives only its arrows, so that plain lines such as section boundaries keep their look.
+ */
+export function getStyleTargetLines(diagram: Diagram, selection: Selection): DiagramLine[] {
+    const lines = diagram.lines.filter((line) => selection.lineIds.includes(line.id));
+    return selection.nodeIds.length === 0 ? lines : lines.filter(isArrow);
+}
+
+/** Keeps the style of the selected lines to paste onto other lines. Lines of different styles give no style. */
+export function copyLineStyle(): void {
+    const { diagram, selection } = getState();
+    const style = getCommonLineStyle(getStyleTargetLines(diagram, selection));
+
+    if (style !== null)
+        setState({ copiedLineStyle: style });
+}
+
+/** Gives the selected lines the copied style in one history step. */
+export function pasteLineStyle(): void {
+    const { diagram, selection, copiedLineStyle } = getState();
+
+    if (copiedLineStyle === null)
+        return;
+
+    const lineIds = getStyleTargetLines(diagram, selection)
+        .filter((line) => !hasLineStyle(line, copiedLineStyle))
+        .map((line) => line.id);
+
+    if (lineIds.length > 0)
+        commitDiagram(updateLines(diagram, lineIds, copiedLineStyle));
+}
+
 // Preferences
 
 /** Makes the style of a line the style of new arrows. A line without end markers is no arrow and is ignored. */
 export function setDefaultLineStyle(style: LineStyle): void {
-    if (style.startMarker === 'none' && style.endMarker === 'none')
+    if (!isArrow(style))
         return;
 
-    const { startMarker, endMarker, markerSize, dashed } = style;
-    applyPreferences({ lineStyle: { startMarker, endMarker, markerSize, dashed } });
+    const { startMarker, endMarker, markerSize, dashed, color } = style;
+    applyPreferences({ lineStyle: { startMarker, endMarker, markerSize, dashed, color } });
 }
 
 /** Shows or hides the canvas grid. Shapes keep snapping to it. */
@@ -1358,7 +1516,14 @@ export function deleteSelection(): void {
     const cells = getSelectedCells(diagram, selection);
 
     if (cells !== null) {
-        commitDiagram(updateCells(diagram, [cells.node.id], { text: '' }, cells.range));
+        // Whole rows or columns go with their cells. Other cells, and a block that fills the box, lose their text.
+        const axis = getWholeLinesAxis(cells.node, cells.range);
+
+        if (axis !== null)
+            removeSelectedGridLines(axis);
+        else
+            commitDiagram(updateCells(diagram, [cells.node.id], { text: '' }, cells.range));
+
         return;
     }
 
@@ -1366,30 +1531,100 @@ export function deleteSelection(): void {
     clearSelection();
 }
 
+/**
+ * Axis of the rows or columns that a block of cells fills from edge to edge, or `null` when it fills neither or
+ * removing them would leave the box no cells.
+ */
+export function getWholeLinesAxis(node: DiagramNode, range: CellRange): GridAxis | null {
+    const fillsRows = range.column === 0 && range.columnEnd >= getColumnCount(node);
+    const fillsColumns = range.row === 0 && range.rowEnd >= getRowCount(node);
+
+    if (fillsRows && !removesEveryLine(node, range, 'row'))
+        return 'row';
+
+    if (fillsColumns && !removesEveryLine(node, range, 'column'))
+        return 'column';
+
+    return null;
+}
+
+/**
+ * Keeps the selection to paste in the editor, and puts a text that names the selected shapes and their file on the
+ * clipboard, so that an agent's chat can take it.
+ */
 export function copySelection(): void {
+    const state = getState();
+    const { diagram, selection, filePath } = state;
+
+    if (!keepSelectionToPaste())
+        return;
+
+    const { id, name } = getActivePage(state);
+    window.desktopApi.writeClipboardText(describeSelection({
+        filePath,
+        page: { id, name },
+        diagram,
+        nodeIds: selection.nodeIds,
+        lineIds: selection.lineIds,
+        cellRange: getSelectedCells(diagram, selection)?.range,
+    }));
+}
+
+/** Cuts the selection to paste in the editor. The clipboard keeps its text, which would name deleted shapes. */
+export function cutSelection(): void {
+    if (keepSelectionToPaste())
+        deleteSelection();
+}
+
+/** Keeps a copy of the selected shapes for pasting. Returns `false` when nothing is selected. */
+function keepSelectionToPaste(): boolean {
     const { diagram, selection } = getState();
 
     if (selection.nodeIds.length === 0 && selection.lineIds.length === 0)
-        return;
+        return false;
 
     clipboard = copyFragment(diagram, selection.nodeIds, selection.lineIds);
-    pasteCount = 0;
+    lastPaste = null;
+    return true;
 }
 
-export function cutSelection(): void {
-    copySelection();
-    deleteSelection();
-}
-
+/**
+ * Puts the copied shapes in the middle of the view, selected. They go into the innermost box under the middle that
+ * can hold them. Pasting again without moving the view steps each copy down and right of the one before.
+ */
 export function pasteClipboard(): void {
-    if (clipboard === null)
+    const { diagram } = getState();
+    const bounds = clipboard === null ? null : measureDiagram(clipboard).bounds;
+
+    if (clipboard === null || bounds === null)
         return;
 
-    pasteCount++;
+    const center = getViewportCenter();
+    const base = {
+        x: snapToGrid(center.x - bounds.x - bounds.width / 2),
+        y: snapToGrid(center.y - bounds.y - bounds.height / 2),
+    };
+    const isRepeated = lastPaste !== null && lastPaste.offset.x === base.x && lastPaste.offset.y === base.y;
+    const count = isRepeated ? lastPaste!.count + 1 : 0;
+    const step = GRID_SIZE * 2 * count;
+    const offset = { x: base.x + step, y: base.y + step };
+    lastPaste = { offset: base, count };
 
-    const offset = GRID_SIZE * 2 * pasteCount;
-    const result = insertFragment(getState().diagram, clipboard, { x: offset, y: offset });
-    commitDiagram(growParentsOf(result.diagram, result.nodeIds));
+    const placed = { ...bounds, x: bounds.x + offset.x, y: bounds.y + offset.y };
+    const nodeMap = buildNodeMap(diagram);
+    let container = findTopmostNodeAt(diagram, getCenter(placed), { containersOnly: true });
+
+    while (container !== null && !containsRect(container, placed))
+        container = container.parentId === null ? null : nodeMap.get(container.parentId) ?? null;
+
+    const result = insertFragment(diagram, clipboard, offset);
+    // The copies leave the cells they were copied from and settle into the cell under them.
+    const placedNodes = updateNodes(
+        reparentNodes(result.diagram, result.nodeIds, container?.id ?? null),
+        result.nodeIds,
+        { parentCell: undefined },
+    );
+    commitDiagram(settleIntoContainers(placedNodes, result.nodeIds));
     setSelection({ nodeIds: result.nodeIds, lineIds: result.lineIds });
 }
 

@@ -29,13 +29,13 @@ import {
 } from '../src/renderer/src/model/grid';
 import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
 import {
-    insertGridLine, mergeGridCells, moveGridLine, removeGridLines, resizeBox, splitGridCells, updateCells,
-    type GridAxis, type ResizeMode,
+    getBoxMerge, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine, removeGridLines, resizeBox, splitGridCells,
+    updateCells, type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
 import { moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
-    CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, LineEnd, LineSide, NodeType, Point, TextRun,
-    TextStyle,
+    CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, LineEnd, LineMarker, LineSide, NodeType, Point,
+    TextRun, TextStyle,
 } from '../src/renderer/src/model/types';
 import {
     addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
@@ -45,7 +45,8 @@ import {
     setFontSize, setLineSpacing, setBottomPanelHeight, setFileExplorerWidth, setNodeFill, getViewportCenter,
     receivePreferences, setSelection, setTextAlign, setTextColor, setVerticalAlign, setViewport, stepFontSize,
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
-    updateGesture, useEditorStore,
+    updateGesture, useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
+    pasteClipboard, copyLineStyle, mergeSelectedBoxes,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -56,6 +57,7 @@ import {
     BOTTOM_PANEL_HEIGHT, DEFAULT_LINE_STYLE, FILE_EXPLORER_WIDTH, loadPreferences, PROPERTY_PANEL_WIDTH,
 } from '../src/renderer/src/store/preferences';
 import { getParentFolder, isInsideFolder } from '../src/renderer/src/ui/FileExplorer';
+import { MergeMemoDialog } from '../src/renderer/src/ui/MergeMemoDialog';
 import { HelpDialog } from '../src/renderer/src/ui/HelpDialog';
 import { buildPreviewDecorations } from '../src/renderer/src/ui/livePreview';
 import { MemoField } from '../src/renderer/src/ui/MemoField';
@@ -63,6 +65,7 @@ import { OriginNotice } from '../src/renderer/src/ui/OriginNotice';
 import { PropertyPanel } from '../src/renderer/src/ui/PropertyPanel';
 import { ShapePanel } from '../src/renderer/src/ui/ShapePanel';
 import { TopBar } from '../src/renderer/src/ui/TopBar';
+import { useShortcuts } from '../src/renderer/src/useShortcuts';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorState } from '@codemirror/state';
 import { EditorView, type DecorationSet, type WidgetType } from '@codemirror/view';
@@ -835,12 +838,17 @@ tests.set('Cells keep their children as columns are added, moved and removed', a
     const cell = node('c').parentCell;
     check(cell?.row === 1 && cell.column === 0 && node('c').x === 10, 'child stays');
 
-    // A child that moves inside its cell pushes the line between the cells, and the line stops at the child.
+    // A child that moves inside its cell pushes the line between the cells.
     const before = diagram;
     diagram = growContainers(moveItems(diagram, ['c'], [], 50, 0), ['t'], before);
     check(node('t').columnLines.join() === '130' && node('t').width === 200, 'pushed line');
-    diagram = moveGridLine(diagram, 't', 'column', 0, 100);
-    check(node('t').columnLines.join() === '130', 'line stops at the child');
+
+    // Dragged into the child, the line pushes the child's column out, and the box grows to the left.
+    const pushed = moveGridLine(diagram, 't', 'column', 0, 100);
+    const pushedNode = (id: string) => pushed.nodes.find((item) => item.id === id)!;
+    const { x, width, columnLines } = pushedNode('t');
+    check(x === -30 && width === 230 && columnLines.join() === '130', `pushed column ${x} ${width} ${columnLines}`);
+    check(pushedNode('c').x === 30 && pushedNode('c').y === 40, 'child moved with its column');
     diagram = moveGridLine(diagram, 't', 'column', 0, 160);
     check(node('t').columnLines.join() === '160', 'line moves away from the child');
 
@@ -976,9 +984,14 @@ tests.set('Selected cells take styles, fills, deletion and merging', async () =>
     const styled = useEditorStore.getState().diagram.nodes[0];
     check(styled.cells.map((cell) => Number(cell.bold)).join('') === '0011', 'bold bottom row');
     check(styled.cells.map((cell) => cell.fill === '#dae8fc' ? 1 : 0).join('') === '0011', 'filled bottom row');
+    // Cells short of a whole row or column lose only their text.
+    selectCells('g', { row: 1, column: 0 });
+    deleteSelection();
+    selectCells('g', { row: 1, column: 1 });
     deleteSelection();
     const cleared = useEditorStore.getState().diagram.nodes;
     check(cleared.length === 1 && cleared[0].cells.every((cell) => cell.row === 0 || cell.text === ''), 'cleared');
+    selectCells('g', { row: 1, column: 0 }, { row: 1, column: 1 });
     mergeSelectedCells();
     const state = useEditorStore.getState();
     check(formatCells(state.diagram.nodes[0]) === '0,0,1,1:상자 0,1,1,1: 1,0,1,2:', 'merged bottom row');
@@ -1057,16 +1070,18 @@ tests.set('New arrows take the default line style, and plain lines only its mark
         const arrow = createNewLine(free(0), free(100), 'arrow');
         check(arrow.endMarker === 'arrow' && arrow.markerSize === 100 && !arrow.dashed, 'starts as a plain arrow');
 
-        const style = { startMarker: 'hollow-diamond', endMarker: 'triangle', markerSize: 50, dashed: true } as const;
+        const style = {
+            startMarker: 'hollow-diamond', endMarker: 'triangle', markerSize: 50, dashed: true, color: '#dc2626',
+        } as const;
         setDefaultLineStyle({ ...style, extra: 1 } as typeof style);
         check(JSON.stringify(get().lineStyle) === JSON.stringify(style), 'only the style is kept');
         check(JSON.stringify(loadPreferences().lineStyle) === JSON.stringify(style), 'kept for the next start');
         const styled = createNewLine(free(0), free(100), 'arrow');
         check(styled.startMarker === 'hollow-diamond' && styled.endMarker === 'triangle', 'arrow markers');
-        check(styled.markerSize === 50 && styled.dashed, 'arrow size and dash');
+        check(styled.markerSize === 50 && styled.dashed && styled.color === '#dc2626', 'arrow size, dash and color');
         const plain = createNewLine(free(0), free(100), 'line');
         check(plain.startMarker === 'none' && plain.endMarker === 'none', 'plain line has no markers');
-        check(plain.markerSize === 50 && !plain.dashed, 'plain line takes only the size');
+        check(plain.markerSize === 50 && !plain.dashed && plain.color === '#111111', 'plain line takes only the size');
 
         loadDocument(createDocument(), null);
         useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
@@ -1083,6 +1098,458 @@ tests.set('New arrows take the default line style, and plain lines only its mark
         check(get().isGridVisible === grid, 'grid shown again');
     } finally {
         setDefaultLineStyle(DEFAULT_LINE_STYLE);
+    }
+});
+
+tests.set('Line styles copy and paste, and boxes selected with lines leave the plain lines alone', async () => {
+    const get = useEditorStore.getState;
+    const line = (id: string, x: number, endMarker: LineMarker, style: Partial<DiagramLine> = {}): DiagramLine => {
+        return { ...createLine({ nodeId: null, x, y: 200 }, { nodeId: null, x, y: 300 }, endMarker), id, ...style };
+    };
+    const styleOf = (id: string) => {
+        const { startMarker, endMarker, markerSize, dashed } = get().diagram.lines.find((item) => item.id === id)!;
+        return `${startMarker}>${endMarker} ${markerSize}${dashed ? ' dashed' : ''}`;
+    };
+    const stylesOf = (...ids: string[]) => ids.map(styleOf).join(', ');
+    loadDocument(toDocument({
+        nodes: [box('a', 0, 0)],
+        lines: [
+            line('styled', 0, 'triangle', { startMarker: 'hollow-diamond', markerSize: 75, dashed: true }),
+            line('plain-arrow', 100, 'arrow'),
+            line('boundary', 200, 'none'),
+            line('other', 300, 'circle', { markerSize: 150 }),
+        ],
+    }), null);
+    useEditorStore.setState({ copiedLineStyle: null });
+    const container = document.createElement('div');
+    container.style.cssText = 'display: flex; width: 1200px; height: 800px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    const PanelWithKeys = () => {
+        useShortcuts();
+        return createElement(PropertyPanel);
+    };
+    root.render(createElement(PanelWithKeys));
+    await settle();
+
+    const press = (code: string) => {
+        const init = { code, key: code.slice(3), ctrlKey: true, shiftKey: true, bubbles: true };
+        document.body.dispatchEvent(new KeyboardEvent('keydown', init));
+    };
+    const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((candidate) => candidate.textContent === text)!;
+    const sizeFields = () => [...container.querySelectorAll<HTMLInputElement>('.number-combo input')];
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    const write = (input: HTMLInputElement, text: string) => {
+        input.focus();
+        setValue.call(input, text);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const type = async (input: HTMLInputElement, text: string, key = 'Enter') => {
+        write(input, text);
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        await settle();
+    };
+
+    try {
+        // A line gives its style, and another line takes it in one undo step.
+        setSelection({ nodeIds: [], lineIds: ['styled'] });
+        await settle();
+        check(button('스타일 붙여넣기').disabled && !button('스타일 복사').disabled, 'nothing to paste yet');
+        button('스타일 복사').click();
+        await settle();
+        const copied = '복사한 스타일: 시작 빈 마름모 · 끝 채운 삼각형 · 75% · 점선';
+        check(container.textContent!.includes(copied), 'copied style shown');
+        setSelection({ nodeIds: [], lineIds: ['plain-arrow'] });
+        await settle();
+        const steps = get().past.length;
+        button('스타일 붙여넣기').click();
+        check(styleOf('plain-arrow') === 'hollow-diamond>triangle 75 dashed', 'pasted ' + styleOf('plain-arrow'));
+        pasteLineStyle();
+        check(get().past.length === steps + 1, 'one step, and none for a style the line has');
+        undo();
+        check(styleOf('plain-arrow') === 'none>arrow 100', 'undone');
+
+        // Ctrl+Shift+C and Ctrl+Shift+V copy and paste the style. Lines of different styles give none.
+        setSelection({ nodeIds: [], lineIds: ['other'] });
+        press('KeyC');
+        setSelection({ nodeIds: [], lineIds: ['plain-arrow'] });
+        press('KeyV');
+        check(styleOf('plain-arrow') === 'none>circle 150', 'pasted by keys ' + styleOf('plain-arrow'));
+        check(get().diagram.lines.length === 4 && get().diagram.nodes.length === 1, 'no shapes pasted');
+        setSelection({ nodeIds: [], lineIds: ['styled', 'other'] });
+        await settle();
+        check(button('스타일 복사').disabled, 'different styles give no style');
+        undo();
+
+        // The size takes a typed whole percent, the nearest end of its range, or keeps its value for other text.
+        setSelection({ nodeIds: [], lineIds: ['plain-arrow'] });
+        await settle();
+        const [field] = sizeFields();
+        // A function, so that one check of the text does not narrow its type for the next.
+        const fieldText = () => field.value;
+        check(sizeFields().length === 1 && fieldText() === '100', 'one size field ' + fieldText());
+        await type(field, '88');
+        check(styleOf('plain-arrow') === 'none>arrow 88' && document.activeElement !== field, 'typed ' + fieldText());
+        const typed: string[] = [];
+
+        for (const text of ['9999', '4', '12.6%', '큰 값'])
+            typed.push(await type(field, text).then(fieldText));
+
+        check(typed.join() === '500,10,13,13', 'clamped and rounded ' + typed.join());
+        await type(field, '60', 'Escape');
+        check(styleOf('plain-arrow') === 'none>arrow 13' && fieldText() === '13', 'Escape keeps the size');
+
+        // A size typed before another selection goes to the line that it was typed for.
+        write(field, '40');
+        setSelection({ nodeIds: [], lineIds: ['other'] });
+        await settle();
+        // The hidden test window gets no focus events, so the field hears the blur that clicking the canvas makes.
+        field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await settle();
+        check(stylesOf('plain-arrow', 'other') === 'none>arrow 40, none>circle 150', 'typed line ' + fieldText());
+        check(fieldText() === '150', 'shows the selected line ' + fieldText());
+        setSelection({ nodeIds: [], lineIds: ['plain-arrow'] });
+        await settle();
+        write(sizeFields()[0], '45');
+        setSelection({ nodeIds: [], lineIds: [] });
+        await settle();
+        check(styleOf('plain-arrow') === 'none>arrow 45', 'applied when the field goes away');
+
+        // The list holds the listed sizes and the size of the line.
+        setSelection({ nodeIds: [], lineIds: ['plain-arrow'] });
+        await settle();
+        (container.querySelector('[aria-label="양 끝 모양 크기 목록"]') as HTMLButtonElement).click();
+        await settle();
+        const options = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+        const listed = options.map((option) => option.textContent).join();
+        check(listed === '45%,50%,75%,100%,125%,150%,200%,300%', 'listed ' + listed);
+        options.find((option) => option.textContent === '200%')!.click();
+        await settle();
+        check(styleOf('plain-arrow') === 'none>arrow 200', 'picked from the list');
+        check(container.querySelector('[role="listbox"]') === null, 'list closed');
+
+        // With a box, the arrow settings and the pasted style change only the arrows.
+        selectAll();
+        await settle();
+        const identity = container.querySelector('.arrow-identity')?.textContent;
+        check(identity === '화살표 3개', 'arrow section ' + identity);
+        const targets = getStyleTargetLines(get().diagram, get().selection).map((item) => item.id).join();
+        check(targets === 'styled,plain-arrow,other', 'arrows only ' + targets);
+        const [arrowSize] = sizeFields();
+        check(arrowSize.value === '' && arrowSize.placeholder === '여러 값', 'sizes differ');
+        await type(arrowSize, '60');
+        const endPicker = container.querySelectorAll('.marker-picker')[1];
+        (endPicker.querySelector('[aria-label="채운 원"]') as HTMLButtonElement).click();
+        await settle();
+        const dashed = [...container.querySelectorAll<HTMLInputElement>('.checkbox-row input')].at(-1)!;
+        dashed.click();
+        await settle();
+        const arrows = stylesOf('styled', 'plain-arrow', 'other');
+        check(arrows === 'hollow-diamond>circle 60 dashed, none>circle 60 dashed, none>circle 60 dashed', arrows);
+        check(styleOf('boundary') === 'none>none 100', 'plain line kept ' + styleOf('boundary'));
+        press('KeyV');
+        check(stylesOf('styled', 'plain-arrow', 'other') === Array(3).fill('none>circle 150').join(', '), 'pasted');
+        check(styleOf('boundary') === 'none>none 100', 'plain line kept by paste');
+
+        // Selected alone, a plain line takes the pasted style.
+        setSelection({ nodeIds: [], lineIds: ['boundary'] });
+        press('KeyV');
+        check(styleOf('boundary') === 'none>circle 150', 'plain line pasted alone');
+    } finally {
+        root.unmount();
+        container.remove();
+        useEditorStore.setState({ copiedLineStyle: null });
+    }
+});
+
+tests.set('Lines keep their colors through saves, draw.io, images and style copies', async () => {
+    const red = { ...link('red', 'a', undefined, 'b', undefined), endMarker: 'triangle' as const, color: '#dc2626' };
+    const plain = link('plain', 'b', undefined, 'a', undefined);
+    const diagram: Diagram = { nodes: [box('a', 0, 0), box('b', 0, 200)], lines: [red, plain] };
+    const text = serializeDiagram(diagram);
+    check(text.includes('"color": "#dc2626"') && text.split('"color"').length === 2, 'only a changed color is saved');
+    const read = parseDiagram(text);
+    check(read.lines[0].color === '#dc2626' && read.lines[1].color === '#111111', 'colors read back');
+    const odd = parseDiagram(text.replace('"#dc2626"', '"red"'));
+    check(odd.lines[0].color === '#111111', 'a color that is not #rrggbb takes the default');
+
+    const model = await roundTrip(diagram);
+    const edge = (id: string) => model.querySelector(`[id="${id}"]`)!;
+    const style = edge('red').getAttribute('style')!;
+    check(style.includes('strokeColor=#dc2626;'), style);
+    // draw.io's own colors: a named color, and its default stroke.
+    edge('red').setAttribute('style', style.replace('#dc2626', 'red'));
+    edge('plain').setAttribute('style', edge('plain').getAttribute('style')!.replace('#111111', 'default'));
+    const imported = importDrawio(model, IMPORT).diagram;
+    check(imported.lines.find((line) => line.id === 'red')?.color === '#ff0000', 'named draw.io color');
+    check(imported.lines.find((line) => line.id === 'plain')?.color === '#111111', 'draw.io default color');
+
+    const svg = drawDiagram(diagram)!.toSvg();
+    check(svg.includes('stroke="#dc2626"') && svg.includes('fill="#dc2626"'), 'image draws the line and its marker');
+
+    loadDocument(toDocument(diagram), null);
+    setSelection({ nodeIds: [], lineIds: ['red'] });
+    copyLineStyle();
+    setSelection({ nodeIds: [], lineIds: ['plain'] });
+    pasteLineStyle();
+    check(useEditorStore.getState().diagram.lines[1].color === '#dc2626', 'style paste carries the color');
+});
+
+tests.set('Pasting puts the copies in the middle of the view, inside the box there', async () => {
+    const get = useEditorStore.getState;
+    const desktopApi = window.desktopApi;
+    window.desktopApi = { writeClipboardText: () => {} } as Partial<DesktopApi> as Window['desktopApi'];
+
+    try {
+        const container = { ...box('c', 0, 0), width: 400, height: 300 };
+        loadDocument(toDocument({ nodes: [container, box('a', 1000, 1000)], lines: [] }), null);
+        useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
+        setViewport({ x: 200, y: 150, zoom: 1 });
+        setSelection({ nodeIds: ['a'], lineIds: [] });
+        copySelection();
+        const pasted = () => get().diagram.nodes.find((node) => node.id === get().selection.nodeIds[0])!;
+        pasteClipboard();
+        let node = pasted();
+        check(node.x === 140 && node.y === 130 && node.parentId === 'c', `centered in the box ${node.x} ${node.y}`);
+        pasteClipboard();
+        node = pasted();
+        check(node.x === 160 && node.y === 150 && node.parentId === 'c', 'a second paste steps aside');
+
+        // Elsewhere in the view, a paste starts again in the middle, and it stays on the page outside boxes.
+        setViewport({ x: -600, y: -450, zoom: 1 });
+        pasteClipboard();
+        node = pasted();
+        check(node.x === 940 && node.y === 730 && node.parentId === null, `on the page ${node.x} ${node.y}`);
+    } finally {
+        window.desktopApi = desktopApi;
+    }
+});
+
+tests.set('Delete removes whole selected rows or columns and clears the text of other cells', async () => {
+    const get = useEditorStore.getState;
+    const table = grid('g', 0, 0, 3, 2);
+    table.cells = table.cells.map((cell) => ({ ...cell, text: `${cell.row}${cell.column}` }));
+    loadDocument(toDocument({ nodes: [table], lines: [] }), null);
+    const node = () => get().diagram.nodes[0];
+
+    selectCells('g', { row: 1, column: 0 }, { row: 1, column: 1 });
+    deleteSelection();
+    check(formatCells(node()) === '0,0,1,1:00 0,1,1,1:01 1,0,1,1:20 1,1,1,1:21', 'row removed ' + formatCells(node()));
+    check(node().height === 40 && get().selection.cells === undefined, 'box shrank and stays selected');
+
+    selectCells('g', { row: 0, column: 1 }, { row: 1, column: 1 });
+    deleteSelection();
+    check(formatCells(node()) === '0,0,1,1:00 1,0,1,1:20', 'column removed ' + formatCells(node()));
+
+    // A block that fills the box would leave no cells, so it only loses its text.
+    selectCells('g', { row: 0, column: 0 }, { row: 1, column: 0 });
+    deleteSelection();
+    check(formatCells(node()) === '0,0,1,1: 1,0,1,1:', 'text cleared ' + formatCells(node()));
+});
+
+tests.set('Dividers push the rows or columns beyond them once the cells between are at their smallest', async () => {
+    const titled = { ...createTitledBox({ x: 0, y: 100 }, null), id: 't' };
+    const child = { ...createNode('box', { x: 10, y: 140 }, 't'), id: 'k', parentCell: { row: 1, column: 0 } };
+    let diagram: Diagram = { nodes: [titled, child], lines: [] };
+    const node = (id: string) => diagram.nodes.find((item) => item.id === id)!;
+    check(titled.rowLines.join() === '30' && titled.height === 120, 'title row ' + titled.rowLines);
+
+    // The title row shrinks to its smallest size, then goes up whole, and the box grows upward.
+    diagram = moveGridLine(diagram, 't', 'row', 0, 60);
+    check(node('t').y === 40 && node('t').height === 180 && node('t').rowLines.join() === '20', 'pushed up');
+    check(node('k').y === 140, 'the body child stays');
+
+    // Down and to the left, past cells at their smallest size.
+    diagram = { nodes: [grid('g', 0, 0, 3, 3)], lines: [] };
+    diagram = moveGridLine(diagram, 'g', 'row', 1, 70);
+    check(node('g').y === 0 && node('g').height === 90 && node('g').rowLines.join() === '20,70', 'pushed down');
+    diagram = moveGridLine(diagram, 'g', 'column', 0, -30);
+    const { x, width, columnLines } = node('g');
+    check(x === -50 && width === 170 && columnLines.join() === '20,130', `pushed left ${x} ${width} ${columnLines}`);
+
+    // A box inside another pushes its container's edge out as well.
+    const outer = { ...box('o', 0, 0), width: 200, height: 200 };
+    const inner = { ...grid('i', 20, 20, 2, 1), parentId: 'o' };
+    diagram = moveGridLine({ nodes: [outer, inner], lines: [] }, 'i', 'row', 0, 0);
+    check(node('i').y === -20 && node('o').y === -30, `container grew ${node('i').y} ${node('o').y}`);
+});
+
+tests.set('Two boxes that share a whole side merge into one box, keeping one memo', async () => {
+    const get = useEditorStore.getState;
+    const top = { ...box('a', 0, 0), summary: '위 메모', link: '' };
+    top.cells = [{ ...top.cells[0], text: 'A' }];
+    const bottom: DiagramNode = {
+        ...box('b', 0, 40), height: 80, columnLines: [40], summary: '아래 메모', link: 'https://example.org',
+        cells: [createCell(0, 0, 'B1'), createCell(0, 1, 'B2')],
+    };
+    const child = { ...createNode('box', { x: 50, y: 50 }, 'b'), id: 'k', width: 40, height: 20 };
+    child.parentCell = { row: 0, column: 1 };
+    const pointer = { ...box('p', 300, 0), link: '#b' };
+    const lines = [
+        { ...link('in', 'p', 'left', 'b', undefined), end: { nodeId: 'b', x: 0, y: 0, cell: { row: 0, column: 1 } } },
+        link('between', 'a', undefined, 'b', undefined),
+    ];
+    const diagram: Diagram = { nodes: [top, bottom, child, pointer], lines };
+
+    const merge = getBoxMerge(diagram, 'b', 'a');
+    check(merge?.axis === 'row' && merge.first.id === 'a' && merge.second.id === 'b', 'one above the other');
+    const merged = mergeBoxes(diagram, 'a', 'b');
+    const node = (id: string) => merged.nodes.find((item) => item.id === id);
+    const box_ = node('a')!;
+    check(node('b') === undefined && box_.height === 120 && box_.rowLines.join() === '40', 'stacked rows');
+    check(formatCells(box_) === '0,0,1,2:A 1,0,1,1:B1 1,1,1,1:B2', 'cells ' + formatCells(box_));
+    check(box_.summary === '위 메모' && box_.link === 'https://example.org', 'kept memo, and the other link');
+    check(node('k')?.parentId === 'a' && node('k')?.parentCell?.row === 1, 'child moved to the merged box');
+    check(node('p')?.link === '#a', 'links follow');
+    check(merged.lines.length === 1 && merged.lines[0].end.nodeId === 'a', 'line follows, line between removed');
+    check(merged.lines[0].end.cell?.row === 1 && merged.lines[0].end.cell.column === 1, 'line keeps its cell');
+
+    // Side by side, the rows of both boxes divide the shared side.
+    const left = { ...box('l', 0, 0), width: 60, height: 40 };
+    const right: DiagramNode = {
+        ...box('r', 60, 0), width: 60, height: 40, rowLines: [20],
+        cells: [createCell(0, 0, 'R1'), createCell(1, 0, 'R2')],
+    };
+    left.cells = [{ ...left.cells[0], text: 'L' }];
+    const sideways = mergeBoxes({ nodes: [left, right], lines: [] }, 'r', 'l').nodes[0];
+    check(sideways.id === 'r' && sideways.width === 120 && sideways.columnLines.join() === '60', 'side by side');
+    check(formatCells(sideways) === '0,0,2,1:L 0,1,1,1:R1 1,1,1,1:R2', 'columns ' + formatCells(sideways));
+
+    const apart = { nodes: [box('l', 0, 0), box('r', 0, 50)], lines: [] };
+    const narrow = { nodes: [box('l', 0, 0), { ...box('r', 0, 40), width: 100 }], lines: [] };
+    check(getBoxMerge(apart, 'l', 'r') === null && getBoxMerge(narrow, 'l', 'r') === null, 'gaps and sizes');
+
+    // Boxes selected one after another keep the memo of the first.
+    loadDocument(toDocument(diagram), null);
+    setSelection({ nodeIds: ['b'], lineIds: [] });
+    setSelection({ nodeIds: ['b', 'a'], lineIds: [] });
+    mergeSelectedBoxes();
+    check(get().diagram.nodes[0].id === 'b' && get().diagram.nodes[0].summary === '아래 메모', 'first selected');
+    check(get().boxMergeChoice === null && get().selection.nodeIds.join() === 'b', 'merged at once');
+
+    // Boxes selected together, both with memos, wait for the choice.
+    loadDocument(toDocument(diagram), null);
+    setSelection({ nodeIds: ['b', 'a'], lineIds: [] });
+    mergeSelectedBoxes();
+    const choice = get().boxMergeChoice;
+    check(choice?.firstId === 'a' && choice.secondId === 'b' && get().diagram.nodes.length === 4, 'asks');
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    root.render(createElement(MergeMemoDialog, choice));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    try {
+        const options = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+        const names = [...container.querySelectorAll('.merge-memo-name')].map((name) => name.textContent).join();
+        check(options.length === 2 && options[0].checked && names === 'A,B1', 'two choices ' + names);
+        options[1].click();
+        const button = [...container.querySelectorAll('button')].find((item) => item.textContent === '합치기')!;
+        button.click();
+        check(get().diagram.nodes[0].summary === '아래 메모' && get().boxMergeChoice === null, 'kept the chosen memo');
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+
+    // With a memo on one box only, that memo stays without a question.
+    loadDocument(toDocument({ ...diagram, nodes: [top, { ...bottom, summary: '' }, child, pointer] }), null);
+    setSelection({ nodeIds: ['b', 'a'], lineIds: [] });
+    mergeSelectedBoxes();
+    check(get().boxMergeChoice === null && get().diagram.nodes[0].id === 'a', 'the box with a memo');
+});
+
+tests.set('Copying puts the file, the page and the names and ids of the selected shapes on the clipboard', async () => {
+    const get = useEditorStore.getState;
+    const written: string[] = [];
+    // A function, so that one check of the count does not narrow its type for the next.
+    const writes = () => written.length;
+    const desktopApi = window.desktopApi;
+    window.desktopApi = {
+        writeClipboardText: (text: string) => written.push(text),
+    } as Partial<DesktopApi> as Window['desktopApi'];
+    const named = (node: DiagramNode, text: string, parentId: string | null = null): DiagramNode => {
+        return { ...node, parentId, cells: [{ ...node.cells[0], text }] };
+    };
+    const table = stack('table', 400, 400, 3);
+    const diagram: Diagram = {
+        nodes: [
+            named({ ...box('unity', 0, 0), width: 300, height: 200 }, 'Unity Collision\n  Agency : MonoBehaviour'),
+            named(box('unity-objects', 20, 60), 'Collider Objects', 'unity'),
+            named({ ...box('rapier', 400, 0), width: 300, height: 200 }, 'Rapier Collision Agency'),
+            named(box('rapier-objects', 420, 60), 'Collider Objects', 'rapier'),
+            named(box('blank', 0, 400), ''),
+            named(box('note', 200, 400, 'text'), '메모 글'),
+            { ...table, cells: table.cells.map((cell) => (cell.row === 2 ? { ...cell, text: ' ' } : cell)) },
+        ],
+        lines: [
+            link('to-blank', 'unity-objects', undefined, 'blank', undefined),
+            { ...createLine({ nodeId: 'rapier', x: 0, y: 0 }, { nodeId: null, x: 900, y: 300 }, 'arrow'), id: 'free' },
+        ],
+    };
+
+    try {
+        // Shapes are listed in the order of the file, each box with its parent and each line with its ends.
+        loadDocument(toDocument(diagram), 'C:\\work\\Spatial System - TTC.ttd');
+        const nodeIds = ['note', 'rapier-objects', 'unity', 'unity-objects', 'blank'];
+        setSelection({ nodeIds, lineIds: ['free', 'to-blank'] });
+        copySelection();
+        const rule = '-'.repeat(30);
+        const expected = [
+            rule,
+            'Twin Turbo Diagrams 선택 항목',
+            '파일: C:\\work\\Spatial System - TTC.ttd',
+            '페이지: 페이지 1 (id: page)',
+            '',
+            '상자 5개',
+            '- Unity Collision Agency : MonoBehaviour (id: unity)',
+            '- Collider Objects (id: unity-objects, 부모: Unity Collision Agency : MonoBehaviour)',
+            '- Collider Objects (id: rapier-objects, 부모: Rapier Collision Agency)',
+            '- 상자 blank (id: blank)',
+            '- 메모 글 (텍스트, id: note)',
+            '',
+            '선 2개',
+            '- id to-blank: Collider Objects → 상자 blank',
+            '- id free: Rapier Collision Agency → 연결 안 됨',
+            rule,
+        ].join('\n');
+        check(writes() === 1 && written[0] === expected, 'reference\n' + written[0]);
+
+        // The editor still pastes the shapes, and pasting leaves the clipboard text alone.
+        pasteClipboard();
+        check(get().diagram.nodes.length === 12 && get().diagram.lines.length === 4, 'shapes pasted');
+        check(writes() === 1, 'paste writes nothing');
+        undo();
+
+        // Selected cells follow their box with their rows and columns in the file.
+        selectCells('table', { row: 1, column: 0 }, { row: 2, column: 0 });
+        copySelection();
+        const cells = written[1].split('\n').slice(5).join('\n');
+        const listed = `상자 1개\n- r0 (id: table)\n  - 칸 [1, 0]: r1\n  - 칸 [2, 0]: (빈 칸)\n${rule}`;
+        check(cells === listed, 'cells\n' + cells);
+
+        // Cutting deletes the shapes, so the clipboard keeps its text. Nothing selected copies nothing.
+        setSelection({ nodeIds: ['blank'], lineIds: [] });
+        cutSelection();
+        check(writes() === 2 && !get().diagram.nodes.some((node) => node.id === 'blank'), 'cut');
+        undo();
+        setSelection({ nodeIds: [], lineIds: [] });
+        copySelection();
+        check(writes() === 2, 'nothing selected');
+
+        // A document without a file asks to save it first.
+        loadDocument(toDocument(diagram), null);
+        setSelection({ nodeIds: [], lineIds: ['free'] });
+        copySelection();
+        const unsaved = written[2].split('\n');
+        check(unsaved[2] === '파일: 저장하지 않은 새 문서 (에이전트가 읽으려면 먼저 저장해야 합니다)', unsaved[2]);
+        const lineText = `\n선 1개\n- id free: Rapier Collision Agency → 연결 안 됨\n${rule}`;
+        check(unsaved.slice(4).join('\n') === lineText, written[2]);
+    } finally {
+        window.desktopApi = desktopApi;
     }
 });
 
@@ -2492,6 +2959,19 @@ tests.set('The bottom panel spans the canvas with the file explorer beside the m
         press(document.body, 'BracketRight', ']');
         await settle();
 
+        // Z shows the whole diagram, as the fit button does, but not while typing.
+        const away = { x: -900, y: 700, zoom: 0.3 };
+        const viewportText = () => JSON.stringify(useEditorStore.getState().viewport);
+        setViewport(away);
+        (container.querySelector('[aria-label="전체 보기 (Z)"]') as HTMLButtonElement).click();
+        const fitted = viewportText();
+        setViewport(away);
+        press(panel.querySelector('.cm-content')!, 'KeyZ', 'z');
+        check(viewportText() === JSON.stringify(away), 'z typed in the memo');
+        press(document.body, 'KeyZ', 'z');
+        check(viewportText() === fitted && fitted !== JSON.stringify(away), 'fitted by Z ' + fitted);
+        await settle();
+
         setSelection({ nodeIds: [], lineIds: [] });
         await settle();
         check(panel.querySelector('.empty-state') !== null && panel.querySelector('.memo-editor') === null, 'no box');
@@ -2563,8 +3043,9 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 36, `focused search over ${allRows} rows`);
-        check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,복사해서 옮기기', 'by action');
+        check(document.activeElement === input && allRows === 38, `focused search over ${allRows} rows`);
+        check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기',
+            'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
         check((await search('shift 휠')).join() === '가로로 화면 이동', 'by every word');
         check((await search('파일과 화면 격자')).join() === '격자 보이기·숨기기 (맞춤은 유지)', 'by group');
@@ -2574,7 +3055,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await settle();
         const rows = container.querySelectorAll('.shortcut-table tr').length;
-        check(input.value === '' && rows === 36 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+        check(input.value === '' && rows === 38 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
     } finally {
         root.unmount();
         container.remove();

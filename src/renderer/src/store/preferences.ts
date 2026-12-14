@@ -1,4 +1,4 @@
-import { DEFAULT_MARKER_SIZE, LINE_MARKERS } from '../model/constants';
+import { DEFAULT_LINE_COLOR, DEFAULT_MARKER_SIZE, LINE_MARKERS } from '../model/constants';
 import type { LineMarker, LineStyle } from '../model/types';
 
 // Settings of the app rather than of a document. They stay in the renderer's local storage, which every window of the
@@ -10,6 +10,7 @@ export const DEFAULT_LINE_STYLE: LineStyle = {
     endMarker: 'arrow',
     markerSize: DEFAULT_MARKER_SIZE,
     dashed: false,
+    color: DEFAULT_LINE_COLOR,
 };
 
 /** Width that the property panel may take, which the user sets by dragging its left edge. */
@@ -144,6 +145,10 @@ function readLineStyle(value: unknown): LineStyle {
             ? markerSize
             : DEFAULT_LINE_STYLE.markerSize,
         dashed: typeof value.dashed === 'boolean' ? value.dashed : DEFAULT_LINE_STYLE.dashed,
+        // Styles saved before lines had colors take the default color.
+        color: typeof value.color === 'string' && /^#[0-9a-f]{6}$/.test(value.color)
+            ? value.color
+            : DEFAULT_LINE_STYLE.color,
     };
 }
 

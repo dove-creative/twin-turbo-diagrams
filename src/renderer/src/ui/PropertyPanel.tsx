@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { getMarkerInset, MarkerShape } from '../canvas/lineMarkers';
 import { joinClassNames } from '../dom';
 import {
+    DEFAULT_LINE_COLOR,
     FILL_SWATCHES,
     LINE_MARKER_LABELS,
     LINE_MARKERS,
+    MARKER_SIZE_RANGE,
     MARKER_SIZES,
     NODE_TYPE_LABELS,
     TEXT_COLOR_SWATCHES,
@@ -14,7 +16,6 @@ import { updateNode } from '../model/diagram';
 import {
     getCellIndexesInRange,
     getColumnCount,
-    getNodeName,
     getRowCount,
     hasGrid,
     type CellRange,
@@ -27,17 +28,26 @@ import {
     LINE_SPACINGS,
     type TextStyleName,
 } from '../model/richText';
-import type { DiagramLine, DiagramNode, LineMarker, TextAlign, VerticalAlign } from '../model/types';
+import { describeNode } from '../model/selectionReference';
+import type { DiagramLine, DiagramNode, LineMarker, LineStyle, TextAlign, VerticalAlign } from '../model/types';
 import {
     addGridLine,
     beginGesture,
+    copyLineStyle,
     endGesture,
+    getCommonLineStyle,
+    getSelectedBoxPair,
     getSelectedCells,
     getStyleValues,
     getTargetCells,
+    hasLineStyle,
     hasMergedCells,
+    isArrow,
+    mergeSelectedBoxes,
     mergeSelectedCells,
     openNodeLink,
+    pasteLineStyle,
+    previewLineColor,
     previewNodeFill,
     previewTextColor,
     removeSelectedGridLines,
@@ -59,7 +69,7 @@ import {
     updateLineProperties,
     useEditorStore,
 } from '../store/editorStore';
-import { PROPERTY_PANEL_WIDTH } from '../store/preferences';
+import { clampSize, PROPERTY_PANEL_WIDTH } from '../store/preferences';
 import { IconButton } from './IconButton';
 import { MemoField } from './MemoField';
 import { ResizeHandle } from './ResizeHandle';
@@ -343,22 +353,13 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
  */
 function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
     const lineStyle = useEditorStore((state) => state.lineStyle);
-    const startMarker = getCommonValue(lines.map((line) => line.startMarker));
-    const endMarker = getCommonValue(lines.map((line) => line.endMarker));
-    const markerSize = getCommonValue(lines.map((line) => line.markerSize));
-    const dashed = getCommonValue(lines.map((line) => line.dashed));
-    const style = startMarker === null || endMarker === null || markerSize === null || dashed === null
-        ? null
-        : { startMarker, endMarker, markerSize, dashed };
-    const isArrow = style !== null && (style.startMarker !== 'none' || style.endMarker !== 'none');
-    const isDefault = style !== null && style.startMarker === lineStyle.startMarker
-        && style.endMarker === lineStyle.endMarker && style.markerSize === lineStyle.markerSize
-        && style.dashed === lineStyle.dashed;
-    let hint = '새로 그리는 화살표가 이 끝 모양, 크기와 점선을 따릅니다. 선 도구로 그리는 선은 크기만 따릅니다.';
+    const style = getCommonLineStyle(lines);
+    const isDefault = style !== null && hasLineStyle(style, lineStyle);
+    let hint = '새로 그리는 화살표가 이 끝 모양, 크기, 점선과 색을 따릅니다. 선 도구로 그리는 선은 크기만 따릅니다.';
 
     if (style === null)
         hint = '스타일이 같은 선을 고르면 기본 스타일로 정할 수 있습니다.';
-    else if (!isArrow)
+    else if (!isArrow(style))
         hint = '끝 모양이 있는 선만 기본 스타일로 정할 수 있습니다.';
     else if (isDefault)
         hint = '지금 기본 스타일입니다. 새로 그리는 화살표가 이 스타일을 따릅니다.';
@@ -369,13 +370,109 @@ function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
                 <button
                     type="button"
                     className="button"
-                    disabled={style === null || !isArrow || isDefault}
+                    disabled={style === null || !isArrow(style) || isDefault}
                     onClick={() => style !== null && setDefaultLineStyle(style)}
                 >
                     기본 스타일로 설정
                 </button>
             </div>
             <p className="hint">{hint}</p>
+        </>
+    );
+}
+
+/** Describes a line style in a few words, such as the copied style under the copy and paste buttons. */
+function describeLineStyle(style: LineStyle): string {
+    const { startMarker, endMarker, markerSize, dashed, color } = style;
+    return [
+        `시작 ${LINE_MARKER_LABELS[startMarker]}`,
+        `끝 ${LINE_MARKER_LABELS[endMarker]}`,
+        `${markerSize}%`,
+        dashed ? '점선' : '실선',
+        TEXT_COLOR_SWATCHES.find((swatch) => swatch.color === color)?.label ?? color,
+    ].join(' · ');
+}
+
+/**
+ * Copies the style of the lines and pastes a copied style onto them, as format painting does. The lines are the ones
+ * that `copyLineStyle` and `pasteLineStyle` take from the selection.
+ */
+function LineStyleClipboard({ lines }: { lines: DiagramLine[] }) {
+    const copiedLineStyle = useEditorStore((state) => state.copiedLineStyle);
+    const style = getCommonLineStyle(lines);
+
+    return (
+        <>
+            <div className="button-row">
+                <button
+                    type="button"
+                    className="button"
+                    title="스타일 복사 (Ctrl+Shift+C)"
+                    disabled={style === null}
+                    onClick={copyLineStyle}
+                >
+                    스타일 복사
+                </button>
+                <button
+                    type="button"
+                    className="button"
+                    title="스타일 붙여넣기 (Ctrl+Shift+V)"
+                    disabled={copiedLineStyle === null}
+                    onClick={pasteLineStyle}
+                >
+                    스타일 붙여넣기
+                </button>
+            </div>
+            <p className="hint">
+                {copiedLineStyle === null
+                    ? '끝 모양, 크기, 점선과 색을 복사해 다른 선에 붙여 넣습니다.'
+                    : `복사한 스타일: ${describeLineStyle(copiedLineStyle)}`}
+            </p>
+        </>
+    );
+}
+
+/** End markers, marker size and dash of lines, which apply to every line given. */
+function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
+    const lineIds = lines.map((line) => line.id);
+
+    return (
+        <>
+            <section className="panel-section">
+                <h3 className="panel-section-title">시작 모양</h3>
+                <MarkerPicker
+                    which="start"
+                    value={getCommonValue(lines.map((line) => line.startMarker))}
+                    onChange={(marker) => updateLineProperties(lineIds, { startMarker: marker })}
+                />
+            </section>
+            <section className="panel-section">
+                <h3 className="panel-section-title">끝 모양</h3>
+                <MarkerPicker
+                    which="end"
+                    value={getCommonValue(lines.map((line) => line.endMarker))}
+                    onChange={(marker) => updateLineProperties(lineIds, { endMarker: marker })}
+                />
+            </section>
+            <section className="panel-section">
+                <h3 className="panel-section-title">스타일</h3>
+                <div className="field-label">선 색</div>
+                <LineColorPicker lines={lines} />
+                <MarkerSizeField
+                    value={getCommonValue(lines.map((line) => line.markerSize))}
+                    onChange={(size) => updateLineProperties(lineIds, { markerSize: size })}
+                />
+                <label className="checkbox-row">
+                    <input
+                        type="checkbox"
+                        checked={lines.every((line) => line.dashed)}
+                        onChange={(event) => updateLineProperties(lineIds, { dashed: event.target.checked })}
+                    />
+                    점선
+                </label>
+                <LineStyleClipboard lines={lines} />
+                <DefaultLineStyleButton lines={lines} />
+            </section>
         </>
     );
 }
@@ -400,49 +497,7 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                     끝: {describeEnd(lines[0].end.nodeId)}
                 </p>
             )}
-            <section className="panel-section">
-                <h3 className="panel-section-title">시작 모양</h3>
-                <MarkerPicker
-                    which="start"
-                    value={getCommonValue(lines.map((line) => line.startMarker))}
-                    onChange={(marker) => updateLineProperties(lineIds, { startMarker: marker })}
-                />
-            </section>
-            <section className="panel-section">
-                <h3 className="panel-section-title">끝 모양</h3>
-                <MarkerPicker
-                    which="end"
-                    value={getCommonValue(lines.map((line) => line.endMarker))}
-                    onChange={(marker) => updateLineProperties(lineIds, { endMarker: marker })}
-                />
-            </section>
-            <section className="panel-section">
-                <h3 className="panel-section-title">스타일</h3>
-                <label className="select-row">
-                    양 끝 모양 크기
-                    <select
-                        className="select"
-                        value={getCommonValue(lines.map((line) => line.markerSize)) ?? ''}
-                        onChange={(event) => updateLineProperties(lineIds, { markerSize: Number(event.target.value) })}
-                    >
-                        {getCommonValue(lines.map((line) => line.markerSize)) === null && (
-                            <option value="" disabled>여러 값</option>
-                        )}
-                        {withValue(MARKER_SIZES, getCommonValue(lines.map((line) => line.markerSize))).map((size) => (
-                            <option key={size} value={size}>{size}%</option>
-                        ))}
-                    </select>
-                </label>
-                <label className="checkbox-row">
-                    <input
-                        type="checkbox"
-                        checked={lines.every((line) => line.dashed)}
-                        onChange={(event) => updateLineProperties(lineIds, { dashed: event.target.checked })}
-                    />
-                    점선
-                </label>
-                <DefaultLineStyleButton lines={lines} />
-            </section>
+            <LineStyleSections lines={lines} />
             <section className="panel-section">
                 <h3 className="panel-section-title">경로</h3>
                 <p className="hint">선을 선택하고 선분 가운데의 점을 끌면 경로를 격자 단위로 옮깁니다.</p>
@@ -461,12 +516,19 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
     );
 }
 
+/**
+ * Properties of nodes selected with other shapes, as when everything is selected. The line styles apply only to the
+ * selected arrows, so that the plain lines keep their look.
+ */
 function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: DiagramLine[] }) {
+    const arrows = lines.filter(isArrow);
+
     return (
         <>
             <div className="node-identity">
                 <span className="node-type">{nodes.length + lines.length}개 선택됨</span>
             </div>
+            {nodes.length === 2 && lines.length === 0 && <BoxMergeSection />}
             <section className="panel-section">
                 <h3 className="panel-section-title">글자 스타일</h3>
                 <TextStyleControls />
@@ -479,7 +541,38 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
                 <h3 className="panel-section-title">배경</h3>
                 <FillPicker nodes={nodes} />
             </section>
+            {arrows.length > 0 && (
+                <>
+                    <div className="node-identity arrow-identity">
+                        <span className="node-type">화살표 {arrows.length}개</span>
+                    </div>
+                    <p className="hint">아래 설정은 선택한 화살표에만 적용합니다. 상자와 끝 모양이 없는 선은 그대로입니다.</p>
+                    <LineStyleSections lines={arrows} />
+                </>
+            )}
         </>
+    );
+}
+
+/** Merges two selected boxes that share a whole side into one box. */
+function BoxMergeSection() {
+    const canMerge = useEditorStore((state) => getSelectedBoxPair(state.diagram, state.selection) !== null);
+
+    return (
+        <section className="panel-section">
+            <h3 className="panel-section-title">상자</h3>
+            <div className="button-row">
+                <button type="button" className="button" disabled={!canMerge} onClick={mergeSelectedBoxes}>
+                    상자 합치기
+                </button>
+            </div>
+            <p className="hint">
+                {canMerge
+                    ? '두 상자를 칸이 나뉜 한 상자로 합칩니다. 메모가 한쪽에만 있으면 그 메모를, 둘 다 있으면 먼저 고른 '
+                        + '상자의 메모를 남깁니다. 두 상자를 함께 골랐으면 남길 메모를 묻습니다.'
+                    : '같은 칸 안에서 너비나 높이가 같은 변이 맞닿은 두 상자만 합칠 수 있습니다.'}
+            </p>
+        </section>
     );
 }
 
@@ -689,6 +782,53 @@ function TextColorPicker({ color }: { color: string | null }) {
     );
 }
 
+/** Line color swatches, the same colors as the text colors, and a custom color. */
+function LineColorPicker({ lines }: { lines: DiagramLine[] }) {
+    const lineIds = lines.map((line) => line.id);
+    const color = getCommonValue(lines.map((line) => line.color));
+    const isCustom = color !== null && !TEXT_COLOR_SWATCHES.some((swatch) => swatch.color === color);
+    const colorInputRef = useRef<HTMLInputElement>(null);
+
+    // The picker reports each color while it is open; its native change event marks the final choice.
+    useEffect(() => {
+        const input = colorInputRef.current!;
+        input.addEventListener('change', endGesture);
+        return () => input.removeEventListener('change', endGesture);
+    }, []);
+
+    return (
+        <div className="fill-picker line-color-picker">
+            {TEXT_COLOR_SWATCHES.map((swatch) => (
+                <button
+                    key={swatch.color}
+                    type="button"
+                    className={joinClassNames('fill-swatch', 'line-color-swatch',
+                        color === swatch.color && 'is-active')}
+                    style={{ color: swatch.color }}
+                    title={swatch.label}
+                    aria-label={`선 색 ${swatch.label}`}
+                    aria-pressed={color === swatch.color}
+                    onClick={() => updateLineProperties(lineIds, { color: swatch.color })}
+                />
+            ))}
+            <label
+                className={joinClassNames('fill-swatch', 'is-custom', isCustom && 'is-active')}
+                style={isCustom ? { background: color } : undefined}
+                title="다른 색"
+            >
+                <input
+                    ref={colorInputRef}
+                    type="color"
+                    aria-label="다른 선 색"
+                    value={color ?? DEFAULT_LINE_COLOR}
+                    onChange={(event) => previewLineColor(lineIds, event.target.value)}
+                    onBlur={endGesture}
+                />
+            </label>
+        </div>
+    );
+}
+
 /** Outline button for the selection: the border of the selected cells or nodes, and the selected lines. */
 function CellStyleControls() {
     const diagram = useEditorStore((state) => state.diagram);
@@ -773,6 +913,185 @@ function FillPicker({ nodes, range }: { nodes: DiagramNode[]; range?: CellRange 
     );
 }
 
+/** Height of one listed marker size, which decides the side that the list opens on. */
+const MARKER_SIZE_OPTION_HEIGHT = 26;
+
+/** Reads a typed marker size as whole percent within the range, or `null` for text that is no number. */
+function readMarkerSize(text: string): number | null {
+    const match = /^\s*(\d+(?:\.\d*)?)\s*%?\s*$/.exec(text);
+    return match === null ? null : clampSize(Number(match[1]), MARKER_SIZE_RANGE);
+}
+
+/** Typed text that waits to become a marker size, and the lines it goes to. */
+interface MarkerSizeDraft {
+    text: string;
+    value: number | null;
+    onChange: (size: number) => void;
+}
+
+interface MarkerSizeFieldProps {
+    /** Size that the lines share, or `null` when they differ. */
+    value: number | null;
+    onChange: (size: number) => void;
+}
+
+/**
+ * Marker size that the user types in whole percent or picks from the listed sizes. Clicking the number selects it to
+ * type over, and Enter or leaving the field applies it. A size beyond the range takes the nearest end of the range,
+ * and text that is no number keeps the size.
+ */
+function MarkerSizeField({ value, onChange }: MarkerSizeFieldProps) {
+    const inputId = useId();
+    const [text, setText] = useState<string | null>(null);
+    const [listSide, setListSide] = useState<'below' | 'above' | null>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
+    // The typed size goes to the lines that were selected at the first key, even if the selection changes first.
+    const draftRef = useRef<MarkerSizeDraft | null>(null);
+    const selectsOnMouseUpRef = useRef(false);
+    const sizes = withValue(MARKER_SIZES, value);
+    const shownText = text ?? (value === null ? '' : String(value));
+
+    const finishTyping = (isApplied: boolean): void => {
+        const draft = draftRef.current;
+        draftRef.current = null;
+        setText(null);
+
+        if (draft === null || !isApplied)
+            return;
+
+        const size = readMarkerSize(draft.text);
+
+        if (size !== null && size !== draft.value)
+            draft.onChange(size);
+    };
+
+    // A field that goes away while the user types, as when a box is selected, still applies the typed size.
+    useEffect(() => () => finishTyping(true), []);
+
+    useEffect(() => {
+        if (listSide === null)
+            return;
+
+        const handlePointerDown = (event: PointerEvent): void => {
+            if (!rootRef.current?.contains(event.target as Node))
+                setListSide(null);
+        };
+
+        const handleEscape = (event: KeyboardEvent): void => {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                setListSide(null);
+            }
+        };
+
+        window.addEventListener('pointerdown', handlePointerDown);
+        window.addEventListener('keydown', handleEscape, true);
+        return () => {
+            window.removeEventListener('pointerdown', handlePointerDown);
+            window.removeEventListener('keydown', handleEscape, true);
+        };
+    }, [listSide]);
+
+    const toggleList = (): void => {
+        if (listSide !== null) {
+            setListSide(null);
+            return;
+        }
+
+        // The list opens below the field unless the scrolling panel has more room above it.
+        const root = rootRef.current!;
+        const bounds = (root.closest('.panel-body') ?? document.body).getBoundingClientRect();
+        const { top, bottom } = root.getBoundingClientRect();
+        const listHeight = sizes.length * MARKER_SIZE_OPTION_HEIGHT + 10;
+        const roomBelow = bounds.bottom - bottom;
+        setListSide(roomBelow >= listHeight || roomBelow >= top - bounds.top ? 'below' : 'above');
+    };
+
+    return (
+        <div className="select-row">
+            <label htmlFor={inputId}>양 끝 모양 크기</label>
+            <div ref={rootRef} className="number-combo">
+                <input
+                    id={inputId}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={shownText}
+                    placeholder="여러 값"
+                    title={`${MARKER_SIZE_RANGE.min}에서 ${MARKER_SIZE_RANGE.max} 사이의 정수를 입력합니다.`}
+                    onMouseDown={(event) => {
+                        selectsOnMouseUpRef.current = document.activeElement !== event.currentTarget;
+                    }}
+                    onMouseUp={(event) => {
+                        // Keeps the text that the focus selected, so that typing replaces the size.
+                        if (selectsOnMouseUpRef.current)
+                            event.preventDefault();
+
+                        selectsOnMouseUpRef.current = false;
+                    }}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => {
+                        const typedText = event.target.value;
+
+                        if (draftRef.current === null)
+                            draftRef.current = { text: typedText, value, onChange };
+                        else
+                            draftRef.current.text = typedText;
+
+                        setText(typedText);
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.key !== 'Enter' && event.key !== 'Escape')
+                            return;
+
+                        event.preventDefault();
+                        finishTyping(event.key === 'Enter');
+                        event.currentTarget.blur();
+                    }}
+                    onBlur={() => finishTyping(true)}
+                />
+                {shownText !== '' && <span className="number-combo-unit">%</span>}
+                <button
+                    type="button"
+                    className="number-combo-toggle"
+                    aria-label="양 끝 모양 크기 목록"
+                    aria-haspopup="listbox"
+                    aria-expanded={listSide !== null}
+                    onClick={toggleList}
+                >
+                    <ChevronRightIcon size={12} />
+                </button>
+                {listSide !== null && (
+                    <div
+                        className={joinClassNames('number-combo-list', listSide === 'above' && 'is-above')}
+                        role="listbox"
+                        aria-label="양 끝 모양 크기"
+                    >
+                        {sizes.map((size) => (
+                            <button
+                                key={size}
+                                type="button"
+                                role="option"
+                                className={joinClassNames('number-combo-option', size === value && 'is-active')}
+                                aria-selected={size === value}
+                                onClick={() => {
+                                    setListSide(null);
+
+                                    if (size !== value)
+                                        onChange(size);
+                                }}
+                            >
+                                {size}%
+                            </button>
+                        ))}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
 interface MarkerPickerProps {
     which: 'start' | 'end';
     value: LineMarker | null;
@@ -825,9 +1144,4 @@ function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
 /** The value shared by every item, or `null` when the items differ. */
 function getCommonValue<T>(values: T[]): T | null {
     return values.length > 0 && values.every((value) => value === values[0]) ? values[0] : null;
-}
-
-export function describeNode(node: DiagramNode): string {
-    const text = getNodeName(node).replace(/\s+/g, ' ').trim();
-    return text === '' ? `${NODE_TYPE_LABELS[node.type]} ${node.id}` : text;
 }

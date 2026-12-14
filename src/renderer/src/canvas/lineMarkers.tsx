@@ -124,9 +124,11 @@ export function getMarkerTransform({ tip, angle }: RouteEnd): string {
 interface MarkerShapeProps extends RouteEnd {
     marker: LineMarker;
     size: number;
+    /** Color of the marker, the color of its line. */
+    color?: string;
 }
 
-export function MarkerShape({ marker, size, tip, angle }: MarkerShapeProps) {
+export function MarkerShape({ marker, size, tip, angle, color = INK }: MarkerShapeProps) {
     const path = getMarkerPath(marker, size);
 
     if (path === null)
@@ -136,8 +138,8 @@ export function MarkerShape({ marker, size, tip, angle }: MarkerShapeProps) {
         <path
             d={path}
             transform={getMarkerTransform({ tip, angle })}
-            fill={isFilledMarker(marker) ? INK : 'none'}
-            stroke={INK}
+            fill={isFilledMarker(marker) ? color : 'none'}
+            stroke={color}
             strokeWidth={MARKER_STROKE_WIDTH}
             strokeLinejoin="miter"
         />

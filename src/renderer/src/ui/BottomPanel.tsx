@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { updateNode } from '../model/diagram';
+import { describeNode } from '../model/selectionReference';
 import type { DiagramNode } from '../model/types';
 import {
     BOTTOM_PANEL_HEIGHT_SHARE,
@@ -14,7 +15,6 @@ import { FileExplorer } from './FileExplorer';
 import { IconButton } from './IconButton';
 import { CloseIcon } from './icons';
 import { MemoField } from './MemoField';
-import { describeNode } from './PropertyPanel';
 import { ResizeHandle } from './ResizeHandle';
 import { getFileName, TextFileView } from './TextFileView';
 

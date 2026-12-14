@@ -168,7 +168,7 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
         const end = line.end.nodeId === null ? undefined : nodes.get(line.end.nodeId);
         const first = points[0];
         const last = points[points.length - 1];
-        const style = 'rounded=0;strokeColor=#111111;edgeStyle=none;' + (line.dashed ? 'dashed=1;' : '')
+        const style = `rounded=0;strokeColor=${line.color};edgeStyle=none;` + (line.dashed ? 'dashed=1;' : '')
             + markerStyle('start', line.startMarker, line.markerSize)
             + markerStyle('end', line.endMarker, line.markerSize)
             + anchorStyle('exit', start, first, line.start.side !== undefined)

@@ -1,6 +1,6 @@
 import { MIN_CELL_SIZE, MIN_NODE_SIZE } from './constants';
-import { growContainers, settleIntoContainers } from './containment';
-import { moveItems, updateNode } from './diagram';
+import { CONTAINER_MARGIN, growContainers, settleIntoContainers } from './containment';
+import { buildNodeMap, moveItems, updateNode } from './diagram';
 import { getCenter } from './geometry';
 import {
     compactGrid,
@@ -359,8 +359,9 @@ export function splitGridCells(diagram: Diagram, nodeId: string, range: CellRang
 }
 
 /**
- * Moves the line between two columns to a canvas position, keeping both columns at least the smallest cell size.
- * The line stops short of the children on either side.
+ * Moves the line between two columns or rows to a canvas position. The line stops short of the smallest cell size and
+ * of the children on either side; dragged further, it pushes the columns or rows beyond those limits out as a whole,
+ * with their children, and the box grows on that side.
  */
 export function moveGridLine(
     diagram: Diagram,
@@ -374,15 +375,63 @@ export function moveGridLine(
     if (node === undefined)
         return diagram;
 
-    const lines = axis === 'column' ? node.columnLines : node.rowLines;
-    const length = axis === 'column' ? node.width : node.height;
-    const origin = axis === 'column' ? node.x : node.y;
-    const low = (lineIndex === 0 ? 0 : lines[lineIndex - 1]) + MIN_CELL_SIZE;
-    const high = (lineIndex === lines.length - 1 ? length : lines[lineIndex + 1]) - MIN_CELL_SIZE;
-    const value = Math.min(high, Math.max(low, position - origin));
-    const nextLines = lines.map((line, index) => (index === lineIndex ? value : line));
-    const moved = updateNode(diagram, nodeId, axis === 'column' ? { columnLines: nextLines } : { rowLines: nextLines });
-    return growContainers(moved, [nodeId], diagram);
+    const isColumn = axis === 'column';
+    const lines = isColumn ? node.columnLines : node.rowLines;
+    const length = isColumn ? node.width : node.height;
+    const origin = isColumn ? node.x : node.y;
+    // Edges count from 0 at the start of the box, so the line is the edge after the first `lineIndex + 1` bands.
+    const edge = lineIndex + 1;
+    const children = diagram.nodes.filter((candidate) => candidate.parentId === nodeId);
+    const childCells = children.map((child) => node.cells[getChildCellIndex(node, child)]);
+    const getBandStart = (cell: GridCell) => isColumn ? cell.column : cell.row;
+    const getBandEnd = (cell: GridCell) => getBandStart(cell) + (isColumn ? cell.columnSpan : cell.rowSpan);
+    let low = (lineIndex === 0 ? 0 : lines[lineIndex - 1]) + MIN_CELL_SIZE;
+    let high = (lineIndex === lines.length - 1 ? length : lines[lineIndex + 1]) - MIN_CELL_SIZE;
+
+    for (const [index, child] of children.entries()) {
+        const start = (isColumn ? child.x : child.y) - origin;
+        const end = start + (isColumn ? child.width : child.height);
+
+        if (getBandEnd(childCells[index]) === edge)
+            low = Math.max(low, end + CONTAINER_MARGIN);
+
+        if (getBandStart(childCells[index]) === edge)
+            high = Math.min(high, start - CONTAINER_MARGIN);
+    }
+
+    // Children that already fill both sides leave the line no room to move.
+    if (low > high)
+        return diagram;
+
+    const value = position - origin;
+    let push = 0;
+
+    if (value < low)
+        push = value - low;
+    else if (value > high)
+        push = value - high;
+
+    const nextLines = lines.map((line, index) => {
+        if (index < lineIndex)
+            return line;
+
+        return index === lineIndex ? Math.min(high, Math.max(low, value)) + Math.max(push, 0) : line + Math.abs(push);
+    });
+    let next = updateNode(diagram, nodeId, isColumn
+        ? { x: node.x + Math.min(push, 0), width: node.width + Math.abs(push), columnLines: nextLines }
+        : { y: node.y + Math.min(push, 0), height: node.height + Math.abs(push), rowLines: nextLines });
+
+    // The pushed columns or rows keep their children in place within them.
+    if (push !== 0) {
+        const pushedIds = children
+            .filter((_, index) => {
+                return push < 0 ? getBandEnd(childCells[index]) <= edge : getBandStart(childCells[index]) >= edge;
+            })
+            .map((child) => child.id);
+        next = moveItems(next, pushedIds, [], isColumn ? push : 0, isColumn ? 0 : push);
+    }
+
+    return growContainers(next, [nodeId], diagram);
 }
 
 /** How dragging a handle resizes a box. */
@@ -606,4 +655,155 @@ export function updateCells(diagram: Diagram, nodeIds: Iterable<string>, patch: 
             return { ...node, cells: node.cells.map((cell, index) => (indexes.has(index) ? update(cell) : cell)) };
         }),
     };
+}
+
+// Merging boxes
+
+/** Two boxes that can become one: `first` is above `second` for rows, or left of it for columns. */
+export interface BoxMerge {
+    axis: GridAxis;
+    first: DiagramNode;
+    second: DiagramNode;
+}
+
+/** Distance within which two edges count as one. */
+const EDGE_TOLERANCE = 0.5;
+
+function isSameEdge(first: number, second: number): boolean {
+    return Math.abs(first - second) < EDGE_TOLERANCE;
+}
+
+/**
+ * How two boxes in one container cell would merge: one above the other with the same left edge and width, or side by
+ * side with the same top edge and height, sharing a whole side. `null` when they cannot merge.
+ */
+export function getBoxMerge(diagram: Diagram, firstId: string, secondId: string): BoxMerge | null {
+    const nodeMap = buildNodeMap(diagram);
+    const first = nodeMap.get(firstId);
+    const second = nodeMap.get(secondId);
+
+    if (first === undefined || second === undefined || first === second || first.type !== 'box'
+        || second.type !== 'box' || first.parentId !== second.parentId)
+        return null;
+
+    const parent = first.parentId === null ? undefined : nodeMap.get(first.parentId);
+
+    if (parent !== undefined && getChildCellIndex(parent, first) !== getChildCellIndex(parent, second))
+        return null;
+
+    // Columns side by side are rows of the transposed boxes.
+    for (const axis of ['row', 'column'] as const) {
+        const [upper, lower] = axis === 'row' ? [first, second] : [transposeNode(first), transposeNode(second)];
+
+        if (!isSameEdge(upper.x, lower.x) || !isSameEdge(upper.width, lower.width))
+            continue;
+
+        if (isSameEdge(upper.y + upper.height, lower.y))
+            return { axis, first, second };
+
+        if (isSameEdge(lower.y + lower.height, upper.y))
+            return { axis, first: second, second: first };
+    }
+
+    return null;
+}
+
+/**
+ * Merges two boxes that `getBoxMerge` allows into one. The rows of the upper box go above those of the lower box, or
+ * the columns of the left box before those of the right box, and the cells along the shared side are divided where
+ * either box divides them. The kept box gives the merged box its id, memos and place among its siblings, and takes
+ * the link of the other box when it has none. Children, line ends and links of the other box go to the merged box,
+ * and lines between the two boxes are removed.
+ */
+export function mergeBoxes(diagram: Diagram, keptId: string, otherId: string): Diagram {
+    const merge = getBoxMerge(diagram, keptId, otherId);
+
+    if (merge === null)
+        return diagram;
+
+    const isRow = merge.axis === 'row';
+    const orient = (node: DiagramNode) => isRow ? node : transposeNode(node);
+    const orientCell = (cell: GridCell): GridCell => isRow ? cell : {
+        ...cell,
+        row: cell.column,
+        column: cell.row,
+        rowSpan: cell.columnSpan,
+        columnSpan: cell.rowSpan,
+    };
+    const upper = orient(merge.first);
+    const lower = orient(merge.second);
+    const upperEdges = getRelativeEdges(upper);
+    const lowerEdges = getRelativeEdges(lower);
+    const edges: number[] = [];
+
+    for (const edge of [...upperEdges, ...lowerEdges].sort((first, second) => first - second)) {
+        if (edges.length === 0 || !isSameEdge(edges[edges.length - 1], edge))
+            edges.push(edge);
+    }
+
+    const placeCells = (node: DiagramNode, nodeEdges: number[], rowOffset: number): GridCell[] => {
+        const toColumn = (index: number) => edges.findIndex((edge) => isSameEdge(edge, nodeEdges[index]));
+        return node.cells.map((cell) => {
+            const column = toColumn(cell.column);
+            const columnSpan = toColumn(cell.column + cell.columnSpan) - column;
+            return orientCell({ ...cell, row: cell.row + rowOffset, column, columnSpan });
+        });
+    };
+    // The cells that each box's cells became, by the index of the old cell.
+    const placedCells = new Map([
+        [merge.first.id, placeCells(upper, upperEdges, 0)],
+        [merge.second.id, placeCells(lower, lowerEdges, upper.rowLines.length + 1)],
+    ]);
+    const kept = merge.first.id === keptId ? merge.first : merge.second;
+    const other = kept === merge.first ? merge.second : merge.first;
+    const isOwnLink = (value: string) => value === `#${kept.id}` || value === `#${other.id}`;
+    const oriented: DiagramNode = {
+        ...orient(kept),
+        x: upper.x,
+        y: upper.y,
+        width: upper.width,
+        height: upper.height + lower.height,
+        columnLines: edges.slice(1, -1),
+        rowLines: [...upper.rowLines, upper.height, ...lower.rowLines.map((line) => line + upper.height)],
+    };
+    const merged: DiagramNode = {
+        ...(isRow ? oriented : transposeNode(oriented)),
+        cells: [...placedCells.get(merge.first.id)!, ...placedCells.get(merge.second.id)!].sort(compareCells),
+        link: [kept.link, other.link].find((value) => value !== '' && !isOwnLink(value)) ?? '',
+    };
+    const sources = new Map([[merge.first.id, merge.first], [merge.second.id, merge.second]]);
+    const getPlacedCell = (source: DiagramNode, index: number) => placedCells.get(source.id)![index];
+
+    // A line between the two boxes would join the merged box to itself.
+    const lines = diagram.lines.filter((line) => {
+        return !(sources.has(line.start.nodeId ?? '') && sources.has(line.end.nodeId ?? ''));
+    });
+    const ends = lines.flatMap((line) => [line.start, line.end]).filter((end) => sources.has(end.nodeId ?? ''));
+    const endCells = ends.map((end) => {
+        const source = sources.get(end.nodeId!)!;
+        return getPlacedCell(source, resolveEndCell(source, end));
+    });
+    let next = moveLineEnds({ ...diagram, lines }, merged, ends, endCells);
+    next = {
+        ...next,
+        nodes: next.nodes.filter((node) => node.id !== other.id).map((node) => {
+            if (node.id === kept.id)
+                return merged;
+
+            const source = node.parentId === null ? undefined : sources.get(node.parentId);
+            const nodeLink = node.link === `#${other.id}` ? `#${kept.id}` : node.link;
+
+            if (source === undefined)
+                return nodeLink === node.link ? node : { ...node, link: nodeLink };
+
+            const cell = getPlacedCell(source, getChildCellIndex(source, node));
+            return { ...node, parentId: kept.id, parentCell: { row: cell.row, column: cell.column }, link: nodeLink };
+        }),
+        lines: next.lines.map((line) => {
+            const start = line.start.nodeId === other.id ? { ...line.start, nodeId: kept.id } : line.start;
+            const end = line.end.nodeId === other.id ? { ...line.end, nodeId: kept.id } : line.end;
+            return start === line.start && end === line.end ? line : { ...line, start, end };
+        }),
+    };
+    return growContainers(next, [kept.id]);
 }

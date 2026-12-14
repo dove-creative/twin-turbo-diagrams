@@ -6,6 +6,7 @@ import {
     cancelLinkPick,
     clearSelection,
     closeHelp,
+    copyLineStyle,
     copySelection,
     cutSelection,
     deleteSelection,
@@ -18,6 +19,7 @@ import {
     PALETTE_ITEMS,
     PALETTE_KEYS,
     pasteClipboard,
+    pasteLineStyle,
     redo,
     resetZoom,
     selectAll,
@@ -121,14 +123,23 @@ function runModifierShortcut(event: KeyboardEvent): boolean {
         case 'KeyA':
             selectAll();
             return true;
+        // With Shift, copying and pasting take the style of lines, as format painting in office programs does.
         case 'KeyC':
-            copySelection();
+            if (event.shiftKey)
+                copyLineStyle();
+            else
+                copySelection();
+
             return true;
         case 'KeyX':
             cutSelection();
             return true;
         case 'KeyV':
-            pasteClipboard();
+            if (event.shiftKey)
+                pasteLineStyle();
+            else
+                pasteClipboard();
+
             return true;
         case 'KeyD':
             duplicateSelection();
@@ -248,6 +259,10 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
             return true;
         case 'KeyT':
             addTextAtPointer();
+            return true;
+        // Shows the whole diagram, as the fit button under the canvas does.
+        case 'KeyZ':
+            fitToContent();
             return true;
         // The bracket keys show or hide the panels on their side, and the quote key beside them the bottom panel.
         case 'BracketLeft':

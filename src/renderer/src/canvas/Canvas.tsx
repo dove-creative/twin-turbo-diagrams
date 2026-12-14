@@ -54,6 +54,7 @@ import {
     endGesture,
     getSelectedCells,
     insertPaletteItem,
+    joinSelectionSteps,
     openNodeLink,
     PALETTE_ITEMS,
     selectCells,
@@ -635,6 +636,16 @@ export function Canvas() {
 
                 let dx = world.x - gesture.startWorld.x;
                 let dy = world.y - gesture.startWorld.y;
+                // Shift keeps the move horizontal or vertical, along the axis that the pointer went farther on.
+                let lockedAxis: 'x' | 'y' | null = null;
+                let target = world;
+
+                if (event.shiftKey) {
+                    lockedAxis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+                    target = lockedAxis === 'x'
+                        ? { x: world.x, y: gesture.startWorld.y }
+                        : { x: gesture.startWorld.x, y: world.y };
+                }
 
                 // The top left corner of the moved nodes snaps to the grid.
                 if (gesture.baseBounds !== null) {
@@ -646,6 +657,11 @@ export function Canvas() {
                     dy = snapToGrid(dy);
                 }
 
+                if (lockedAxis === 'x')
+                    dy = 0;
+                else if (lockedAxis === 'y')
+                    dx = 0;
+
                 let next = moveItems(source.diagram, source.nodeIds, source.lineIds, dx, dy);
 
                 // A copy is never dropped into the items it was copied from.
@@ -654,7 +670,7 @@ export function Canvas() {
                     : source.movingIds;
                 const dropTarget = source.nodeIds.length === 0
                     ? null
-                    : findTopmostNodeAt(next, world, { excludedIds, containersOnly: true });
+                    : findTopmostNodeAt(next, target, { excludedIds, containersOnly: true });
                 gesture.dropParentIds = getDropParentIds(
                     source.diagram,
                     source.parentIds,
@@ -691,7 +707,7 @@ export function Canvas() {
             case 'grid-line': {
                 const position = snapToGrid(gesture.axis === 'column' ? world.x : world.y);
 
-                // The line stops short of the children on either side.
+                // Past the children and the smallest cells on either side, the line pushes the cells beyond it out.
                 updateGesture(moveGridLine(gesture.baseDiagram, gesture.nodeId, gesture.axis, gesture.index, position));
                 break;
             }
@@ -866,8 +882,14 @@ export function Canvas() {
                 return;
             }
 
+            case 'marquee': {
+                // A marquee selects its nodes together, even when they came into it one by one.
+                const baseIds = new Set(gesture.baseSelection.nodeIds);
+                joinSelectionSteps(state.selection.nodeIds.filter((id) => !baseIds.has(id)));
+                return;
+            }
+
             case 'pan':
-            case 'marquee':
                 return;
         }
     };

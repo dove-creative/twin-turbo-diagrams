@@ -1,4 +1,5 @@
 import {
+    DEFAULT_LINE_COLOR,
     DEFAULT_MARKER_SIZE,
     DEFAULT_NODE_FILLS,
     FONT_SIZE,
@@ -122,6 +123,8 @@ interface FileLine {
     endMarker: LineMarker;
     markerSize?: number;
     dashed?: true;
+    /** Color of the line and its end markers. */
+    color?: string;
     /** The points are a route the user shaped, and they are kept instead of an automatic route. */
     manualRoute?: true;
     points: [number, number][];
@@ -233,6 +236,7 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         endMarker: line.endMarker,
         ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
         ...(line.dashed ? { dashed: true as const } : {}),
+        ...(line.color === DEFAULT_LINE_COLOR ? {} : { color: line.color }),
         ...(getManualRoute(line, nodeMap) === null ? {} : { manualRoute: true as const }),
         points: routeLine(line, nodeMap).map((point): [number, number] => [round(point.x), round(point.y)]),
     });
@@ -437,6 +441,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             endMarker: readMarker(value.endMarker, value.arrowhead === false ? 'none' : 'arrow'),
             markerSize: readMarkerSize(value.markerSize),
             dashed: value.dashed === true,
+            color: readColor(value.color, DEFAULT_LINE_COLOR),
         };
 
         if (value.manualRoute === true && points.length >= 2)
@@ -539,7 +544,7 @@ function readCell(value: Record<string, unknown>, defaultFill: string, type: Nod
         bold: value.bold === true,
         italic: value.italic === true,
         underline: value.underline === true,
-        color: readTextColor(value.textColor),
+        color: readColor(value.textColor, DEFAULT_TEXT_COLOR),
         align: TEXT_ALIGNS.includes(value.align as TextAlign) ? value.align as TextAlign : DEFAULT_TEXT_ALIGNS[type],
         verticalAlign: VERTICAL_ALIGNS.includes(value.verticalAlign as VerticalAlign)
             ? value.verticalAlign as VerticalAlign
@@ -569,12 +574,12 @@ function readRuns(value: unknown): TextRun[] | null {
         bold: run.bold === true,
         italic: run.italic === true,
         underline: run.underline === true,
-        color: readTextColor(run.textColor),
+        color: readColor(run.textColor, DEFAULT_TEXT_COLOR),
     }));
 }
 
-function readTextColor(value: unknown): string {
-    return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : DEFAULT_TEXT_COLOR;
+function readColor(value: unknown, fallback: string): string {
+    return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
 }
 
 /**

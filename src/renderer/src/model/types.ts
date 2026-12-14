@@ -117,6 +117,8 @@ export interface DiagramLine {
     /** Size of both end markers, in percent of the default size. */
     markerSize: number;
     dashed: boolean;
+    /** Color of the line and its end markers as `#rrggbb`. */
+    color: string;
     /**
      * Route from start to end that the user shaped by moving its segments. Its middle segments keep their place
      * and its end segments follow the attached boxes. Without it, the route is automatic.
@@ -125,7 +127,7 @@ export interface DiagramLine {
 }
 
 /** Look of a line apart from its ends and route. */
-export type LineStyle = Pick<DiagramLine, 'startMarker' | 'endMarker' | 'markerSize' | 'dashed'>;
+export type LineStyle = Pick<DiagramLine, 'startMarker' | 'endMarker' | 'markerSize' | 'dashed' | 'color'>;
 
 /** Optional source paper settings for interchange. They never constrain the canvas. */
 export interface Paper {

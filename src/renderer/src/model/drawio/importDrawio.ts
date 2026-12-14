@@ -1,4 +1,4 @@
-import { TITLE_HEIGHT } from '../constants';
+import { DEFAULT_LINE_COLOR, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
 import {
@@ -11,6 +11,7 @@ import {
     hasGrid,
     isValidGrid,
 } from '../grid';
+import { normalizeColor } from '../htmlText';
 import { assignLineCells, getSideMiddle, resolveEndCell } from '../lineCells';
 import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
 import { getManualRoute, routeLine } from '../routing';
@@ -177,6 +178,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         const line: DiagramLine = {
             id: item.id, start, end, startMarker, endMarker, dashed: style.dashed === '1',
             markerSize: fromDrawioMarkerSize(Number.isFinite(size) && size > 0 ? size : DRAWIO_MARKER_SIZE),
+            color: readStrokeColor(style.strokeColor),
         };
         const points = Array.from(item.geometry?.querySelectorAll('Array[as="points"] > mxPoint') ?? []);
         const route = routeLine(line, nodes).slice(1, -1);
@@ -194,8 +196,8 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         else if (style.curved === '1' || changedPath)
             report('곡선 또는 수동 경로를 편집기의 자동 경로로 변환합니다.');
 
-        if (hasCustomStroke(style))
-            report('선의 색상과 두께를 기본값으로 바꿉니다.');
+        if (style.strokeWidth !== undefined && Number(style.strokeWidth) !== 1)
+            report('선의 두께를 기본값으로 바꿉니다.');
 
         diagram.lines.push(line);
     }
@@ -573,6 +575,12 @@ function readNode(
         detail: data.getAttribute('ttdDetail') ?? '',
         link,
     };
+}
+
+/** Line color of a draw.io edge. `default`, `none` and colors that cannot be read take the default ink. */
+function readStrokeColor(value: string | undefined): string {
+    const color = value === undefined || ['default', 'none'].includes(value) ? null : normalizeColor(value);
+    return color ?? DEFAULT_LINE_COLOR;
 }
 
 function hasCustomStroke(style: Cell['style']): boolean {

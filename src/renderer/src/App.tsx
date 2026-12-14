@@ -12,6 +12,7 @@ import { getDocumentName } from './store/fileActions';
 import { startFileSync } from './store/fileSync';
 import { watchPreferences } from './store/preferences';
 import { ExportDialog } from './ui/ExportDialog';
+import { MergeMemoDialog } from './ui/MergeMemoDialog';
 import { FileDropOverlay } from './ui/FileDropOverlay';
 import { FileNoticeBanner } from './ui/FileNoticeBanner';
 import { HelpDialog } from './ui/HelpDialog';
@@ -34,6 +35,7 @@ export function App() {
     const isPickingLink = useEditorStore((state) => state.linkPickSourceId !== null);
     const importRequest = useEditorStore((state) => state.importRequest);
     const exportTarget = useEditorStore((state) => state.exportTarget);
+    const boxMergeChoice = useEditorStore((state) => state.boxMergeChoice);
 
     useShortcuts();
     useDocumentStatusSync();
@@ -61,6 +63,7 @@ export function App() {
             <HelpDialog />
             {importRequest && <ImportDialog request={importRequest} onClose={closeImportDialog} />}
             {exportTarget && <ExportDialog target={exportTarget} onClose={closeExportDialog} />}
+            {boxMergeChoice && <MergeMemoDialog {...boxMergeChoice} />}
             <FileDropOverlay />
         </div>
     );

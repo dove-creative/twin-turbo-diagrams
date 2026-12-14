@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import type { DiagramLine, Point } from '../model/types';
-import { getMarkerInset, getRouteEnd, INK, MarkerShape, trimRoute, type RouteEnd } from './lineMarkers';
+import { getMarkerInset, getRouteEnd, MarkerShape, trimRoute, type RouteEnd } from './lineMarkers';
 
 export const LINE_DASH_ARRAY = '6 4';
 
@@ -43,13 +43,22 @@ export const LinesLayer = memo(function LinesLayer({ lines, routes }: LinesLayer
                         <polyline
                             points={formatPoints(points)}
                             fill="none"
-                            stroke={INK}
+                            stroke={line.color}
                             strokeWidth={1}
                             strokeLinejoin="round"
                             strokeDasharray={line.dashed ? LINE_DASH_ARRAY : undefined}
                         />
-                        {start !== null && <MarkerShape marker={line.startMarker} size={line.markerSize} {...start} />}
-                        {end !== null && <MarkerShape marker={line.endMarker} size={line.markerSize} {...end} />}
+                        {start !== null && (
+                            <MarkerShape
+                                marker={line.startMarker}
+                                size={line.markerSize}
+                                color={line.color}
+                                {...start}
+                            />
+                        )}
+                        {end !== null && (
+                            <MarkerShape marker={line.endMarker} size={line.markerSize} color={line.color} {...end} />
+                        )}
                     </g>
                 );
             })}
