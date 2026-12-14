@@ -64,6 +64,7 @@ import type {
     GridCell,
     NodeType,
     Point,
+    Rect,
     TextAlign,
     TextRun,
     TextStyle,
@@ -73,6 +74,9 @@ import {
     clampSize,
     loadPreferences,
     MEMO_HEIGHT,
+    BOTTOM_PANEL_HEIGHT,
+    FILE_EXPLORER_WIDTH,
+    pickPreferences,
     PROPERTY_PANEL_WIDTH,
     savePreferences,
     type Preferences,
@@ -175,6 +179,8 @@ export interface EditorState {
     linkPickSourceId: string | null;
     isShapePanelOpen: boolean;
     isPropertyPanelOpen: boolean;
+    /** Whether the bottom panel over the canvas is open. It takes the memo over from the property panel. */
+    isBottomPanelOpen: boolean;
     /** Topic of the open help dialog. */
     helpTopic: HelpTopic | null;
     /** File shown in the import dialog. */
@@ -187,8 +193,10 @@ export interface EditorState {
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
     isGridVisible: boolean;
     propertyPanelWidth: number;
-    /** Height of the memo box, or `null` while it grows with its text. */
+    /** Height of the detail box of the memo, or `null` while it grows with its text. */
     memoHeight: number | null;
+    bottomPanelHeight: number;
+    fileExplorerWidth: number;
 }
 
 export const EMPTY_SELECTION: Selection = { nodeIds: [], lineIds: [] };
@@ -215,13 +223,11 @@ export const useEditorStore = create<EditorState>(() => ({
     pendingTextNodeId: null,
     textEditorStyle: null,
     linkPickSourceId: null,
-    // The shape panel starts collapsed. The top bar button and the number keys still reach its shapes.
-    isShapePanelOpen: false,
-    isPropertyPanelOpen: true,
     helpTopic: null,
     importRequest: null,
     exportTarget: null,
     fileNotice: null,
+    // The panels open as they were left, with the other settings of the app.
     ...loadPreferences(),
 }));
 
@@ -680,12 +686,18 @@ export function setTool(tool: Tool): void {
     setState({ tool, linkPickSourceId: null });
 }
 
+// The panels that are open stay in the preferences, so that the next window opens them.
+
 export function toggleShapePanel(): void {
-    setState({ isShapePanelOpen: !getState().isShapePanelOpen });
+    applyPreferences({ isShapePanelOpen: !getState().isShapePanelOpen });
 }
 
 export function togglePropertyPanel(): void {
-    setState({ isPropertyPanelOpen: !getState().isPropertyPanelOpen });
+    applyPreferences({ isPropertyPanelOpen: !getState().isPropertyPanelOpen });
+}
+
+export function toggleBottomPanel(): void {
+    applyPreferences({ isBottomPanelOpen: !getState().isBottomPanelOpen });
 }
 
 export function openHelp(topic: HelpTopic): void {
@@ -730,19 +742,52 @@ export function zoomAt(screenPoint: Point, requestedZoom: number): void {
     setState({ viewport: { zoom, x: screenPoint.x - canvasX * zoom, y: screenPoint.y - canvasY * zoom } });
 }
 
+/** Gap between the bottom panel and the edges of the canvas. */
+export const BOTTOM_PANEL_INSET = 10;
+/** Share of the canvas height that the bottom panel may cover. */
+export const BOTTOM_PANEL_HEIGHT_SHARE = 2 / 3;
+
+type BottomPanelLayout = Pick<EditorState, 'isBottomPanelOpen' | 'canvasSize' | 'bottomPanelHeight'>;
+
+/**
+ * Part of the canvas that the bottom panel covers, from the canvas's top left corner, or `null` while it is closed.
+ * It spans the bottom of the canvas.
+ */
+export function getBottomPanelRect(layout: BottomPanelLayout): Rect | null {
+    if (!layout.isBottomPanelOpen)
+        return null;
+
+    const { canvasSize: size, bottomPanelHeight } = layout;
+    const height = Math.min(bottomPanelHeight, size.height * BOTTOM_PANEL_HEIGHT_SHARE);
+    return {
+        x: BOTTOM_PANEL_INSET,
+        y: size.height - BOTTOM_PANEL_INSET - height,
+        width: Math.max(0, size.width - BOTTOM_PANEL_INSET * 2),
+        height,
+    };
+}
+
+/** Size of the canvas above the bottom panel, which zooming, fitting and new shapes center on. */
+function getViewSize(state: EditorState): { width: number; height: number } {
+    const panel = getBottomPanelRect(state);
+    return panel === null ? state.canvasSize : { width: state.canvasSize.width, height: Math.max(0, panel.y) };
+}
+
 export function zoomBy(factor: number): void {
-    const { canvasSize, viewport } = getState();
-    zoomAt({ x: canvasSize.width / 2, y: canvasSize.height / 2 }, viewport.zoom * factor);
+    const state = getState();
+    const size = getViewSize(state);
+    zoomAt({ x: size.width / 2, y: size.height / 2 }, state.viewport.zoom * factor);
 }
 
 export function resetZoom(): void {
-    const { canvasSize } = getState();
-    zoomAt({ x: canvasSize.width / 2, y: canvasSize.height / 2 }, 1);
+    const size = getViewSize(getState());
+    zoomAt({ x: size.width / 2, y: size.height / 2 }, 1);
 }
 
 export function fitToContent(): void {
-    const { diagram, canvasSize } = getState();
-    const { bounds } = measureDiagram(diagram);
+    const state = getState();
+    const canvasSize = getViewSize(state);
+    const { bounds } = measureDiagram(state.diagram);
 
     if (bounds === null || canvasSize.width === 0 || canvasSize.height === 0) {
         setState({ viewport: { x: 40, y: 40, zoom: 1 } });
@@ -768,10 +813,12 @@ export function fitToContent(): void {
 
 /** Canvas point at the center of the visible area. */
 export function getViewportCenter(): Point {
-    const { canvasSize, viewport } = getState();
+    const state = getState();
+    const { viewport } = state;
+    const size = getViewSize(state);
     return {
-        x: (canvasSize.width / 2 - viewport.x) / viewport.zoom,
-        y: (canvasSize.height / 2 - viewport.y) / viewport.zoom,
+        x: (size.width / 2 - viewport.x) / viewport.zoom,
+        y: (size.height / 2 - viewport.y) / viewport.zoom,
     };
 }
 
@@ -789,19 +836,21 @@ export function getPointerOrViewportCenter(): Point {
 }
 
 export function focusNode(nodeId: string): void {
-    const { diagram, canvasSize, viewport } = getState();
+    const state = getState();
+    const { diagram, viewport } = state;
     const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
 
     if (node === undefined)
         return;
 
     const center = getCenter(node);
+    const size = getViewSize(state);
     setState({
         selection: { nodeIds: [nodeId], lineIds: [] },
         viewport: {
             ...viewport,
-            x: canvasSize.width / 2 - center.x * viewport.zoom,
-            y: canvasSize.height / 2 - center.y * viewport.zoom,
+            x: size.width / 2 - center.x * viewport.zoom,
+            y: size.height / 2 - center.y * viewport.zoom,
         },
     });
 }
@@ -1256,7 +1305,7 @@ export function setPropertyPanelWidth(width: number, isDone: boolean): void {
         setState({ propertyPanelWidth });
 }
 
-/** Sets the height of the memo box, where `null` lets it grow with its text. A drag keeps it once it ends. */
+/** Sets the height of the detail box, where `null` lets it grow with its text. A drag keeps it once it ends. */
 export function setMemoHeight(height: number | null, isDone: boolean): void {
     const memoHeight = height === null ? null : clampSize(height, MEMO_HEIGHT);
 
@@ -1266,15 +1315,35 @@ export function setMemoHeight(height: number | null, isDone: boolean): void {
         setState({ memoHeight });
 }
 
-/** Takes preferences that another window of the app saved. */
+/** Sets the height of the bottom panel over the canvas. A drag keeps the height only once it ends, with `isDone`. */
+export function setBottomPanelHeight(height: number, isDone: boolean): void {
+    const bottomPanelHeight = clampSize(height, BOTTOM_PANEL_HEIGHT);
+
+    if (isDone)
+        applyPreferences({ bottomPanelHeight });
+    else
+        setState({ bottomPanelHeight });
+}
+
+/** Sets the width of the file explorer in the bottom panel. A drag keeps the width only once it ends, with `isDone`. */
+export function setFileExplorerWidth(width: number, isDone: boolean): void {
+    const fileExplorerWidth = clampSize(width, FILE_EXPLORER_WIDTH);
+
+    if (isDone)
+        applyPreferences({ fileExplorerWidth });
+    else
+        setState({ fileExplorerWidth });
+}
+
+/** Takes preferences that another window of the app saved. Each open window keeps its own panels open or closed. */
 export function receivePreferences(preferences: Preferences): void {
-    setState(preferences);
+    const { isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen, ...shared } = preferences;
+    setState(shared);
 }
 
 function applyPreferences(patch: Partial<Preferences>): void {
     setState(patch);
-    const { lineStyle, isGridVisible, propertyPanelWidth, memoHeight } = getState();
-    savePreferences({ lineStyle, isGridVisible, propertyPanelWidth, memoHeight });
+    savePreferences(pickPreferences(getState()));
 }
 
 // Selection editing

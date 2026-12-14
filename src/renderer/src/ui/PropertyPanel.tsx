@@ -118,7 +118,7 @@ export function PropertyPanel() {
             />
             <div className="panel-header">
                 <h2>속성</h2>
-                <IconButton label="속성 패널 닫기" onClick={togglePropertyPanel}>
+                <IconButton label="속성 패널 닫기 (])" onClick={togglePropertyPanel}>
                     <CloseIcon size={16} />
                 </IconButton>
             </div>
@@ -145,6 +145,8 @@ interface NodePropertiesProps {
 
 function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
     const parent = node.parentId === null ? undefined : nodes.find((candidate) => candidate.id === node.parentId);
+    // The bottom panel over the canvas shows the memo instead.
+    const isBottomPanelOpen = useEditorStore((state) => state.isBottomPanelOpen);
 
     const editLive = (patch: Partial<DiagramNode>): void => {
         updateGesture(updateNode(useEditorStore.getState().diagram, node.id, patch));
@@ -160,7 +162,13 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
                 {parent === undefined ? '최상위에 있습니다.' : `‘${describeNode(parent)}’ 안에 있습니다.`}
             </p>
 
-            <MemoField key={node.id} node={node} editLive={editLive} />
+            {/* The summary stands above the detail. */}
+            {!isBottomPanelOpen && (
+                <>
+                    <MemoField key={`${node.id}-summary`} node={node} part="summary" editLive={editLive} />
+                    <MemoField key={`${node.id}-detail`} node={node} part="detail" editLive={editLive} />
+                </>
+            )}
 
             <LinkSection node={node} nodes={nodes} editLive={editLive} />
 
@@ -819,7 +827,7 @@ function getCommonValue<T>(values: T[]): T | null {
     return values.length > 0 && values.every((value) => value === values[0]) ? values[0] : null;
 }
 
-function describeNode(node: DiagramNode): string {
+export function describeNode(node: DiagramNode): string {
     const text = getNodeName(node).replace(/\s+/g, ' ').trim();
     return text === '' ? `${NODE_TYPE_LABELS[node.type]} ${node.id}` : text;
 }

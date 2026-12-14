@@ -11,6 +11,7 @@ import {
 } from '../store/editorStore';
 import { IconButton } from './IconButton';
 import { PlusIcon } from './icons';
+import { useBottomPanelLift } from './BottomPanel';
 
 interface PageMenu {
     pageId: string;
@@ -31,6 +32,7 @@ export function PageTabs() {
     const listRef = useRef<HTMLDivElement>(null);
     // Page whose name field just closed. Its tab takes the focus back if the field had it.
     const renamedIdRef = useRef<string | null>(null);
+    const liftStyle = useBottomPanelLift();
 
     useEffect(() => {
         activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -47,7 +49,7 @@ export function PageTabs() {
     }, [renamingId]);
 
     return (
-        <div className="page-tabs" role="tablist" aria-label="페이지">
+        <div className="page-tabs" role="tablist" aria-label="페이지" style={liftStyle}>
             <div ref={listRef} className="page-tab-list">
                 {pages.map((page) => page.id === renamingId
                     ? (

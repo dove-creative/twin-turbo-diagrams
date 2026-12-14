@@ -1,5 +1,5 @@
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import type { EditorState, Extension, Range } from '@codemirror/state';
+import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import {
     Decoration,
     EditorView,
@@ -76,17 +76,22 @@ class RuleWidget extends WidgetType {
     }
 }
 
-/** Checkbox of a task. A click checks or clears the task in the text, which then redraws the checkbox. */
+/**
+ * Checkbox of a task. A click checks or clears the task in the text, which then redraws the checkbox. A file shown
+ * only to read keeps its tasks as they are.
+ */
 class CheckboxWidget extends WidgetType {
     private readonly isChecked: boolean;
+    private readonly isReadOnly: boolean;
 
-    constructor(isChecked: boolean) {
+    constructor(isChecked: boolean, isReadOnly: boolean) {
         super();
         this.isChecked = isChecked;
+        this.isReadOnly = isReadOnly;
     }
 
     eq(other: CheckboxWidget): boolean {
-        return other.isChecked === this.isChecked;
+        return other.isChecked === this.isChecked && other.isReadOnly === this.isReadOnly;
     }
 
     toDOM(view: EditorView): HTMLElement {
@@ -94,6 +99,7 @@ class CheckboxWidget extends WidgetType {
         box.type = 'checkbox';
         box.className = 'cm-md-checkbox';
         box.checked = this.isChecked;
+        box.disabled = this.isReadOnly;
         box.setAttribute('aria-label', this.isChecked ? '완료한 할 일' : '할 일');
         // The cursor stays where it was.
         box.addEventListener('mousedown', (event) => event.preventDefault());
@@ -107,10 +113,16 @@ class CheckboxWidget extends WidgetType {
 
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const rule = Decoration.replace({ widget: new RuleWidget() });
-const checkboxes = [false, true].map((isChecked) => Decoration.replace({ widget: new CheckboxWidget(isChecked) }));
+/** Checkboxes by whether the text is only read, each pair unchecked and checked. */
+const checkboxes = [false, true].map((isReadOnly) => [false, true].map((isChecked) => {
+    return Decoration.replace({ widget: new CheckboxWidget(isChecked, isReadOnly) });
+}));
 
 /** Checks or clears the task whose marker starts at `position`. */
 export function toggleTaskAt(view: EditorView, position: number): boolean {
+    if (view.state.readOnly)
+        return false;
+
     const match = TASK_MARKER_PATTERN.exec(view.state.sliceDoc(position, position + 3));
 
     if (match === null)
@@ -267,8 +279,9 @@ export function buildPreviewDecorations(state: EditorState, isFocused: boolean):
         if (marker !== null) {
             const isShown = touches(mark.from, marker.to);
             const isChecked = /[xX]/.test(doc.sliceString(marker.from, marker.to));
+            const checkbox = checkboxes[state.readOnly ? 1 : 0][isChecked ? 1 : 0];
             add(isShown ? markClass('cm-md-mark') : hidden, mark.from, marker.from);
-            add(isShown ? markClass('cm-md-mark') : checkboxes[isChecked ? 1 : 0], marker.from, marker.to);
+            add(isShown ? markClass('cm-md-mark') : checkbox, marker.from, marker.to);
             return;
         }
 
@@ -343,3 +356,210 @@ export function livePreview(openLink: (href: string) => void): Extension {
 
     return [plugin, linkClicks];
 }
+
+/** Text of a table cell: plain text, or an element that formats more of it. */
+type InlineContent = string | { tag: string; className?: string; children: InlineContent[] };
+
+type ColumnAlignment = 'left' | 'center' | 'right' | null;
+
+interface TableModel {
+    header: InlineContent[][];
+    rows: InlineContent[][][];
+    alignments: ColumnAlignment[];
+}
+
+/** Elements of the inline formatting in a table cell, by the name of its node. */
+const INLINE_ELEMENTS: Record<string, { tag: string; className?: string }> = {
+    InlineCode: { tag: 'code', className: 'cm-md-code' },
+    StrongEmphasis: { tag: 'strong' },
+    Emphasis: { tag: 'em' },
+    Strikethrough: { tag: 'del' },
+    Link: { tag: 'span', className: 'cm-md-link' },
+};
+
+/** Nodes in a table cell that make the formatting rather than show text. */
+const FORMATTING_NODE_PATTERN = /Mark$|^(?:URL|LinkTitle|LinkLabel)$/;
+
+/** Text between `from` and `to` inside `node`, with the formatting that its child nodes give it. */
+function readInline(state: EditorState, node: SyntaxNode, from: number, to: number): InlineContent[] {
+    const content: InlineContent[] = [];
+    let position = from;
+
+    for (let child = node.firstChild; child !== null; child = child.nextSibling) {
+        if (child.from > position)
+            content.push(state.sliceDoc(position, child.from));
+
+        const element = INLINE_ELEMENTS[child.name];
+
+        if (child.name === 'Escape')
+            content.push(state.sliceDoc(child.from + 1, child.to));
+        else if (element !== undefined)
+            content.push({ ...element, children: readInline(state, child, child.from, child.to) });
+        else if (!FORMATTING_NODE_PATTERN.test(child.name))
+            content.push(state.sliceDoc(child.from, child.to));
+
+        position = Math.max(position, child.to);
+    }
+
+    if (to > position)
+        content.push(state.sliceDoc(position, to));
+
+    return content;
+}
+
+/** Cells of a table row in order, where `null` stands for an empty cell. Pipes separate the cells. */
+function getRowCells(row: SyntaxNode): (SyntaxNode | null)[] {
+    const cells: (SyntaxNode | null)[] = [];
+    let cell: SyntaxNode | null = null;
+    let isStarted = false;
+
+    for (let child = row.firstChild; child !== null; child = child.nextSibling) {
+        if (child.name === 'TableDelimiter') {
+            if (isStarted)
+                cells.push(cell);
+
+            cell = null;
+            isStarted = true;
+        } else if (child.name === 'TableCell') {
+            cell = child;
+            isStarted = true;
+        }
+    }
+
+    if (cell !== null)
+        cells.push(cell);
+
+    return cells;
+}
+
+/** Alignment of each column from the line of dashes under the header, as in `| :--- | :---: | ---: |`. */
+function readAlignments(line: string): ColumnAlignment[] {
+    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((part) => {
+        const dashes = part.trim();
+        const isLeft = dashes.startsWith(':');
+        const isRight = dashes.endsWith(':');
+
+        if (isLeft && isRight)
+            return 'center';
+
+        return isRight ? 'right' : isLeft ? 'left' : null;
+    });
+}
+
+function readTable(state: EditorState, table: SyntaxNode): TableModel {
+    const model: TableModel = { header: [], rows: [], alignments: [] };
+    const readCells = (row: SyntaxNode): InlineContent[][] => getRowCells(row).map((cell) => {
+        return cell === null ? [] : readInline(state, cell, cell.from, cell.to);
+    });
+
+    for (let child = table.firstChild; child !== null; child = child.nextSibling) {
+        if (child.name === 'TableHeader')
+            model.header = readCells(child);
+        else if (child.name === 'TableRow')
+            model.rows.push(readCells(child));
+        else if (child.name === 'TableDelimiter')
+            model.alignments = readAlignments(state.sliceDoc(child.from, child.to));
+    }
+
+    return model;
+}
+
+function appendInline(parent: HTMLElement, content: InlineContent[]): void {
+    for (const part of content) {
+        if (typeof part === 'string') {
+            parent.append(part);
+            continue;
+        }
+
+        const element = document.createElement(part.tag);
+
+        if (part.className !== undefined)
+            element.className = part.className;
+
+        appendInline(element, part.children);
+        parent.append(element);
+    }
+}
+
+/** Table drawn in place of its Markdown. The header gives the number of columns, as in GitHub. */
+class TableWidget extends WidgetType {
+    private readonly table: TableModel;
+    private readonly source: string;
+
+    constructor(table: TableModel, source: string) {
+        super();
+        this.table = table;
+        this.source = source;
+    }
+
+    eq(other: TableWidget): boolean {
+        return other.source === this.source;
+    }
+
+    toDOM(): HTMLElement {
+        const { header, rows, alignments } = this.table;
+        const block = document.createElement('div');
+        block.className = 'cm-md-table-block';
+        const table = document.createElement('table');
+
+        const addRow = (parent: HTMLElement, cells: InlineContent[][], tag: 'th' | 'td'): void => {
+            const row = document.createElement('tr');
+
+            for (let column = 0; column < header.length; column++) {
+                const cell = document.createElement(tag);
+                const alignment = alignments[column] ?? null;
+
+                if (alignment !== null)
+                    cell.style.textAlign = alignment;
+
+                appendInline(cell, cells[column] ?? []);
+                row.append(cell);
+            }
+
+            parent.append(row);
+        };
+
+        const head = document.createElement('thead');
+        addRow(head, header, 'th');
+        const body = document.createElement('tbody');
+        rows.forEach((cells) => addRow(body, cells, 'td'));
+        table.append(head, body);
+        block.append(table);
+        return block;
+    }
+}
+
+function buildTableBlocks(state: EditorState): DecorationSet {
+    const tree = ensureSyntaxTree(state, state.doc.length, PARSE_TIMEOUT_MS) ?? syntaxTree(state);
+    const blocks: Range<Decoration>[] = [];
+
+    tree.iterate({
+        enter: (node) => {
+            if (node.name !== 'Table')
+                return true;
+
+            // A block takes whole lines, so a table inside a quote or a list keeps its Markdown.
+            if (state.doc.lineAt(node.from).from === node.from && state.doc.lineAt(node.to).to === node.to) {
+                const widget = new TableWidget(readTable(state, node.node), state.sliceDoc(node.from, node.to));
+                blocks.push(Decoration.replace({ widget, block: true }).range(node.from, node.to));
+            }
+
+            return false;
+        },
+    });
+
+    return Decoration.set(blocks);
+}
+
+/**
+ * Draws the tables of a text that is only read as tables, in place of their Markdown. A memo keeps its tables as
+ * text, so that they can be edited.
+ */
+export const tableBlocks: Extension = StateField.define<DecorationSet>({
+    create: buildTableBlocks,
+    update: (blocks, transaction) => {
+        const isTreeChanged = syntaxTree(transaction.startState) !== syntaxTree(transaction.state);
+        return transaction.docChanged || isTreeChanged ? buildTableBlocks(transaction.state) : blocks;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+});

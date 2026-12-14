@@ -71,7 +71,10 @@ export interface DiagramNode {
     rowLines: number[];
     /** Cells that cover the grid without overlapping, in reading order. */
     cells: GridCell[];
-    memo: string;
+    /** Short memo of what the node is, in Markdown. */
+    summary: string;
+    /** Memo that explains the node at length, in Markdown. */
+    detail: string;
     link: string;
 }
 

@@ -26,7 +26,10 @@ import {
     startEditing,
     stepFontSize,
     switchPageBy,
+    toggleBottomPanel,
     toggleGrid,
+    togglePropertyPanel,
+    toggleShapePanel,
     toggleStyle,
     undo,
     useEditorStore,
@@ -245,6 +248,16 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
             return true;
         case 'KeyT':
             addTextAtPointer();
+            return true;
+        // The bracket keys show or hide the panels on their side, and the quote key beside them the bottom panel.
+        case 'BracketLeft':
+            toggleShapePanel();
+            return true;
+        case 'BracketRight':
+            togglePropertyPanel();
+            return true;
+        case 'Quote':
+            toggleBottomPanel();
             return true;
         default:
             return false;

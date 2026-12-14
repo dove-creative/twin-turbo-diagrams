@@ -34,7 +34,7 @@ export function ShapePanel() {
         <aside className="side-panel shape-panel">
             <div className="panel-header">
                 <h2>도형</h2>
-                <IconButton label="도형 패널 닫기" onClick={toggleShapePanel}>
+                <IconButton label="도형 패널 닫기 ([)" onClick={toggleShapePanel}>
                     <CloseIcon size={16} />
                 </IconButton>
             </div>

@@ -5,6 +5,7 @@ import {
     openHelp,
     redo,
     setTool,
+    toggleBottomPanel,
     toggleShapePanel,
     togglePropertyPanel,
     undo,
@@ -26,6 +27,7 @@ import { IconButton } from './IconButton';
 import { RecentFilesMenu } from './RecentFilesMenu';
 import {
     ArrowIcon,
+    BottomPanelIcon,
     HandIcon,
     LeftPanelIcon,
     LineIcon,
@@ -87,6 +89,7 @@ export function TopBar() {
     const activeTool = useEditorStore((state) => state.tool);
     const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
     const isPropertyPanelOpen = useEditorStore((state) => state.isPropertyPanelOpen);
+    const isBottomPanelOpen = useEditorStore((state) => state.isBottomPanelOpen);
 
     const fileNotice = useEditorStore((state) => state.fileNotice?.kind ?? null);
     // A new object for every copy, so that copying again restarts the notice.
@@ -157,7 +160,7 @@ export function TopBar() {
                     <div className="document-status">{status}</div>
                 </div>
                 <div className="toolbar-separator" />
-                <IconButton label="도형 패널" isActive={isShapePanelOpen} onClick={toggleShapePanel}>
+                <IconButton label="도형 패널 ([)" isActive={isShapePanelOpen} onClick={toggleShapePanel}>
                     <LeftPanelIcon />
                 </IconButton>
                 <IconButton label="실행 취소 (Ctrl+Z)" isDisabled={!canUndo} onClick={undo}>
@@ -175,7 +178,10 @@ export function TopBar() {
                 ))}
             </div>
             <div className="top-bar-end">
-                <IconButton label="속성 패널" isActive={isPropertyPanelOpen} onClick={togglePropertyPanel}>
+                <IconButton label="아래 패널 (')" isActive={isBottomPanelOpen} onClick={toggleBottomPanel}>
+                    <BottomPanelIcon />
+                </IconButton>
+                <IconButton label="속성 패널 (])" isActive={isPropertyPanelOpen} onClick={togglePropertyPanel}>
                     <RightPanelIcon />
                 </IconButton>
             </div>

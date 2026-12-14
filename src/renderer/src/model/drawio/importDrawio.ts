@@ -568,7 +568,9 @@ function readNode(
         columnLines: [],
         rowLines: hasBody ? [TITLE_HEIGHT] : [],
         cells: hasBody ? [label, createCell(1, 0, '', fill, dashed)] : [label],
-        memo: data.getAttribute('ttdMemo') ?? data.getAttribute('tooltip') ?? '',
+        // A tooltip written in draw.io is a short note, as a summary is.
+        summary: data.getAttribute('ttdSummary') ?? data.getAttribute('tooltip') ?? '',
+        detail: data.getAttribute('ttdDetail') ?? '',
         link,
     };
 }

@@ -1,5 +1,6 @@
 import {
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -225,6 +226,8 @@ export function Canvas() {
     const gestureRef = useRef<Gesture | null>(null);
     const hoveredNodeIdRef = useRef<string | null>(null);
     const isSpaceHeldRef = useRef(false);
+    /** Left edge of the canvas on screen when the shape panel was last opened or closed. */
+    const canvasLeftRef = useRef<number | null>(null);
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
     const [hoveredAnchor, setHoveredAnchor] = useState<AnchorRef | null>(null);
     const [overlay, setOverlay] = useState<OverlayState>(EMPTY_OVERLAY);
@@ -238,6 +241,7 @@ export function Canvas() {
     const editingNodeId = useEditorStore((state) => state.editingNodeId);
     const editingCell = useEditorStore((state) => state.editingCell);
     const linkPickSourceId = useEditorStore((state) => state.linkPickSourceId);
+    const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
 
     const nodeMap = useMemo(() => buildNodeMap(diagram), [diagram]);
     const orderedNodes = useMemo(() => getRenderOrder(diagram), [diagram]);
@@ -1030,6 +1034,20 @@ export function Canvas() {
         containerRef.current?.focus();
     };
 
+    // The shape panel moves the left edge of the canvas. The view moves back by as much, so that the diagram stays
+    // where it is on screen and the panel only covers it. A layout effect does this before the shifted frame is shown.
+    useLayoutEffect(() => {
+        const left = containerRef.current!.getBoundingClientRect().left;
+        const lastLeft = canvasLeftRef.current;
+        canvasLeftRef.current = left;
+
+        if (lastLeft === null || left === lastLeft)
+            return;
+
+        const { viewport: current } = useEditorStore.getState();
+        setViewport({ ...current, x: current.x - (left - lastLeft) });
+    }, [isShapePanelOpen]);
+
     useEffect(() => {
         const container = containerRef.current!;
 
@@ -1077,6 +1095,8 @@ export function Canvas() {
         container.addEventListener('wheel', handleWheel, { passive: false });
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('keyup', handleKeyUp);
+        // The observer reports only when the window paints, so the size is taken once at the start as well.
+        setCanvasSize(container.clientWidth, container.clientHeight);
         resizeObserver.observe(container);
 
         return () => {

@@ -49,7 +49,8 @@ export function createNode(type: NodeType, position: Point, parentId: string | n
         columnLines: [],
         rowLines: [],
         cells: createSingleCell(type, DEFAULT_NODE_TEXTS[type]),
-        memo: '',
+        summary: '',
+        detail: '',
         link: '',
     };
 }

@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import {
     app,
@@ -14,17 +14,20 @@ import {
 import {
     IpcChannel,
     type ExportFormat,
+    type FolderEntry,
     type ExportRequest,
     type ExportTarget,
     type OpenedFile,
     type OpenFileSource,
     type SaveRequest,
     type SaveResult,
+    type TextFileResult,
     type UnsavedChoice,
 } from '../shared/desktopApi';
 import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../shared/diagramFile';
 import { DocumentFile } from './documentFile';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
+import { readTextFile, TextFileWatch } from './textFile';
 
 const APP_ID = 'com.dove-creative.twin-turbo-diagrams';
 
@@ -63,6 +66,9 @@ const BLOCKED_EXTENSIONS = new Set([
     '.exe', '.com', '.bat', '.cmd', '.ps1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.msi', '.scr', '.lnk', '.hta',
 ]);
 
+/** Order of names in the file explorer, with numbers in names compared by value. */
+const NAME_ORDER = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
+
 let mainWindow: BrowserWindow | null = null;
 let isDocumentDirty = false;
 /** Set once the renderer has saved or given up unsaved changes, so that the window may close. */
@@ -71,6 +77,11 @@ let isCloseAllowed = false;
 const documentFile = new DocumentFile((path, content) => {
     if (mainWindow !== null && !mainWindow.isDestroyed())
         mainWindow.webContents.send(IpcChannel.FileChanged, { path, content } satisfies OpenedFile);
+});
+
+const textFileWatch = new TextFileWatch((path) => {
+    if (mainWindow !== null && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IpcChannel.TextFileChanged, path);
 });
 
 function createMainWindow(): BrowserWindow {
@@ -110,6 +121,7 @@ function createMainWindow(): BrowserWindow {
     });
     window.on('closed', () => {
         documentFile.dispose();
+        textFileWatch.dispose();
         mainWindow = null;
     });
 
@@ -269,6 +281,11 @@ function registerIpcHandlers(): void {
             return readChosenFile(result.filePaths[0]);
         } else if (source === 'launch' && launchPath !== undefined) {
             path = resolve(launchPath);
+        } else if (typeof source === 'object' && 'path' in source) {
+            if (typeof source.path !== 'string' || !isAbsolute(source.path))
+                throw new Error('파일 경로가 올바르지 않습니다.');
+
+            return readChosenFile(source.path);
         } else {
             recentId = source === 'launch' ? getLaunchFileId(args) : source.recentId;
 
@@ -371,6 +388,28 @@ function registerIpcHandlers(): void {
         await dialog.showMessageBox(getWindow(event), { type: 'error', message });
     });
 
+    ipcMain.handle(IpcChannel.ListFolder, async (_event, path: unknown): Promise<FolderEntry[]> => {
+        if (typeof path !== 'string' || !isAbsolute(path))
+            throw new Error('폴더 경로가 올바르지 않습니다.');
+
+        // Links are left out, so that a folder that links to its parent does not nest without end.
+        const entries = (await readdir(path, { withFileTypes: true }))
+            .filter((entry) => !entry.name.startsWith('.') && (entry.isDirectory() || entry.isFile()))
+            .map((entry) => ({ name: entry.name, path: join(path, entry.name), isFolder: entry.isDirectory() }));
+        return entries.sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || NAME_ORDER.compare(a.name, b.name));
+    });
+
+    ipcMain.handle(IpcChannel.ReadTextFile, async (_event, path: unknown): Promise<TextFileResult> => {
+        if (typeof path !== 'string' || !isAbsolute(path))
+            throw new Error('파일 경로가 올바르지 않습니다.');
+
+        return readTextFile(path);
+    });
+
+    ipcMain.on(IpcChannel.WatchTextFile, (_event, path: unknown) => {
+        textFileWatch.follow(typeof path === 'string' && isAbsolute(path) ? path : null);
+    });
+
     ipcMain.handle(IpcChannel.OpenLink, async (_event, link: string, documentPath: string | null) => {
         const target = link.trim();
 
@@ -388,7 +427,7 @@ function registerIpcHandlers(): void {
         const path = isAbsolute(target) || documentPath === null ? target : resolve(dirname(documentPath), target);
 
         if (BLOCKED_EXTENSIONS.has(extname(path).toLowerCase()))
-            return '실행 파일은 링크로 열 수 없습니다.';
+            return '실행 파일은 편집기에서 열 수 없습니다.';
 
         const error = await shell.openPath(path);
         return error === '' ? null : error;

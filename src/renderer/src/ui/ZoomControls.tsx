@@ -1,14 +1,16 @@
 import { fitToContent, resetZoom, useEditorStore, zoomBy } from '../store/editorStore';
 import { IconButton } from './IconButton';
 import { FitIcon, MinusIcon, PlusIcon } from './icons';
+import { useBottomPanelLift } from './BottomPanel';
 
 const ZOOM_STEP = 1.2;
 
 export function ZoomControls() {
     const zoom = useEditorStore((state) => state.viewport.zoom);
+    const liftStyle = useBottomPanelLift();
 
     return (
-        <div className="zoom-controls">
+        <div className="zoom-controls" style={liftStyle}>
             <IconButton label="축소 (Ctrl+-)" onClick={() => zoomBy(1 / ZOOM_STEP)}>
                 <MinusIcon size={16} />
             </IconButton>

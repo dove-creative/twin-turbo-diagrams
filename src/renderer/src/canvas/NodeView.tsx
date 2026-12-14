@@ -144,6 +144,7 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
         background: isGrid ? 'transparent' : toCssColor(node.cells[0].fill),
     };
     const isEditing = (cell: GridCell): boolean => editingCell !== null && isSameCell(cell, editingCell);
+    const hasMemo = node.summary !== '' || node.detail !== '';
 
     return (
         <div
@@ -154,7 +155,8 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
                 node.type === 'text' && node.cells[0].dashed && 'is-dashed',
             )}
             style={style}
-            title={node.memo === '' ? undefined : node.memo}
+            // Pointing at the node shows its summary, or the detail when it has no summary.
+            title={(node.summary || node.detail) || undefined}
         >
             {isGrid
                 ? node.cells.map((cell) => (
@@ -164,9 +166,9 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
                 ))
                 : <CellLabel cell={node.cells[0]} isEditing={isEditing(node.cells[0])} />}
             {node.type === 'box' && <NodeBorder node={node} />}
-            {(node.memo !== '' || node.link !== '') && (
+            {(hasMemo || node.link !== '') && (
                 <span className="node-badges">
-                    {node.memo !== '' && <MemoIcon size={10} />}
+                    {hasMemo && <MemoIcon size={10} />}
                     {node.link !== '' && <LinkIcon size={10} />}
                 </span>
             )}

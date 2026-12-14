@@ -15,8 +15,14 @@ export const DEFAULT_LINE_STYLE: LineStyle = {
 /** Width that the property panel may take, which the user sets by dragging its left edge. */
 export const PROPERTY_PANEL_WIDTH = { default: 300, min: 280, max: 720 };
 
-/** Height that the memo box may take, which the user sets by dragging its bottom edge. */
+/** Height that the detail box of the memo may take, which the user sets by dragging its bottom edge. */
 export const MEMO_HEIGHT = { min: 80, max: 1600 };
+
+/** Height that the bottom panel over the canvas may take, which the user sets by dragging its top edge. */
+export const BOTTOM_PANEL_HEIGHT = { default: 280, min: 120, max: 1600 };
+
+/** Width of the file explorer in the bottom panel, which the user sets by dragging the line beside it. */
+export const FILE_EXPLORER_WIDTH = { default: 260, min: 160, max: 1600 };
 
 export interface Preferences {
     /** Style of new arrows. A new plain line takes only its marker size. */
@@ -24,8 +30,14 @@ export interface Preferences {
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
     isGridVisible: boolean;
     propertyPanelWidth: number;
-    /** Height of the memo box, or `null` while it grows with its text. */
+    /** Height of the detail box of the memo, or `null` while it grows with its text. */
     memoHeight: number | null;
+    bottomPanelHeight: number;
+    fileExplorerWidth: number;
+    // Panels that were open when the user last opened or closed one. A new window opens them.
+    isShapePanelOpen: boolean;
+    isPropertyPanelOpen: boolean;
+    isBottomPanelOpen: boolean;
 }
 
 const STORAGE_KEY = 'twin-turbo-diagrams.preferences';
@@ -35,6 +47,12 @@ const DEFAULT_PREFERENCES: Preferences = {
     isGridVisible: true,
     propertyPanelWidth: PROPERTY_PANEL_WIDTH.default,
     memoHeight: null,
+    bottomPanelHeight: BOTTOM_PANEL_HEIGHT.default,
+    fileExplorerWidth: FILE_EXPLORER_WIDTH.default,
+    // The shape panel starts closed. The top bar button and the number keys still reach its shapes.
+    isShapePanelOpen: false,
+    isPropertyPanelOpen: true,
+    isBottomPanelOpen: false,
 };
 
 /** Saved preferences. A missing or damaged value falls back to its default. */
@@ -50,12 +68,34 @@ export function loadPreferences(): Preferences {
         // A damaged value is as good as none.
     }
 
-    const { isGridVisible, memoHeight } = saved;
+    const readFlag = (name: keyof Preferences & `is${string}`): boolean => {
+        const value = saved[name];
+        return typeof value === 'boolean' ? value : DEFAULT_PREFERENCES[name];
+    };
+    const { memoHeight } = saved;
+
     return {
         lineStyle: readLineStyle(saved.lineStyle),
-        isGridVisible: typeof isGridVisible === 'boolean' ? isGridVisible : DEFAULT_PREFERENCES.isGridVisible,
+        isGridVisible: readFlag('isGridVisible'),
         propertyPanelWidth: readSize(saved.propertyPanelWidth, PROPERTY_PANEL_WIDTH) ?? PROPERTY_PANEL_WIDTH.default,
         memoHeight: memoHeight === null ? null : readSize(memoHeight, MEMO_HEIGHT),
+        bottomPanelHeight: readSize(saved.bottomPanelHeight, BOTTOM_PANEL_HEIGHT) ?? BOTTOM_PANEL_HEIGHT.default,
+        fileExplorerWidth: readSize(saved.fileExplorerWidth, FILE_EXPLORER_WIDTH) ?? FILE_EXPLORER_WIDTH.default,
+        isShapePanelOpen: readFlag('isShapePanelOpen'),
+        isPropertyPanelOpen: readFlag('isPropertyPanelOpen'),
+        isBottomPanelOpen: readFlag('isBottomPanelOpen'),
+    };
+}
+
+/** The preferences among the fields of `source`, such as the editor state, without the other fields. */
+export function pickPreferences(source: Preferences): Preferences {
+    const {
+        lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
+        isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
+    } = source;
+    return {
+        lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
+        isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
     };
 }
 

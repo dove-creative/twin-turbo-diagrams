@@ -175,18 +175,29 @@ function mergePair({ first, second, axis }: Pair, report: Report): {
     };
 }
 
-/** A box has one memo and one link, so the memos of merged boxes are joined under their names. */
-function mergeNotes(first: DiagramNode, second: DiagramNode, report: Report): Pick<DiagramNode, 'memo' | 'link'> {
-    const parts = [first, second].filter((node) => node.memo.trim() !== '');
-    let memo = parts.length === 1 ? parts[0].memo : '';
+type Notes = Pick<DiagramNode, 'summary' | 'detail' | 'link'>;
 
-    if (parts.length > 1) {
-        memo = parts.map((node) => `**${getNodeName(node).replaceAll('\n', ' ')}**\n${node.memo}`).join('\n\n');
+/** A box has one memo and one link, so each part of the memos of merged boxes is joined under their names. */
+function mergeNotes(first: DiagramNode, second: DiagramNode, report: Report): Notes {
+    let isJoined = false;
+
+    const join = (part: 'summary' | 'detail'): string => {
+        const nodes = [first, second].filter((node) => node[part].trim() !== '');
+
+        if (nodes.length < 2)
+            return nodes[0]?.[part] ?? '';
+
+        isJoined = true;
+        return nodes.map((node) => `**${getNodeName(node).replaceAll('\n', ' ')}**\n${node[part]}`).join('\n\n');
+    };
+
+    const notes = { summary: join('summary'), detail: join('detail'), link: first.link || second.link };
+
+    if (isJoined)
         report('붙어 있는 상자의 메모를 이름별로 나누어 한 메모로 합칩니다.');
-    }
 
     if (first.link !== '' && second.link !== '' && first.link !== second.link)
         report('붙어 있는 상자의 링크 중 위쪽 또는 왼쪽 상자의 링크만 유지합니다.');
 
-    return { memo, link: first.link || second.link };
+    return notes;
 }

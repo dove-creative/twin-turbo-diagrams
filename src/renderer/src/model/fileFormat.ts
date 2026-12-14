@@ -46,7 +46,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 5;
+export const FILE_VERSION = 6;
 
 /** Character styles. Each style is left out when it is off, and the color when it is the default. */
 interface FileCharacterStyle {
@@ -103,7 +103,8 @@ interface FileNode extends FileTextStyle {
     cells?: FileCell[];
     dashed?: true;
     fill?: string;
-    memo?: string;
+    summary?: string;
+    detail?: string;
     link?: string;
     children?: FileNode[];
 }
@@ -197,8 +198,11 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         if (!hasGrid(node) && node.cells[0].fill !== DEFAULT_NODE_FILLS[node.type])
             fileNode.fill = node.cells[0].fill;
 
-        if (node.memo !== '')
-            fileNode.memo = node.memo;
+        if (node.summary !== '')
+            fileNode.summary = node.summary;
+
+        if (node.detail !== '')
+            fileNode.detail = node.detail;
 
         if (node.link !== '')
             fileNode.link = node.link;
@@ -365,7 +369,9 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             columnLines: [],
             rowLines: [],
             cells: [],
-            memo: typeof value.memo === 'string' ? value.memo : '',
+            // Before version 6, a node had one memo, which is its summary now.
+            summary: readText(value.summary ?? value.memo),
+            detail: readText(value.detail),
             link: typeof value.link === 'string' ? value.link : '',
         };
 
@@ -605,6 +611,10 @@ function round(value: number): number {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readText(value: unknown): string {
+    return typeof value === 'string' ? value : '';
 }
 
 function readNumber(value: unknown, fallback = 0): number {

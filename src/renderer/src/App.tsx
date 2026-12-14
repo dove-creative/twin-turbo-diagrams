@@ -16,6 +16,7 @@ import { FileDropOverlay } from './ui/FileDropOverlay';
 import { FileNoticeBanner } from './ui/FileNoticeBanner';
 import { HelpDialog } from './ui/HelpDialog';
 import { ImportDialog } from './ui/ImportDialog';
+import { BottomPanel } from './ui/BottomPanel';
 import { OriginNotice } from './ui/OriginNotice';
 import { PageTabs } from './ui/PageTabs';
 import { PropertyPanel } from './ui/PropertyPanel';
@@ -29,6 +30,7 @@ const APP_NAME = 'Twin Turbo Diagrams';
 export function App() {
     const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
     const isPropertyPanelOpen = useEditorStore((state) => state.isPropertyPanelOpen);
+    const isBottomPanelOpen = useEditorStore((state) => state.isBottomPanelOpen);
     const isPickingLink = useEditorStore((state) => state.linkPickSourceId !== null);
     const importRequest = useEditorStore((state) => state.importRequest);
     const exportTarget = useEditorStore((state) => state.exportTarget);
@@ -52,6 +54,7 @@ export function App() {
                     <OriginNotice />
                     <PageTabs />
                     <ZoomControls />
+                    {isBottomPanelOpen && <BottomPanel />}
                 </main>
                 {isPropertyPanelOpen && <PropertyPanel />}
             </div>

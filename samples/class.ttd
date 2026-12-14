@@ -1,6 +1,6 @@
 {
   "format": "twin-turbo-diagrams",
-  "version": 5,
+  "version": 6,
   "pages": [
     {
       "id": "class",
@@ -27,7 +27,7 @@
               "column": 0
             }
           ],
-          "memo": "회원 한 명에게 여러 건의 대출 이력이 남을 수 있다.",
+          "summary": "회원 한 명에게 여러 건의 대출 이력이 남을 수 있다.",
           "children": [
             {
               "id": "member-fields",
@@ -72,7 +72,7 @@
               "column": 0
             }
           ],
-          "memo": "도서관이 소장한 자료의 공통 정보와 대출 가능 여부를 관리한다.",
+          "summary": "도서관이 소장한 자료의 공통 정보와 대출 가능 여부를 관리한다.",
           "children": [
             {
               "id": "library-item-fields",
@@ -117,7 +117,8 @@
               "column": 0
             }
           ],
-          "memo": "대출 한 건은 회원 한 명과 소장본 한 권을 연결한다. 반납한 뒤에도 대출 이력은 남는다.",
+          "summary": "대출 한 건은 회원 한 명과 소장본 한 권을 연결한다.",
+          "detail": "반납한 뒤에도 대출 이력은 남는다.",
           "children": [
             {
               "id": "loan-fields",
@@ -162,7 +163,7 @@
               "column": 0
             }
           ],
-          "memo": "같은 책을 여러 권 소장하면 각 권을 서로 다른 itemId로 구분한다.",
+          "summary": "같은 책을 여러 권 소장하면 각 권을 서로 다른 itemId로 구분한다.",
           "children": [
             {
               "id": "book-copy-fields",

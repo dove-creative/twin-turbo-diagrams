@@ -1,7 +1,11 @@
 import resources from '../guidelines/blackthunder-conventions/conventions/resources/resources.drawio?raw';
 import classSample from '../samples/class.ttd?raw';
 import ttcSample from '../samples/ttc.ttd?raw';
-import type { DesktopApi, ExportFormat, ExportRequest, OpenedFile } from '../src/shared/desktopApi';
+import type {
+    DesktopApi, ExportFormat, ExportRequest, FolderEntry, OpenedFile, OpenFileSource, TextFileResult,
+} from '../src/shared/desktopApi';
+import { App } from '../src/renderer/src/App';
+import { Canvas } from '../src/renderer/src/canvas/Canvas';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
 import { FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
@@ -38,16 +42,20 @@ import {
     deleteSelection, hasUndoneOriginAlignment, insertPaletteItem, setDefaultLineStyle, toggleGrid,
     duplicatePage, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
     movePage, openHelp, openNodeLink, pastePage, redo, renamePage, selectCells, setMemoHeight, setPropertyPanelWidth,
-    setFontSize, setLineSpacing, setNodeFill,
-    setSelection, setTextAlign, setTextColor, setVerticalAlign, stepFontSize, switchPage, switchPageBy, toggleStyle,
-    undo, updateGesture, useEditorStore,
+    setFontSize, setLineSpacing, setBottomPanelHeight, setFileExplorerWidth, setNodeFill, getViewportCenter,
+    receivePreferences, setSelection, setTextAlign, setTextColor, setVerticalAlign, setViewport, stepFontSize,
+    switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
+    updateGesture, useEditorStore,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
     writeExport,
 } from '../src/renderer/src/store/fileActions';
 import { reloadFromDisk, startFileSync } from '../src/renderer/src/store/fileSync';
-import { DEFAULT_LINE_STYLE, loadPreferences, PROPERTY_PANEL_WIDTH } from '../src/renderer/src/store/preferences';
+import {
+    BOTTOM_PANEL_HEIGHT, DEFAULT_LINE_STYLE, FILE_EXPLORER_WIDTH, loadPreferences, PROPERTY_PANEL_WIDTH,
+} from '../src/renderer/src/store/preferences';
+import { getParentFolder, isInsideFolder } from '../src/renderer/src/ui/FileExplorer';
 import { HelpDialog } from '../src/renderer/src/ui/HelpDialog';
 import { buildPreviewDecorations } from '../src/renderer/src/ui/livePreview';
 import { MemoField } from '../src/renderer/src/ui/MemoField';
@@ -336,7 +344,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 5') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 6') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -505,6 +513,7 @@ tests.set('draw.io waypoints on right angles stay as a shaped route', async () =
 tests.set('Page-free TTD samples, fitted size, origin and complete model round trip', async () => {
     for (const [source, width, height] of [[classSample, 760, 560], [ttcSample, 1260, 1000]] as const) {
         const diagram = parseDiagram(source);
+        check(serializeDocument(parseDocument(source)) === source, 'sample written as the editor saves it');
         const model = await roundTrip(diagram);
         check(model.getAttribute('pageWidth') === String(width), 'width');
         check(model.getAttribute('pageHeight') === String(height), 'height');
@@ -549,11 +558,11 @@ tests.set('Page selection, Rack and TTC defaults, optional TTC restoration, labe
     await roundTrip(restored);
 });
 
-tests.set('Negative coordinates, free ends, all markers, Unicode, multiline memo, links and styles', async () => {
+tests.set('Negative coordinates, free ends, all markers, Unicode, multiline memos, links and styles', async () => {
     const title = { ...createCell(0, 0, '<T> & "이름"\n다음', '#123456'), columnSpan: 2, bold: true, underline: true };
     const node: DiagramNode = {
         ...createTitledBox({ x: -140.5, y: -91 }, null),
-        id: '0', memo: '메모\n**글자** & <a>', link: '../a.md',
+        id: '0', summary: '개요\n**글자** & <a>', detail: '| 상세 |\n- [x] "끝"', link: '../a.md',
         columnLines: [65], cells: [title, createCell(1, 0, '', 'none', true), createCell(1, 1, '', 'none')],
     };
     const url = { ...createNode('text', { x: -130, y: -50 }, node.id), id: '1', link: 'https://example.org/?a=1&b=2' };
@@ -627,7 +636,7 @@ tests.set('Out-of-order groups, layers, HTML, internal links and nested free end
     check(diagram.nodes.length === 2 && child.parentId === 'group', 'hierarchy');
     const [childLabel] = child.cells;
     check(child.x === 70 && child.y === 105 && childLabel.bold && childLabel.underline, 'relative position and flags');
-    check(childLabel.text === '<ok>\n한글' && child.memo === '설명', 'label and tooltip');
+    check(childLabel.text === '<ok>\n한글' && child.summary === '설명', 'label and tooltip');
     check(child.link === '#hidden' && [...changes.keys()].some((message) => message.includes('링크')), 'broken link');
     const line = diagram.lines[0];
     check(line.start.nodeId === child.id && line.endMarker === 'hollow-diamond', 'half-attached edge');
@@ -804,7 +813,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 5') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 6') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -981,7 +990,7 @@ tests.set('Selected cells take styles, fills, deletion and merging', async () =>
 tests.set('Grids survive TTD saves and draw.io round trips', async () => {
     let diagram: Diagram = {
         nodes: [
-            { ...createNode('box', { x: 0, y: 0 }, null), id: 'g', memo: '표', width: 360, height: 120 },
+            { ...createNode('box', { x: 0, y: 0 }, null), id: 'g', summary: '표', detail: '칸', width: 360, height: 120 },
             { ...createTitledBox({ x: 400, y: 0 }, null), id: 's' },
         ],
         lines: [],
@@ -1100,7 +1109,7 @@ tests.set('Touching draw.io boxes merge into one box, and its name rows stack', 
     check(diagram.lines.some((line) => line.end.nodeId === 'base'), 'line moved to the merged box');
     const side = node('left')!;
     check(!node('right') && side.width === 140 && side.columnLines.join() === '60', 'side by side');
-    check(side.memo === '**L**\n왼쪽\n\n**R**\n오른쪽' && side.link === '#base', 'memo and remapped link');
+    check(side.summary === '**L**\n왼쪽\n\n**R**\n오른쪽' && side.link === '#base', 'memo and remapped link');
     check(node('apart') !== undefined && node('linked-b') !== undefined, 'gaps and linked boxes stay apart');
     check(changes.get('붙어 있는 상자를 한 상자의 칸으로 합칩니다.') === 2, 'merge report');
     await roundTrip(diagram);
@@ -1960,12 +1969,12 @@ tests.set('A memo is edited in its live preview, opens links, ticks tasks, and u
             return null;
         },
     } as Partial<Window['desktopApi']> as Window['desktopApi'];
-    loadDocument(toDocument({ nodes: [{ ...box('a', 0, 0), memo }, box('target', 400, 0)], lines: [] }), null);
+    loadDocument(toDocument({ nodes: [{ ...box('a', 0, 0), detail: memo }, box('target', 400, 0)], lines: [] }), null);
     const get = useEditorStore.getState;
     const MemoProbe = () => {
         const node = useEditorStore((state) => state.diagram.nodes[0]);
         const editLive = (patch: Partial<DiagramNode>) => updateGesture(updateNode(get().diagram, node.id, patch));
-        return createElement(MemoField, { node, editLive });
+        return createElement(MemoField, { node, part: 'detail', editLive });
     };
     const container = document.createElement('div');
     container.style.width = '320px';
@@ -1983,7 +1992,7 @@ tests.set('A memo is edited in its live preview, opens links, ticks tasks, and u
         const pastLength = get().past.length;
         (container.querySelector('.cm-md-checkbox') as HTMLInputElement).click();
         await settle();
-        check(get().diagram.nodes[0].memo.includes('- [x] 할 일') && get().past.length === pastLength + 1, 'ticked');
+        check(get().diagram.nodes[0].detail.includes('- [x] 할 일') && get().past.length === pastLength + 1, 'ticked');
         check((container.querySelector('.cm-md-checkbox') as HTMLInputElement).checked, 'the checkbox follows');
         undo();
         await settle();
@@ -2008,15 +2017,15 @@ tests.set('A memo is edited in its live preview, opens links, ticks tasks, and u
         view.contentDOM.dispatchEvent(new FocusEvent('focus'));
         view.dispatch({ changes: { from: view.state.doc.length, insert: '\n추가' }, userEvent: 'input' });
         view.dispatch({ changes: { from: view.state.doc.length, insert: ' 글' }, userEvent: 'input' });
-        check(get().diagram.nodes[0].memo.endsWith('\n추가 글') && get().past.length === before, 'typing');
+        check(get().diagram.nodes[0].detail.endsWith('\n추가 글') && get().past.length === before, 'typing');
         view.contentDOM.dispatchEvent(new FocusEvent('blur'));
         check(get().past.length === before + 1, 'one step');
         undo();
         await settle();
         check(view.state.doc.toString() === memo, `undo the typing ${JSON.stringify(view.state.doc.toString())} `
-            + JSON.stringify(get().diagram.nodes[0].memo));
+            + JSON.stringify(get().diagram.nodes[0].detail));
 
-        commitDiagram(updateNode(get().diagram, 'a', { memo: '' }));
+        commitDiagram(updateNode(get().diagram, 'a', { detail: '' }));
         await settle();
         check(container.querySelector('.cm-placeholder') !== null, 'an empty memo shows the placeholder');
     } finally {
@@ -2108,7 +2117,17 @@ tests.set('The property panel and the memo box resize by dragging their edges an
         await settle();
         check(width() === '300px' && loadPreferences().propertyPanelWidth === 300, 'reset by a double click');
 
-        const memo = container.querySelector('.memo-editor') as HTMLElement;
+        // The summary stands above the detail, which the user sizes.
+        const labels = [...container.querySelectorAll('.panel-section > .field-label')].map((label) => {
+            return label.textContent;
+        });
+        check(labels.join().includes('개요,상세'), 'summary above the detail ' + labels.join());
+        const summary = container.querySelector('.memo-summary')!;
+        check(summary.querySelector('[aria-labelledby="node-summary-label"]') !== null, 'summary named by its label');
+        const memo = container.querySelector('.memo-frame .memo-editor') as HTMLElement;
+        check(summary.getBoundingClientRect().bottom < memo.getBoundingClientRect().top, 'detail under the summary');
+        const summaryHeight = summary.getBoundingClientRect().height;
+        check(summaryHeight < 100, 'a summary starts short ' + summaryHeight);
         const memoHandle = container.querySelector('.memo-resize-handle')!;
         const grownHeight = memo.getBoundingClientRect().height;
         check(!memo.classList.contains('is-sized') && grownHeight > 150, 'grows with its text ' + grownHeight);
@@ -2147,6 +2166,384 @@ tests.set('The shape panel shows the shapes on keys 1 to 3 and the text in a row
     check(groups.join(' / ') === '1 상자, 2 제목 상자, 3 선 / T 텍스트', groups.join(' / '));
 });
 
+tests.set('Opening and closing the shape panel keeps the diagram where it is on screen', async () => {
+    loadDocument(toDocument({ nodes: [box('a', 100, 100)], lines: [] }), null);
+    setViewport({ x: 0, y: 0, zoom: 1 });
+    useEditorStore.setState({ isShapePanelOpen: false });
+
+    // The panel and the canvas as the app lays them out side by side.
+    const Workspace = () => {
+        const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
+        return createElement(
+            'div',
+            { className: 'workspace', style: { width: 1200, height: 800 } },
+            isShapePanelOpen && createElement(ShapePanel),
+            createElement('main', { className: 'canvas-area' }, createElement(Canvas)),
+        );
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(Workspace));
+    await settle();
+
+    try {
+        const canvas = container.querySelector('.canvas')!;
+        const node = container.querySelector('.node')!;
+        // Layout puts edges on whole device pixels, so a scaled screen moves them by less than a pixel.
+        const isNear = (a: number, b: number) => Math.abs(a - b) < 1;
+        const canvasLeft = canvas.getBoundingClientRect().left;
+        const nodeLeft = node.getBoundingClientRect().left;
+        toggleShapePanel();
+        await settle();
+        const openedLeft = canvas.getBoundingClientRect().left;
+        let left = node.getBoundingClientRect().left;
+        check(openedLeft - canvasLeft > 200, `canvas moved for the panel ${canvasLeft} ${openedLeft}`);
+        check(isNear(left, nodeLeft), `box stays ${nodeLeft} ${left}`);
+        check(isNear(useEditorStore.getState().viewport.x, canvasLeft - openedLeft), 'view moved back');
+        toggleShapePanel();
+        await settle();
+        left = node.getBoundingClientRect().left;
+        check(isNear(left, nodeLeft), `box stays when closed ${nodeLeft} ${left}`);
+        check(useEditorStore.getState().viewport.x === 0, 'view back ' + useEditorStore.getState().viewport.x);
+    } finally {
+        root.unmount();
+        container.remove();
+
+        if (useEditorStore.getState().isShapePanelOpen)
+            toggleShapePanel();
+    }
+});
+
+tests.set('The bottom panel spans the canvas with the file explorer beside the memo of the selected box', async () => {
+    const folders: Record<string, FolderEntry[]> = {
+        'C:\\work\\proj': [
+            { name: 'diagrams', path: 'C:\\work\\proj\\diagrams', isFolder: true },
+            { name: 'README.md', path: 'C:\\work\\proj\\README.md', isFolder: false },
+            { name: 'logo.png', path: 'C:\\work\\proj\\logo.png', isFolder: false },
+        ],
+        'C:\\work\\proj\\diagrams': [
+            { name: 'parts', path: 'C:\\work\\proj\\diagrams\\parts', isFolder: true },
+            { name: 'check.ttd', path: 'C:\\work\\proj\\diagrams\\check.ttd', isFolder: false },
+            { name: 'notes.md', path: 'C:\\work\\proj\\diagrams\\notes.md', isFolder: false },
+        ],
+        'C:\\work\\proj\\diagrams\\parts': [
+            { name: 'wheel.drawio', path: 'C:\\work\\proj\\diagrams\\parts\\wheel.drawio', isFolder: false },
+        ],
+    };
+    const texts: Record<string, TextFileResult> = {
+        'C:\\work\\proj\\diagrams\\notes.md': {
+            status: 'text',
+            content: '노트 첫 줄\n- [ ] 할 일\n\n| 타입 | 책임 |\n| :--- | ---: |\n| `Space` | **등록** \\| 질의 |\n| 빈칸 |\n',
+        },
+        'C:\\work\\proj\\logo.png': { status: 'binary' },
+    };
+    const opened: OpenFileSource[] = [];
+    const links: string[] = [];
+    const watched: (string | null)[] = [];
+    const fileListeners = new Set<(path: string) => void>();
+    window.desktopApi = {
+        onFileChanged: () => () => undefined,
+        onCloseRequested: () => () => undefined,
+        setDirty: () => undefined,
+        listFolder: async (path: string) => {
+            if (folders[path] === undefined)
+                throw new Error('no folder');
+
+            return folders[path];
+        },
+        openFile: async (source: OpenFileSource) => {
+            opened.push(source);
+            return null;
+        },
+        openLink: async (link: string) => {
+            links.push(link);
+            return null;
+        },
+        readTextFile: async (path: string) => texts[path],
+        watchTextFile: (path: string | null) => watched.push(path),
+        onTextFileChanged: (listener: (path: string) => void) => {
+            fileListeners.add(listener);
+            return () => fileListeners.delete(listener);
+        },
+    } as Partial<DesktopApi> as Window['desktopApi'];
+    useEditorStore.setState({ isShapePanelOpen: false, isPropertyPanelOpen: true, isBottomPanelOpen: false });
+    setBottomPanelHeight(BOTTOM_PANEL_HEIGHT.default, true);
+    setFileExplorerWidth(FILE_EXPLORER_WIDTH.default, true);
+    loadDocument(
+        toDocument({ nodes: [{ ...box('a', 0, 0), summary: '첫 줄', detail: '자세한 줄' }], lines: [] }),
+        'C:\\work\\proj\\diagrams\\check.ttd',
+    );
+    setSelection({ nodeIds: ['a'], lineIds: [] });
+    const container = document.createElement('div');
+    container.style.cssText = 'position: absolute; top: 0; left: 0; width: 1200px; height: 800px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(App));
+    await settle();
+
+    const pointer = (target: Element, type: string, x: number, y: number) => {
+        const init = { bubbles: true, button: 0, pointerId: 7, clientX: x, clientY: y };
+        target.dispatchEvent(new PointerEvent(type, init));
+    };
+    const press = (target: Element, code: string, key = code) => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { code, key, bubbles: true }));
+    };
+    const doubleClick = (target: Element) => target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    const isNear = (a: number, b: number) => Math.abs(a - b) < 1;
+    const propertyPanel = () => container.querySelector('.property-panel');
+    const bottomPanel = () => container.querySelector('.bottom-panel');
+    const rowNames = () => [...container.querySelectorAll('.file-row')].map((row) => row.textContent);
+    const row = (name: string) => [...container.querySelectorAll<HTMLButtonElement>('.file-row')]
+        .find((candidate) => candidate.textContent === name)!;
+
+    try {
+        const toggle = container.querySelector('[aria-label="아래 패널 (\')"]') as HTMLButtonElement;
+        const canvas = container.querySelector('.canvas-area')!;
+        const tabs = container.querySelector('.page-tabs')!;
+        const zoomControls = container.querySelector('.zoom-controls')!;
+        const tabsBottom = tabs.getBoundingClientRect().bottom;
+        check(propertyPanel()!.querySelector('.memo-editor') !== null && bottomPanel() === null, 'memo in the panel');
+        press(document.body, 'Quote', "'");
+        await settle();
+        const panel = bottomPanel()!;
+        check(panel !== null && toggle.getAttribute('aria-pressed') === 'true', 'opened by the quote key');
+        check(propertyPanel()!.querySelector('.memo-editor') === null, 'property panel leaves the memo out');
+        check(panel.querySelector('.cm-content')?.textContent === '첫 줄', 'memo of the box');
+
+        // The summary stands at the left of the detail, without labels, and takes a third of their width.
+        const summaryRect = panel.querySelector('.memo-summary')!.getBoundingClientRect();
+        const detailBox = panel.querySelector('.memo-detail')!;
+        const detailRect = detailBox.getBoundingClientRect();
+        check(detailBox.querySelector('.cm-content')?.textContent === '자세한 줄', 'detail of the box');
+        check(summaryRect.right < detailRect.left && isNear(summaryRect.top, detailRect.top), 'side by side');
+        // Their borders and the rounding of the pixels keep the shares a pixel or two off the exact third.
+        const thirdError = Math.abs(summaryRect.width * 2 - detailRect.width);
+        check(thirdError < 3, `a third ${summaryRect.width} ${detailRect.width}`);
+        check(panel.querySelector('.field-label') === null, 'no labels');
+        check(detailBox.querySelector('[aria-label="상세"]') !== null, 'named for assistive technology');
+
+        // The panel spans the bottom of the canvas, 10 pixels inside its border, and the controls move above it.
+        const panelRect = panel.getBoundingClientRect();
+        const canvasRect = canvas.getBoundingClientRect();
+        check(isNear(panelRect.left, canvasRect.left + 11) && isNear(panelRect.right, canvasRect.right - 11),
+            `spans the canvas ${panelRect.left} ${panelRect.right}`);
+        check(isNear(panelRect.bottom, canvasRect.bottom - 11) && isNear(panelRect.height, 280), 'at the bottom');
+        check(tabs.getBoundingClientRect().bottom <= panelRect.top, 'tabs above');
+        check(zoomControls.getBoundingClientRect().bottom <= panelRect.top, 'zoom above');
+        check(panel.querySelector('.resize-handle[aria-label^="메모"]') === null, 'no side edges');
+        const { viewport } = useEditorStore.getState();
+        const viewCenter = getViewportCenter().y * viewport.zoom + viewport.y;
+        check(isNear(viewCenter, (panelRect.top - canvasRect.top - 1) / 2), 'center above the panel ' + viewCenter);
+
+        // The explorer at the left lists the folder of the open file, and the memo with its title takes the rest.
+        const explorer = panel.querySelector('.file-explorer')!;
+        let explorerRect = explorer.getBoundingClientRect();
+        const editorRect = panel.querySelector('.cm-editor')!.getBoundingClientRect();
+        const headingRect = panel.querySelector('.memo-section-heading')!.getBoundingClientRect();
+        check(isNear(explorerRect.left, panelRect.left + 1) && isNear(explorerRect.width, FILE_EXPLORER_WIDTH.default),
+            'explorer at the left ' + explorerRect.width);
+        check(isNear(explorerRect.height, panelRect.height - 2), 'explorer takes the height of the panel');
+        check(explorerRect.right <= headingRect.left && headingRect.right <= editorRect.left, 'memo beside it');
+        check(panelRect.height - editorRect.height < 30, 'memo fills the panel ' + editorRect.height);
+        check(explorer.querySelector('.file-explorer-folder')?.textContent === 'diagrams', 'folder of the file');
+        check(rowNames().join() === 'parts,check.ttd,notes.md', rowNames().join());
+        check(row('check.ttd').classList.contains('is-current'), 'open file stands out');
+
+        // A folder opens in place. A double click opens a diagram in the editor and other files in their program.
+        row('parts').click();
+        await settle();
+        check(rowNames().join() === 'parts,wheel.drawio,check.ttd,notes.md', 'folder opened ' + rowNames().join());
+        check(row('parts').getAttribute('aria-expanded') === 'true', 'folder marked open');
+        const indent = (name: string) => parseFloat(row(name).style.paddingLeft);
+        check(indent('wheel.drawio') > indent('parts'), 'nested file indented');
+        doubleClick(row('wheel.drawio'));
+        doubleClick(row('notes.md'));
+        doubleClick(row('check.ttd'));
+        await settle();
+        check(JSON.stringify(opened) === JSON.stringify([{ path: 'C:\\work\\proj\\diagrams\\parts\\wheel.drawio' }]),
+            'diagram opened by path, the open file not again ' + JSON.stringify(opened));
+        check(links.join() === 'C:\\work\\proj\\diagrams\\notes.md', 'other file opened in its program');
+
+        // The keys move through the list and leave the selected box where it is.
+        row('parts').focus();
+        press(row('parts'), 'ArrowDown');
+        check(document.activeElement === row('wheel.drawio'), 'down to the next row');
+        press(row('wheel.drawio'), 'ArrowUp');
+        press(row('parts'), 'ArrowLeft');
+        await settle();
+        check(rowNames().join() === 'parts,check.ttd,notes.md', 'left closes the folder');
+        check(useEditorStore.getState().diagram.nodes[0].x === 0, 'box stays');
+        press(row('parts'), 'Enter');
+        await settle();
+        check(row('parts').getAttribute('aria-expanded') === 'true', 'Enter opens the folder');
+        press(row('parts'), 'Enter');
+        await settle();
+
+        // The folder above takes the place of the listed one and keeps the open file in sight.
+        (explorer.querySelector('[aria-label="상위 폴더"]') as HTMLButtonElement).click();
+        await settle();
+        check(explorer.querySelector('.file-explorer-folder')?.textContent === 'proj', 'folder above');
+        const aboveRows = rowNames().join();
+        check(aboveRows === 'diagrams,parts,check.ttd,notes.md,README.md,logo.png', 'file in sight ' + aboveRows);
+
+        // A text file shows in place of the memo, only to read, and is read again when it changes on disk.
+        const notesPath = 'C:\\work\\proj\\diagrams\\notes.md';
+        const fileText = () => panel.querySelector('.text-file-view .cm-content');
+        const heading = () => panel.querySelector('.memo-section-heading')!.textContent;
+        row('notes.md').click();
+        await settle();
+        check(fileText()?.textContent?.startsWith('노트 첫 줄') === true, 'file in place of the memo');
+        check(heading().startsWith('파일notes.md'), 'titled with the file ' + heading());
+        check(fileText()!.getAttribute('contenteditable') === 'false', 'only to read');
+        const task = panel.querySelector<HTMLInputElement>('.text-file-view .cm-md-checkbox')!;
+        check(task.disabled, 'tasks stay as they are');
+        check(watched.at(-1) === notesPath, 'file followed');
+
+        // Tables show as tables, with the formatting and the alignment of their cells.
+        const table = panel.querySelector('.text-file-view .cm-md-table-block table')!;
+        const cellTexts = [...table.querySelectorAll('th, td')].map((cell) => cell.textContent).join();
+        check(cellTexts === '타입,책임,Space,등록 | 질의,빈칸,', 'table cells ' + cellTexts);
+        check(table.querySelector('td code.cm-md-code')?.textContent === 'Space', 'code in a cell');
+        check(table.querySelector('td strong')?.textContent === '등록', 'bold in a cell');
+        const alignments = [...table.querySelectorAll<HTMLElement>('tr:first-child th')].map((cell) => {
+            return cell.style.textAlign;
+        });
+        check(alignments.join() === 'left,right', 'aligned columns ' + alignments.join());
+        texts[notesPath] = { status: 'text', content: '노트 둘째 판' };
+        fileListeners.forEach((listener) => listener(notesPath));
+        await settle();
+        check(fileText()?.textContent === '노트 둘째 판', 'read again ' + fileText()?.textContent);
+        row('logo.png').click();
+        await settle();
+        check(panel.querySelector('.memo-section-body .empty-state')?.textContent?.includes('텍스트 파일이 아니어서')
+            === true, 'no text to show');
+
+        // One button switches between the memo and the file last picked.
+        const switchButton = () => panel.querySelector<HTMLButtonElement>('.memo-section-switch')!;
+        row('notes.md').click();
+        await settle();
+        check(switchButton().textContent === '메모 보기', 'button to the memo');
+        switchButton().click();
+        await settle();
+        check(panel.querySelector('.cm-content')?.textContent === '첫 줄' && watched.at(-1) === null, 'memo back');
+        check(switchButton().textContent === '파일 보기', 'button to the file');
+        switchButton().click();
+        await settle();
+        check(heading().startsWith('파일notes.md') && fileText()?.textContent === '노트 둘째 판', 'file again');
+        setSelection({ nodeIds: [], lineIds: [] });
+        await settle();
+        check(panel.querySelector('.text-file-view') === null, 'choosing on the canvas brings the memo back');
+        check(switchButton().textContent === '파일 보기', 'file still at hand');
+        setSelection({ nodeIds: ['a'], lineIds: [] });
+        await settle();
+
+        // A button lists the folder of the open file again.
+        (explorer.querySelector('[aria-label="열린 파일이 있는 폴더로 가기"]') as HTMLButtonElement).click();
+        await settle();
+        check(explorer.querySelector('.file-explorer-folder')?.textContent === 'diagrams', 'back to the folder');
+        check(row('check.ttd').classList.contains('is-selected'), 'open file picked');
+
+        // The line between the explorer and the memo sets the explorer's width.
+        const divider = explorer.querySelector('.file-explorer-resize-handle')!;
+        pointer(divider, 'pointerdown', explorerRect.right, 700);
+        pointer(divider, 'pointermove', explorerRect.right + 100, 700);
+        await settle();
+        explorerRect = explorer.getBoundingClientRect();
+        check(isNear(explorerRect.width, FILE_EXPLORER_WIDTH.default + 100), 'wider ' + explorerRect.width);
+        check(loadPreferences().fileExplorerWidth === FILE_EXPLORER_WIDTH.default, 'kept only once the drag ends');
+        pointer(divider, 'pointermove', 5000, 700);
+        pointer(divider, 'pointerup', 5000, 700);
+        await settle();
+        explorerRect = explorer.getBoundingClientRect();
+        check(isNear(explorerRect.width, panelRect.width - 2 - 360), 'memo keeps its room ' + explorerRect.width);
+        doubleClick(divider);
+        await settle();
+        check(loadPreferences().fileExplorerWidth === FILE_EXPLORER_WIDTH.default, 'reset by a double click');
+
+        const handle = panel.querySelector('.bottom-panel-resize-handle')!;
+        pointer(handle, 'pointerdown', 500, panelRect.top);
+        pointer(handle, 'pointermove', 500, panelRect.top - 100);
+        await settle();
+        check(isNear(panel.getBoundingClientRect().height, BOTTOM_PANEL_HEIGHT.default + 100), 'dragged up');
+        check(loadPreferences().bottomPanelHeight === BOTTOM_PANEL_HEIGHT.default, 'kept only once the drag ends');
+        pointer(handle, 'pointermove', 500, 0);
+        pointer(handle, 'pointerup', 500, 0);
+        await settle();
+        // The panel leaves a third of the canvas uncovered.
+        const limit = Math.round(useEditorStore.getState().canvasSize.height * 2 / 3);
+        check(loadPreferences().bottomPanelHeight === limit, `limit ${loadPreferences().bottomPanelHeight} ${limit}`);
+        doubleClick(handle);
+        await settle();
+        check(loadPreferences().bottomPanelHeight === BOTTOM_PANEL_HEIGHT.default, 'reset by a double click');
+
+        // The bracket keys show or hide the side panels. Typing in the memo leaves the panels alone.
+        press(panel.querySelector('.cm-content')!, 'Quote', "'");
+        await settle();
+        check(bottomPanel() !== null, 'quote typed in the memo');
+        press(document.body, 'BracketLeft', '[');
+        press(document.body, 'BracketRight', ']');
+        await settle();
+        check(container.querySelector('.shape-panel') !== null && propertyPanel() === null, 'side panels toggled');
+        press(document.body, 'BracketLeft', '[');
+        press(document.body, 'BracketRight', ']');
+        await settle();
+
+        setSelection({ nodeIds: [], lineIds: [] });
+        await settle();
+        check(panel.querySelector('.empty-state') !== null && panel.querySelector('.memo-editor') === null, 'no box');
+        setSelection({ nodeIds: ['a'], lineIds: [] });
+        await settle();
+        (panel.querySelector('[aria-label="아래 패널 닫기 (\')"]') as HTMLButtonElement).click();
+        await settle();
+        check(bottomPanel() === null && propertyPanel()!.querySelector('.memo-editor') !== null, 'closed');
+        check(isNear(tabs.getBoundingClientRect().bottom, tabsBottom), 'tabs back down');
+    } finally {
+        root.unmount();
+        container.remove();
+        useEditorStore.setState({ isShapePanelOpen: false, isPropertyPanelOpen: true, isBottomPanelOpen: false });
+        setFileExplorerWidth(FILE_EXPLORER_WIDTH.default, true);
+        setBottomPanelHeight(BOTTOM_PANEL_HEIGHT.default, true);
+    }
+});
+
+tests.set('The file explorer reads Windows paths for the folder above and what lies inside a folder', async () => {
+    check(getParentFolder('C:\\work\\proj\\check.ttd') === 'C:\\work\\proj', 'folder of a file');
+    check(getParentFolder('C:\\work\\') === 'C:\\', 'drive root keeps its separator');
+    check(getParentFolder('C:\\') === null, 'nothing above a drive root');
+    check(isInsideFolder('C:\\Work\\Proj\\a.ttd', 'c:/work/proj/'), 'case and separators ignored');
+    check(isInsideFolder('C:\\work\\a.ttd', 'C:\\'), 'inside a drive root');
+    check(!isInsideFolder('C:\\work\\project\\a.ttd', 'C:\\work\\proj'), 'a longer name is another folder');
+    check(!isInsideFolder('C:\\work\\proj', 'C:\\work\\proj'), 'a folder is not inside itself');
+});
+
+tests.set('The panels and their sizes stay as they were left for the next window', async () => {
+    useEditorStore.setState({ isShapePanelOpen: false, isPropertyPanelOpen: true, isBottomPanelOpen: false });
+
+    try {
+        toggleShapePanel();
+        togglePropertyPanel();
+        toggleBottomPanel();
+        setFileExplorerWidth(300, true);
+        setBottomPanelHeight(320, true);
+        const saved = loadPreferences();
+        check(saved.isShapePanelOpen && !saved.isPropertyPanelOpen && saved.isBottomPanelOpen, 'open panels kept');
+        check(saved.fileExplorerWidth === 300 && saved.bottomPanelHeight === 320, 'sizes kept');
+
+        // Another open window shares the sizes but keeps its own panels open or closed.
+        receivePreferences({ ...saved, isShapePanelOpen: false, fileExplorerWidth: 340 });
+        const state = useEditorStore.getState();
+        check(state.isShapePanelOpen && state.fileExplorerWidth === 340, 'own panels, shared sizes');
+    } finally {
+        useEditorStore.setState({ isShapePanelOpen: false, isPropertyPanelOpen: true, isBottomPanelOpen: false });
+        setFileExplorerWidth(FILE_EXPLORER_WIDTH.default, true);
+        setBottomPanelHeight(BOTTOM_PANEL_HEIGHT.default, true);
+    }
+});
+
 tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears the search', async () => {
     openHelp('shortcuts');
     const container = document.createElement('div');
@@ -2166,17 +2563,18 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 35, `focused search over ${allRows} rows`);
+        check(document.activeElement === input && allRows === 36, `focused search over ${allRows} rows`);
         check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,복사해서 옮기기', 'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
         check((await search('shift 휠')).join() === '가로로 화면 이동', 'by every word');
         check((await search('파일과 화면 격자')).join() === '격자 보이기·숨기기 (맞춤은 유지)', 'by group');
+        check((await search('아래 패널')).join() === '도형 패널, 속성 패널, 아래 패널 보이기·숨기기', 'panels');
         await search('없는 기능');
         check(container.querySelector('.empty-state')?.textContent === '‘없는 기능’에 맞는 단축키가 없습니다.', 'none');
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await settle();
         const rows = container.querySelectorAll('.shortcut-table tr').length;
-        check(input.value === '' && rows === 35 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+        check(input.value === '' && rows === 36 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
     } finally {
         root.unmount();
         container.remove();
@@ -2195,7 +2593,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 5 && file.pages.length === 3 && !('nodes' in file), 'version 5 with pages');
+    check(file.version === 6 && file.pages.length === 3 && !('nodes' in file), 'version 6 with pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
     check(read.pages.every((page, i) => serializeDiagram(page.diagram) === serializeDiagram(document.pages[i].diagram)),
@@ -2208,6 +2606,11 @@ tests.set('Pages save in order with their names and paper, and older files open 
     }));
     check(old.pages.length === 1 && old.pages[0].name === '페이지 1', 'one page from version 3');
     check(old.pages[0].diagram.paper?.height === 200, 'paper from version 3');
+    const oneMemo = parseDocument(JSON.stringify({
+        format: 'twin-turbo-diagrams', version: 5,
+        pages: [{ id: 'p', name: 'P', nodes: [{ id: 'm', type: 'box', memo: '예전 메모' }], lines: [] }],
+    })).pages[0].diagram.nodes[0];
+    check(oneMemo.summary === '예전 메모' && oneMemo.detail === '', 'memo of version 5 as the summary');
 
     const repaired = parseDocument(text.replace('"id": "p2"', '"id": "p1"').replace('"name": "빈 페이지"', '"name": " "'));
     check(new Set(repaired.pages.map((page) => page.id)).size === 3, 'repeated page id replaced');

@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
-import { Annotation, EditorState, Transaction } from '@codemirror/state';
+import { Annotation, EditorState, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
 import { joinClassNames } from '../dom';
@@ -18,9 +18,18 @@ import { MEMO_HEIGHT } from '../store/preferences';
 import { livePreview } from './livePreview';
 import { ResizeHandle } from './ResizeHandle';
 
-// Memo of a box, edited in a live preview of its Markdown as in Obsidian. Typing with the focus in the memo is one
-// step to undo when the focus leaves it, as in the other fields. A change made without the focus, such as a click on
-// a checkbox, is a step of its own.
+// One part of the memo of a box, its summary or its detail, edited in a live preview of its Markdown as in Obsidian.
+// Typing with the focus in the memo is one step to undo when the focus leaves it, as in the other fields. A change
+// made without the focus, such as a click on a checkbox, is a step of its own.
+
+/** Part of the memo of a box: a short summary, and the detail that explains the box at length. */
+export type MemoPart = 'summary' | 'detail';
+
+/** Names and placeholders of the parts of a memo, which the property panel shows in this order. */
+export const MEMO_PARTS: Record<MemoPart, { label: string; placeholder: string }> = {
+    summary: { label: '개요', placeholder: '이 상자가 무엇인지 짧게 적습니다.' },
+    detail: { label: '상세', placeholder: '이 상자를 자세히 설명합니다. 마크다운을 쓸 수 있습니다.' },
+};
 
 /** Marks a transaction that brings in a memo changed outside the editor, such as by undo or by another program. */
 const outsideChange = Annotation.define<boolean>();
@@ -36,6 +45,12 @@ const memoTheme = EditorView.theme({
     '.cm-placeholder': { color: '#9ca3af', display: 'inline' },
 });
 
+/** A summary is short, so its box starts at three lines and grows less far, in place of the memo's sizes. */
+const summaryTheme = Prec.high(EditorView.theme({
+    '&': { maxHeight: '240px' },
+    '.cm-content': { minHeight: '78px' },
+}));
+
 const leaveOnEscape = keymap.of([{
     key: 'Escape',
     run: (view) => {
@@ -46,17 +61,25 @@ const leaveOnEscape = keymap.of([{
 
 interface MemoFieldProps {
     node: DiagramNode;
+    part: MemoPart;
     editLive: (patch: Partial<DiagramNode>) => void;
+    /**
+     * Fills its share of the bottom panel without a label, in place of a section of the property panel. The user
+     * sizes the detail box of the property panel.
+     */
+    fillsPanel?: boolean;
 }
 
 /** Give each node its own field, with `key`, so that undo inside the editor never crosses to another node. */
-export function MemoField({ node, editLive }: MemoFieldProps) {
+export function MemoField({ node, part, editLive, fillsPanel = false }: MemoFieldProps) {
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const memoHeight = useEditorStore((state) => state.memoHeight);
     const isEditingRef = useRef(false);
     const latest = useRef({ node, editLive });
     latest.current = { node, editLive };
+    const { label, placeholder: placeholderText } = MEMO_PARTS[part];
+    const labelId = `node-${part}-label`;
 
     useEffect(() => {
         const finishEditing = (): void => {
@@ -70,17 +93,21 @@ export function MemoField({ node, editLive }: MemoFieldProps) {
         const view = new EditorView({
             parent: hostRef.current!,
             state: EditorState.create({
-                doc: latest.current.node.memo,
+                doc: latest.current.node[part],
                 extensions: [
                     history(),
                     leaveOnEscape,
                     keymap.of([...markdownKeymap, ...defaultKeymap, ...historyKeymap]),
                     markdown({ base: markdownLanguage }),
                     EditorView.lineWrapping,
-                    placeholder('이 상자에 대한 설명을 적습니다. 마크다운을 쓸 수 있습니다.'),
+                    placeholder(placeholderText),
                     livePreview((href) => void openLinkTarget(href)),
                     memoTheme,
-                    EditorView.contentAttributes.of({ 'aria-labelledby': 'node-memo-label' }),
+                    part === 'summary' ? summaryTheme : [],
+                    // The bottom panel shows no labels, so the editor carries its name.
+                    EditorView.contentAttributes.of(
+                        fillsPanel ? { 'aria-label': label } : { 'aria-labelledby': labelId },
+                    ),
                     EditorView.domEventHandlers({
                         focus: () => {
                             if (!isEditingRef.current) {
@@ -94,15 +121,15 @@ export function MemoField({ node, editLive }: MemoFieldProps) {
                         if (!update.docChanged || update.transactions.some((tr) => tr.annotation(outsideChange)))
                             return;
 
-                        const memo = update.state.doc.toString();
+                        const patch = { [part]: update.state.doc.toString() };
 
                         if (isEditingRef.current) {
-                            latest.current.editLive({ memo });
+                            latest.current.editLive(patch);
                             return;
                         }
 
                         const { diagram } = useEditorStore.getState();
-                        commitDiagram(updateNode(diagram, latest.current.node.id, { memo }));
+                        commitDiagram(updateNode(diagram, latest.current.node.id, patch));
                     }),
                 ],
             }),
@@ -111,7 +138,7 @@ export function MemoField({ node, editLive }: MemoFieldProps) {
         // Show a memo that changed outside the editor, such as by undo. The store tells of every change, even one that
         // React renders together with the change it takes back. Undo inside the editor does not go back past it.
         const stopFollowing = useEditorStore.subscribe((state) => {
-            const memo = state.diagram.nodes.find((candidate) => candidate.id === latest.current.node.id)?.memo;
+            const memo = state.diagram.nodes.find((candidate) => candidate.id === latest.current.node.id)?.[part];
             const text = view.state.doc.toString();
 
             if (memo === undefined || memo === text)
@@ -132,11 +159,28 @@ export function MemoField({ node, editLive }: MemoFieldProps) {
         };
     }, []);
 
+    if (fillsPanel)
+        return <div ref={hostRef} className={`memo-editor is-filling memo-${part}`} />;
+
+    const labelElement = (
+        <label id={labelId} className="field-label" onClick={() => viewRef.current?.focus()}>
+            {label}
+        </label>
+    );
+
+    // The summary grows with its text, and the user sizes the detail under it.
+    if (part === 'summary') {
+        return (
+            <section className="panel-section">
+                {labelElement}
+                <div ref={hostRef} className="memo-editor memo-summary" />
+            </section>
+        );
+    }
+
     return (
         <section className="panel-section">
-            <label id="node-memo-label" className="field-label" onClick={() => viewRef.current?.focus()}>
-                메모
-            </label>
+            {labelElement}
             <div className="memo-frame">
                 <div
                     ref={hostRef}
@@ -145,7 +189,7 @@ export function MemoField({ node, editLive }: MemoFieldProps) {
                 />
                 <ResizeHandle
                     dimension="height"
-                    label="메모 높이"
+                    label="상세 높이"
                     className="memo-resize-handle"
                     getSize={() => hostRef.current?.getBoundingClientRect().height ?? MEMO_HEIGHT.min}
                     getMaxSize={() => MEMO_HEIGHT.max}

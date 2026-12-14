@@ -1,7 +1,24 @@
 // Contract between the main process, the preload bridge and the renderer.
 
-/** Only the main process resolves a launch argument or recent file ID to a path. */
-export type OpenFileSource = 'dialog' | 'launch' | { recentId: string };
+/**
+ * Only the main process resolves a launch argument or recent file ID to a path. A path comes from a file that the user
+ * picked in the file explorer.
+ */
+export type OpenFileSource = 'dialog' | 'launch' | { recentId: string } | { path: string };
+
+/** File or folder that the file explorer shows. */
+export interface FolderEntry {
+    name: string;
+    path: string;
+    isFolder: boolean;
+}
+
+/** Content of a file that the bottom panel shows, or why it shows none. */
+export type TextFileResult =
+    | { status: 'text'; content: string }
+    /** The file holds no text, such as an image. */
+    | { status: 'binary' }
+    | { status: 'too-large' };
 
 export interface OpenedFile {
     path: string;
@@ -95,6 +112,17 @@ export interface DesktopApi {
     /** Closes the window once the renderer has dealt with unsaved changes. */
     closeWindow(): void;
     showError(message: string): Promise<void>;
+    /**
+     * Lists the files and folders in a folder, folders first and each group by name. Hidden entries and links are left
+     * out.
+     */
+    listFolder(path: string): Promise<FolderEntry[]>;
+    /** Reads a file that the user picked in the file explorer, to show it in the bottom panel. */
+    readTextFile(path: string): Promise<TextFileResult>;
+    /** Follows the file that the bottom panel shows in place of the one before, or stops following with `null`. */
+    watchTextFile(path: string | null): void;
+    /** Calls the listener when the followed file changes. Returns a function that stops listening. */
+    onTextFileChanged(listener: (path: string) => void): () => void;
     /** Opens a URL or a file path. Resolves to an error message, or `null` on success. */
     openLink(link: string, documentPath: string | null): Promise<string | null>;
     /** Puts text on the clipboard. The main process writes it, so it works while the window has no focus. */
@@ -121,6 +149,10 @@ export const IpcChannel = {
     CloseRequested: 'app:close-requested',
     CloseWindow: 'app:close-window',
     ShowError: 'app:show-error',
+    ListFolder: 'file:list-folder',
+    ReadTextFile: 'file:read-text',
+    WatchTextFile: 'file:watch-text',
+    TextFileChanged: 'file:text-changed',
     OpenLink: 'shell:open-link',
     WriteClipboardText: 'clipboard:write-text',
     ShowInFolder: 'shell:show-in-folder',

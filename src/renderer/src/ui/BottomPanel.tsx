@@ -1,0 +1,143 @@
+import { useEffect, useState, type CSSProperties } from 'react';
+import { updateNode } from '../model/diagram';
+import type { DiagramNode } from '../model/types';
+import {
+    BOTTOM_PANEL_HEIGHT_SHARE,
+    getBottomPanelRect,
+    setBottomPanelHeight,
+    toggleBottomPanel,
+    updateGesture,
+    useEditorStore,
+} from '../store/editorStore';
+import { BOTTOM_PANEL_HEIGHT } from '../store/preferences';
+import { FileExplorer } from './FileExplorer';
+import { IconButton } from './IconButton';
+import { CloseIcon } from './icons';
+import { MemoField } from './MemoField';
+import { describeNode } from './PropertyPanel';
+import { ResizeHandle } from './ResizeHandle';
+import { getFileName, TextFileView } from './TextFileView';
+
+// Panel across the bottom of the canvas. The file explorer at its left lists the folder of the open file, and the memo
+// of the selected box takes the rest, its summary and its detail side by side in wide boxes. A text file picked in
+// the explorer shows there in place of the memo until the user chooses other shapes on the canvas, and a button
+// switches between the memo and the file. Its top edge sets its height, and the line between the explorer and the
+// memo the explorer's width. While it is open, the property panel leaves the memo out.
+
+/**
+ * Style that moves a control at the bottom of the canvas up to stay above the bottom panel, or `undefined` while the
+ * panel is closed. The control's CSS adds the lift to its offset.
+ */
+export function useBottomPanelLift(): CSSProperties | undefined {
+    const lift = useEditorStore((state) => {
+        const panel = getBottomPanelRect(state);
+        return panel === null ? 0 : state.canvasSize.height - panel.y;
+    });
+    return lift === 0 ? undefined : { '--bottom-panel-lift': `${lift}px` } as CSSProperties;
+}
+
+export function BottomPanel() {
+    const diagram = useEditorStore((state) => state.diagram);
+    const selection = useEditorStore((state) => state.selection);
+    const canvasSize = useEditorStore((state) => state.canvasSize);
+    const bottomPanelHeight = useEditorStore((state) => state.bottomPanelHeight);
+    // Text file last picked in the file explorer, which shows in place of the memo while `isFileShown`.
+    const [pickedFilePath, setPickedFilePath] = useState<string | null>(null);
+    const [isFileShown, setIsFileShown] = useState(false);
+    const shownFilePath = isFileShown ? pickedFilePath : null;
+    const selectedIds = `${selection.nodeIds.join()}|${selection.lineIds.join()}`;
+    const rect = getBottomPanelRect({ isBottomPanelOpen: true, canvasSize, bottomPanelHeight })!;
+    const node = selection.nodeIds.length === 1 && selection.lineIds.length === 0
+        ? diagram.nodes.find((candidate) => candidate.id === selection.nodeIds[0])
+        : undefined;
+
+    const getHeight = (): number => {
+        return getBottomPanelRect({ ...useEditorStore.getState(), isBottomPanelOpen: true })!.height;
+    };
+    const getMaxHeight = (): number => useEditorStore.getState().canvasSize.height * BOTTOM_PANEL_HEIGHT_SHARE;
+
+    // Choosing other shapes on the canvas brings the memo back. The button still switches to the file.
+    useEffect(() => setIsFileShown(false), [selectedIds]);
+
+    const showFile = (path: string): void => {
+        setPickedFilePath(path);
+        setIsFileShown(true);
+    };
+
+    let content;
+
+    if (shownFilePath !== null) {
+        content = <TextFileView key={shownFilePath} path={shownFilePath} label={getFileName(shownFilePath)} />;
+    } else if (node === undefined) {
+        content = (
+            <div className="empty-state">
+                <p>상자를 하나 선택하면 메모를 이곳에서 넓게 보고 고칠 수 있습니다.</p>
+            </div>
+        );
+    } else {
+        const nodeId = node.id;
+        const editLive = (patch: Partial<DiagramNode>): void => {
+            updateGesture(updateNode(useEditorStore.getState().diagram, nodeId, patch));
+        };
+        // The summary stands at the left of the detail, each named by its placeholder rather than a label.
+        content = (
+            <div className="memo-parts">
+                <MemoField key={`${nodeId}-summary`} node={node} part="summary" editLive={editLive} fillsPanel />
+                <MemoField key={`${nodeId}-detail`} node={node} part="detail" editLive={editLive} fillsPanel />
+            </div>
+        );
+    }
+
+    return (
+        <section
+            className="side-panel bottom-panel"
+            style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+        >
+            <ResizeHandle
+                dimension="height"
+                direction={-1}
+                label="아래 패널 높이"
+                className="bottom-panel-resize-handle"
+                getSize={getHeight}
+                getMaxSize={() => Math.min(BOTTOM_PANEL_HEIGHT.max, Math.max(BOTTOM_PANEL_HEIGHT.min, getMaxHeight()))}
+                minSize={BOTTOM_PANEL_HEIGHT.min}
+                onResize={setBottomPanelHeight}
+                onReset={() => setBottomPanelHeight(BOTTOM_PANEL_HEIGHT.default, true)}
+            />
+            <FileExplorer onShowFile={showFile} />
+            <div className="memo-section">
+                {/* The title stands beside the memo, so that the memo takes the whole height of the panel. */}
+                <div className="memo-section-heading">
+                    {shownFilePath === null ? (
+                        <>
+                            <h2>메모</h2>
+                            {node !== undefined && <span className="memo-section-target">{describeNode(node)}</span>}
+                        </>
+                    ) : (
+                        <>
+                            <h2>파일</h2>
+                            <span className="memo-section-target" title={shownFilePath}>
+                                {getFileName(shownFilePath)}
+                            </span>
+                        </>
+                    )}
+                    {/* The same button switches back and forth, once a file was picked. */}
+                    {pickedFilePath !== null && (
+                        <button
+                            type="button"
+                            className="button memo-section-switch"
+                            title={isFileShown ? undefined : pickedFilePath}
+                            onClick={() => setIsFileShown(!isFileShown)}
+                        >
+                            {isFileShown ? '메모 보기' : '파일 보기'}
+                        </button>
+                    )}
+                </div>
+                <div className="memo-section-body">{content}</div>
+                <IconButton label="아래 패널 닫기 (')" onClick={toggleBottomPanel}>
+                    <CloseIcon size={16} />
+                </IconButton>
+            </div>
+        </section>
+    );
+}

@@ -8,9 +8,9 @@ const KEY_STEP = 16;
 const LARGE_KEY_STEP = 64;
 
 interface ResizeHandleProps {
-    /** `width` for an edge on the left or right side, `height` for one at the bottom. */
+    /** `width` for an edge on the left or right side, `height` for one at the top or bottom. */
     dimension: 'width' | 'height';
-    /** `-1` for an edge on the left, where dragging left makes the box wider. */
+    /** `-1` for an edge on the left or at the top, where dragging away from the box makes it bigger. */
     direction?: 1 | -1;
     label: string;
     className: string;

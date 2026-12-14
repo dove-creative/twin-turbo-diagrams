@@ -1,6 +1,6 @@
 {
   "format": "twin-turbo-diagrams",
-  "version": 5,
+  "version": 6,
   "pages": [
     {
       "id": "ttc",
@@ -43,7 +43,7 @@
               "column": 1
             }
           ],
-          "memo": "회원이 소장본 한 권의 대출을 요청한 내용이다.",
+          "summary": "회원이 소장본 한 권의 대출을 요청한 내용이다.",
           "children": [
             {
               "id": "request-member",
@@ -55,7 +55,8 @@
               "width": 180,
               "height": 40,
               "bold": true,
-              "memo": "대출을 신청한 회원이다. Library Core 구획의 Member Unit을 이름으로 가리킨다."
+              "summary": "대출을 신청한 회원이다.",
+              "detail": "Library Core 구획의 Member Unit을 이름으로 가리킨다."
             },
             {
               "id": "request-book-copy",
@@ -67,7 +68,8 @@
               "width": 180,
               "height": 40,
               "bold": true,
-              "memo": "대출하려는 소장본이다. Library Core 구획의 BookCopy Unit을 이름으로 가리킨다."
+              "summary": "대출하려는 소장본이다.",
+              "detail": "Library Core 구획의 BookCopy Unit을 이름으로 가리킨다."
             },
             {
               "id": "checkout-action",
@@ -78,7 +80,8 @@
               "y": 160,
               "width": 180,
               "height": 40,
-              "memo": "대출을 처리한다. 아래 Checkout Unit에서 처리 순서를 확인할 수 있다.",
+              "summary": "대출을 처리한다.",
+              "detail": "아래 Checkout Unit에서 처리 순서를 확인할 수 있다.",
               "link": "#checkout"
             }
           ]
@@ -103,7 +106,7 @@
               "column": 0
             }
           ],
-          "memo": "회원과 소장본이 모두 대출 조건을 충족하면 대출을 기록한다.",
+          "summary": "회원과 소장본이 모두 대출 조건을 충족하면 대출을 기록한다.",
           "children": [
             {
               "id": "check-member",
@@ -114,7 +117,7 @@
               "y": 360,
               "width": 160,
               "height": 50,
-              "memo": "회원의 Active Loans가 LoanPolicy의 Max Loans보다 적은지 확인한다."
+              "summary": "회원의 Active Loans가 LoanPolicy의 Max Loans보다 적은지 확인한다."
             },
             {
               "id": "check-copy",
@@ -125,7 +128,7 @@
               "y": 360,
               "width": 160,
               "height": 50,
-              "memo": "회원 확인을 통과한 뒤 소장본의 Status가 Available인지 확인한다."
+              "summary": "회원 확인을 통과한 뒤 소장본의 Status가 Available인지 확인한다."
             },
             {
               "id": "create-loan",
@@ -136,7 +139,7 @@
               "y": 360,
               "width": 160,
               "height": 50,
-              "memo": "LoanPolicy의 Loan Days로 반납 기한을 정해 Loan을 만든다."
+              "summary": "LoanPolicy의 Loan Days로 반납 기한을 정해 Loan을 만든다."
             }
           ]
         },
@@ -175,7 +178,8 @@
               "column": 1
             }
           ],
-          "memo": "회원 한 명과 소장본 한 권을 연결한 대출 기록이다. 반납 기한을 연장할 수 있는 대상이므로 맨 위에 붙인 IRenewable을 구현한다. IRenewable 칸은 Library Core에 정의한 인터페이스를 점선으로 다시 표시한 것이다.",
+          "summary": "회원 한 명과 소장본 한 권을 연결한 대출 기록이다.",
+          "detail": "반납 기한을 연장할 수 있는 대상이므로 맨 위에 붙인 IRenewable을 구현한다. IRenewable 칸은 Library Core에 정의한 인터페이스를 점선으로 다시 표시한 것이다.",
           "children": [
             {
               "id": "borrowed-on",
@@ -186,7 +190,7 @@
               "y": 160,
               "width": 120,
               "height": 40,
-              "memo": "대출한 날짜이다."
+              "summary": "대출한 날짜이다."
             },
             {
               "id": "due-date",
@@ -197,7 +201,7 @@
               "y": 220,
               "width": 120,
               "height": 40,
-              "memo": "반납 기한이다."
+              "summary": "반납 기한이다."
             },
             {
               "id": "renew-loan",
@@ -208,7 +212,8 @@
               "y": 190,
               "width": 120,
               "height": 40,
-              "memo": "반납 기한을 LoanPolicy의 Loan Days만큼 늦춘다. IRenewable의 Renew를 구현한다."
+              "summary": "반납 기한을 LoanPolicy의 Loan Days만큼 늦춘다.",
+              "detail": "IRenewable의 Renew를 구현한다."
             }
           ]
         },
@@ -249,7 +254,7 @@
               "column": 1
             }
           ],
-          "memo": "도서관에 등록한 회원이다.",
+          "summary": "도서관에 등록한 회원이다.",
           "children": [
             {
               "id": "member-id",
@@ -260,7 +265,7 @@
               "y": 580,
               "width": 120,
               "height": 40,
-              "memo": "회원을 구분하는 번호이다."
+              "summary": "회원을 구분하는 번호이다."
             },
             {
               "id": "active-loans",
@@ -271,7 +276,7 @@
               "y": 640,
               "width": 120,
               "height": 40,
-              "memo": "반납하지 않은 대출 수이다."
+              "summary": "반납하지 않은 대출 수이다."
             },
             {
               "id": "can-borrow",
@@ -282,7 +287,7 @@
               "y": 610,
               "width": 120,
               "height": 40,
-              "memo": "Active Loans가 LoanPolicy의 Max Loans보다 적으면 대출할 수 있다."
+              "summary": "Active Loans가 LoanPolicy의 Max Loans보다 적으면 대출할 수 있다."
             }
           ]
         },
@@ -313,7 +318,7 @@
               "column": 1
             }
           ],
-          "memo": "도서관이 소장한 자료의 공통 정보이다.",
+          "summary": "도서관이 소장한 자료의 공통 정보이다.",
           "children": [
             {
               "id": "item-title",
@@ -324,7 +329,7 @@
               "y": 580,
               "width": 120,
               "height": 40,
-              "memo": "자료의 제목이다."
+              "summary": "자료의 제목이다."
             },
             {
               "id": "item-status",
@@ -335,7 +340,8 @@
               "y": 640,
               "width": 120,
               "height": 40,
-              "memo": "자료의 현재 상태이다. 아래 ItemStatus Unit에서 가질 수 있는 값을 확인할 수 있다.",
+              "summary": "자료의 현재 상태이다.",
+              "detail": "아래 ItemStatus Unit에서 가질 수 있는 값을 확인할 수 있다.",
               "link": "#item-status-values"
             },
             {
@@ -347,7 +353,7 @@
               "y": 610,
               "width": 120,
               "height": 40,
-              "memo": "Status가 Available이면 대출할 수 있다고 알려 준다."
+              "summary": "Status가 Available이면 대출할 수 있다고 알려 준다."
             }
           ]
         },
@@ -378,7 +384,8 @@
               "column": 1
             }
           ],
-          "memo": "같은 책을 여러 권 소장할 때 각 권을 나타낸다. LibraryItem을 상속한다.",
+          "summary": "같은 책을 여러 권 소장할 때 각 권을 나타낸다.",
+          "detail": "LibraryItem을 상속한다.",
           "children": [
             {
               "id": "isbn",
@@ -389,7 +396,7 @@
               "y": 580,
               "width": 120,
               "height": 40,
-              "memo": "책의 국제 표준 도서 번호이다."
+              "summary": "책의 국제 표준 도서 번호이다."
             },
             {
               "id": "shelf-code",
@@ -400,7 +407,7 @@
               "y": 640,
               "width": 120,
               "height": 40,
-              "memo": "소장본이 꽂힌 서가의 위치이다."
+              "summary": "소장본이 꽂힌 서가의 위치이다."
             },
             {
               "id": "check-out",
@@ -411,7 +418,7 @@
               "y": 610,
               "width": 120,
               "height": 40,
-              "memo": "소장본의 Status를 On Loan으로 바꾼다."
+              "summary": "소장본의 Status를 On Loan으로 바꾼다."
             }
           ]
         },
@@ -436,7 +443,7 @@
               "column": 0
             }
           ],
-          "memo": "모든 대출에 함께 적용하는 정적 규칙이다.",
+          "summary": "모든 대출에 함께 적용하는 정적 규칙이다.",
           "children": [
             {
               "id": "max-loans",
@@ -447,7 +454,7 @@
               "y": 800,
               "width": 120,
               "height": 40,
-              "memo": "회원 한 명이 동시에 빌릴 수 있는 최대 권수이다."
+              "summary": "회원 한 명이 동시에 빌릴 수 있는 최대 권수이다."
             },
             {
               "id": "loan-days",
@@ -458,7 +465,7 @@
               "y": 860,
               "width": 120,
               "height": 40,
-              "memo": "대출 기간과 연장 기간의 일수이다."
+              "summary": "대출 기간과 연장 기간의 일수이다."
             }
           ]
         },
@@ -482,7 +489,7 @@
               "column": 0
             }
           ],
-          "memo": "자료가 가질 수 있는 상태 값이다.",
+          "summary": "자료가 가질 수 있는 상태 값이다.",
           "children": [
             {
               "id": "item-status-list",
@@ -516,7 +523,7 @@
               "column": 0
             }
           ],
-          "memo": "반납 기한을 연장할 수 있는 대상의 인터페이스이다.",
+          "summary": "반납 기한을 연장할 수 있는 대상의 인터페이스이다.",
           "children": [
             {
               "id": "renew",
@@ -527,7 +534,7 @@
               "y": 800,
               "width": 120,
               "height": 40,
-              "memo": "반납 기한을 연장한다."
+              "summary": "반납 기한을 연장한다."
             }
           ]
         }
