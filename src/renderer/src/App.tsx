@@ -18,6 +18,7 @@ import { FileNoticeBanner } from './ui/FileNoticeBanner';
 import { HelpDialog } from './ui/HelpDialog';
 import { ImportDialog } from './ui/ImportDialog';
 import { BottomPanel } from './ui/BottomPanel';
+import { BoxSearch } from './ui/BoxSearch';
 import { OriginNotice } from './ui/OriginNotice';
 import { PageTabs } from './ui/PageTabs';
 import { PropertyPanel } from './ui/PropertyPanel';
@@ -36,6 +37,7 @@ export function App() {
     const importRequest = useEditorStore((state) => state.importRequest);
     const exportTarget = useEditorStore((state) => state.exportTarget);
     const boxMergeChoice = useEditorStore((state) => state.boxMergeChoice);
+    const isBoxSearchOpen = useEditorStore((state) => state.boxSearch.isOpen);
 
     useShortcuts();
     useDocumentStatusSync();
@@ -56,6 +58,7 @@ export function App() {
                     <OriginNotice />
                     <PageTabs />
                     <ZoomControls />
+                    {isBoxSearchOpen && <BoxSearch />}
                     {isBottomPanelOpen && <BottomPanel />}
                 </main>
                 {isPropertyPanelOpen && <PropertyPanel />}

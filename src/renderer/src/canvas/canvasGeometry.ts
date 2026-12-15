@@ -14,6 +14,10 @@ export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 export const CONNECTION_HANDLE_OFFSET = 16;
 /** Shortest segment on screen that gets a handle, so that the handle stays clear of the line ends. */
 const MIN_SEGMENT_HANDLE_LENGTH = 24;
+/** Smallest width and height on screen of a box that shows resize handles while other nodes are selected too. */
+const MIN_SHARED_HANDLES_SIZE = 12;
+/** Smallest distance on screen between two sides that show handles in their middle while other nodes are selected. */
+const MIN_SHARED_MIDDLE_SIZE = 24;
 
 export const RESIZE_CURSORS: Record<ResizeHandle, string> = {
     nw: 'nwse-resize',
@@ -59,7 +63,39 @@ export function toScreenRect(rect: Rect, viewport: Viewport): Rect {
     };
 }
 
-export function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
+/**
+ * Resize handles of a selected node, in canvas coordinates. A box shows them when it is the only selected item or one
+ * of several nodes, and a text has none. Dragging one of several nodes moves them all, so a box that is small on
+ * screen then shows only the handles that leave its middle free to grab.
+ */
+export function getResizeHandles(
+    node: DiagramNode,
+    selection: Selection,
+    viewport: Viewport,
+): [ResizeHandle, Point][] {
+    if (node.type === 'text')
+        return [];
+
+    const handles = getResizeHandlePoints(node);
+
+    if (selection.nodeIds.length === 1)
+        return selection.lineIds.length === 0 ? handles : [];
+
+    const width = node.width * viewport.zoom;
+    const height = node.height * viewport.zoom;
+
+    if (Math.min(width, height) < MIN_SHARED_HANDLES_SIZE)
+        return [];
+
+    return handles.filter(([handle]) => {
+        if (handle === 'n' || handle === 's')
+            return height >= MIN_SHARED_MIDDLE_SIZE;
+
+        return (handle !== 'e' && handle !== 'w') || width >= MIN_SHARED_MIDDLE_SIZE;
+    });
+}
+
+function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
     const center = getCenter(rect);
     const right = getRight(rect);
     const bottom = getBottom(rect);
@@ -97,10 +133,9 @@ export function getAnchorPoints(node: DiagramNode, viewport: Viewport): CellAnch
     return getCellAnchors(node).map((anchor) => ({ ...anchor, point: toScreen(anchor.point, viewport) }));
 }
 
-/** A single selected box shows resize handles on the same points, and they take precedence over its anchors. */
-export function hasResizeHandles(node: DiagramNode, selection: Selection): boolean {
-    return node.type !== 'text' && selection.lineIds.length === 0
-        && selection.nodeIds.length === 1 && selection.nodeIds[0] === node.id;
+/** Whether a node shows resize handles. They lie on the same points as its anchors and take precedence over them. */
+export function hasResizeHandles(node: DiagramNode, selection: Selection, viewport: Viewport): boolean {
+    return selection.nodeIds.includes(node.id) && getResizeHandles(node, selection, viewport).length > 0;
 }
 
 /** Screen positions of the handles that start a new arrow from a node, just outside each anchor. */

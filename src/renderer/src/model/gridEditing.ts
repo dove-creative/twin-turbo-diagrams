@@ -571,17 +571,22 @@ function resizeAxis(
 }
 
 /**
- * Resizes a box by dragging one of its handles, named by the sides it moves, to a canvas point. The box cannot shrink
- * past its children, and its containers grow to hold it.
+ * Resizes a box by dragging one of its handles, named by the sides it moves, to a canvas point. The same sides of the
+ * other given boxes move by the same amount, each as far as its own cells allow. A box cannot shrink past its
+ * children, and its containers grow to hold it.
  */
-export function resizeBox(diagram: Diagram, nodeId: string, handle: string, point: Point, mode: ResizeMode): Diagram {
-    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+export function resizeBox(
+    diagram: Diagram,
+    nodeId: string,
+    handle: string,
+    point: Point,
+    mode: ResizeMode,
+    otherIds: Iterable<string> = [],
+): Diagram {
+    const held = diagram.nodes.find((candidate) => candidate.id === nodeId);
 
-    if (node === undefined)
+    if (held === undefined)
         return diagram;
-
-    const children = diagram.nodes.filter((child) => child.parentId === nodeId);
-    const childCells = children.map((child) => getChildCellIndex(node, child));
 
     const getGrowth = (start: number, end: number, value: number, startSide: string, endSide: string): number => {
         if (handle.includes(startSide))
@@ -599,42 +604,56 @@ export function resizeBox(diagram: Diagram, nodeId: string, handle: string, poin
         };
     };
 
-    const columns = resizeAxis(
-        { start: node.x, length: node.width, lines: node.columnLines },
-        getGrowth(node.x, node.x + node.width, point.x, 'w', 'e'),
-        getMoves('w', 'e'),
-        mode.proportional,
-        0,
-    );
-    const rows = resizeAxis(
-        { start: node.y, length: node.height, lines: node.rowLines },
-        getGrowth(node.y, node.y + node.height, point.y, 'n', 's'),
-        getMoves('n', 's'),
-        mode.proportional,
-        mode.proportional ? countNameRows(node, childCells) : 0,
-    );
-    const resized: DiagramNode = {
-        ...node,
-        x: columns.start,
-        y: rows.start,
-        width: columns.length,
-        height: rows.length,
-        columnLines: columns.lines,
-        rowLines: rows.lines,
-    };
-    let next = updateNode(diagram, nodeId, resized);
+    const columnGrowth = getGrowth(held.x, held.x + held.width, point.x, 'w', 'e');
+    const rowGrowth = getGrowth(held.y, held.y + held.height, point.y, 'n', 's');
+    const resizedIds = new Set([nodeId, ...otherIds]);
+    const changes = diagram.nodes.filter((node) => resizedIds.has(node.id)).map((node) => {
+        const children = diagram.nodes.filter((child) => child.parentId === node.id);
+        const childCells = children.map((child) => getChildCellIndex(node, child));
+        const columns = resizeAxis(
+            { start: node.x, length: node.width, lines: node.columnLines },
+            columnGrowth,
+            getMoves('w', 'e'),
+            mode.proportional,
+            0,
+        );
+        const rows = resizeAxis(
+            { start: node.y, length: node.height, lines: node.rowLines },
+            rowGrowth,
+            getMoves('n', 's'),
+            mode.proportional,
+            mode.proportional ? countNameRows(node, childCells) : 0,
+        );
+        const resized: DiagramNode = {
+            ...node,
+            x: columns.start,
+            y: rows.start,
+            width: columns.length,
+            height: rows.length,
+            columnLines: columns.lines,
+            rowLines: rows.lines,
+        };
+        return { node, resized, children, childCells };
+    });
+    let next = diagram;
 
-    // Children keep their places in their cells, measured from the cell's top left corner.
+    for (const { node, resized } of changes)
+        next = updateNode(next, node.id, resized);
+
+    // Children keep their places in their cells, measured from the cell's top left corner. They move after every box
+    // has its new size, so that a child that is resized as well moves from there.
     if (mode.proportional) {
-        for (const [index, child] of children.entries()) {
-            const cell = node.cells[childCells[index]];
-            const before = getCellRect(node, cell);
-            const after = getCellRect(resized, cell);
-            next = moveItems(next, [child.id], [], after.x - before.x, after.y - before.y);
+        for (const { node, resized, children, childCells } of changes) {
+            for (const [index, child] of children.entries()) {
+                const cell = node.cells[childCells[index]];
+                const before = getCellRect(node, cell);
+                const after = getCellRect(resized, cell);
+                next = moveItems(next, [child.id], [], after.x - before.x, after.y - before.y);
+            }
         }
     }
 
-    return growContainers(next, [nodeId], diagram);
+    return growContainers(next, resizedIds, diagram);
 }
 
 

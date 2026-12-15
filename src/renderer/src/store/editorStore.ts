@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { ExportTarget } from '../../../shared/desktopApi';
+import { searchBoxes, type BoxSearchResult } from '../model/boxSearch';
 import {
     DEFAULT_LINE_LENGTH,
     DEFAULT_NODE_SIZES,
@@ -204,6 +205,7 @@ export interface EditorState {
     copiedLineStyle: LineStyle | null;
     /** Two boxes, selected together and both with memos, that wait for the user to pick the memo that stays. */
     boxMergeChoice: { firstId: string; secondId: string } | null;
+    boxSearch: BoxSearchState;
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
     isGridVisible: boolean;
     propertyPanelWidth: number;
@@ -211,6 +213,16 @@ export interface EditorState {
     memoHeight: number | null;
     bottomPanelHeight: number;
     fileExplorerWidth: number;
+}
+
+/** Search for boxes in the corner of the canvas. The query stays for the next search after it closes. */
+export interface BoxSearchState {
+    isOpen: boolean;
+    query: string;
+    /** Index of the result shown, or -1 while the search shows none. */
+    index: number;
+    /** How many times the search was asked for the keyboard, so that each request focuses it again. */
+    focusRequests: number;
 }
 
 export const EMPTY_SELECTION: Selection = { nodeIds: [], lineIds: [] };
@@ -243,6 +255,7 @@ export const useEditorStore = create<EditorState>(() => ({
     fileNotice: null,
     copiedLineStyle: null,
     boxMergeChoice: null,
+    boxSearch: { isOpen: false, query: '', index: -1, focusRequests: 0 },
     // The panels open as they were left, with the other settings of the app.
     ...loadPreferences(),
 }));
@@ -383,6 +396,7 @@ export function loadDocument(
         pendingTextNodeId: null,
         linkPickSourceId: null,
         fileNotice: null,
+        boxSearch: { ...getState().boxSearch, index: -1 },
     });
     fitToContent();
 }
@@ -900,6 +914,62 @@ export function focusNode(nodeId: string): void {
             y: size.height / 2 - center.y * viewport.zoom,
         },
     });
+}
+
+// Box search
+
+export function getBoxSearchResults(
+    state: Pick<EditorState, 'diagram' | 'pages' | 'pageId' | 'boxSearch'>,
+): BoxSearchResult[] {
+    return searchBoxes(getPages(state), state.boxSearch.query);
+}
+
+/** Opens the box search, or gives it the keyboard again with its query selected. */
+export function openBoxSearch(): void {
+    const { boxSearch } = getState();
+    setState({ boxSearch: { ...boxSearch, isOpen: true, focusRequests: boxSearch.focusRequests + 1 } });
+}
+
+export function closeBoxSearch(): void {
+    setState({ boxSearch: { ...getState().boxSearch, isOpen: false } });
+}
+
+/** Searches for the query and shows the first result on the active page, or else on a page after it. */
+export function setBoxSearchQuery(query: string): void {
+    const state = getState();
+    const results = searchBoxes(getPages(state), query);
+    const activeIndex = getPageIndex(state, state.pageId);
+    const next = results.findIndex((result) => getPageIndex(state, result.pageId) >= activeIndex);
+    const index = results.length === 0 ? -1 : Math.max(0, next);
+    setState({ boxSearch: { ...state.boxSearch, query, index } });
+
+    if (index >= 0)
+        showBoxSearchResult(results[index]);
+}
+
+/** Shows the next result, or the one before it for a negative step, going round at either end. */
+export function stepBoxSearch(step: number): void {
+    const state = getState();
+    const results = getBoxSearchResults(state);
+    const { index } = state.boxSearch;
+
+    if (results.length === 0)
+        return;
+
+    // A search that shows no result, or one that edits took away, starts again at an end.
+    const nextIndex = index < 0 || index >= results.length
+        ? (step > 0 ? 0 : results.length - 1)
+        : (index + step + results.length) % results.length;
+    setState({ boxSearch: { ...state.boxSearch, index: nextIndex } });
+    showBoxSearchResult(results[nextIndex]);
+}
+
+/** Shows the page of a result, with its box in the middle of the view and selected. */
+function showBoxSearchResult({ pageId, nodeId }: BoxSearchResult): void {
+    switchPage(pageId);
+
+    if (getState().pageId === pageId)
+        focusNode(nodeId);
 }
 
 // Nodes

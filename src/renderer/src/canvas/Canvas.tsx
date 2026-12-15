@@ -78,7 +78,7 @@ import {
     getConnectionHandlePoints,
     getGridEditNode,
     getGridLineSegments,
-    getResizeHandlePoints,
+    getResizeHandles,
     getSegmentHandlePoints,
     getShapedLineId,
     hasResizeHandles,
@@ -177,7 +177,8 @@ type Gesture =
          */
         isDetaching: boolean;
     }
-    | { kind: 'resize'; nodeId: string; handle: ResizeHandle; baseDiagram: Diagram }
+    /** `boxIds` are all the selected boxes, which change size with the dragged one. */
+    | { kind: 'resize'; nodeId: string; boxIds: string[]; handle: ResizeHandle; baseDiagram: Diagram }
     | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
     | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean }
@@ -272,25 +273,8 @@ export function Canvas() {
         const { diagram: current, selection: selected, viewport: view } = state;
         const currentNodeMap = buildNodeMap(current);
 
-        const node = getGridEditNode(currentNodeMap, selected);
-
-        if (node !== null) {
-            for (const [handle, point] of getResizeHandlePoints(node)) {
-                const handleScreen = toScreen(point, view);
-
-                if (Math.abs(handleScreen.x - screen.x) <= HANDLE_HIT_DISTANCE
-                    && Math.abs(handleScreen.y - screen.y) <= HANDLE_HIT_DISTANCE)
-                    return { kind: 'resize', node, handle };
-            }
-
-            const threshold = GRID_LINE_HIT_DISTANCE / view.zoom;
-            const segment = getGridLineSegments(node)
-                .find(({ from, to }) => distanceToPolyline(world, [from, to]) <= threshold);
-
-            if (segment !== undefined)
-                return { kind: 'grid-line', node, axis: segment.axis, index: segment.index };
-        }
-
+        // The ends of selected lines come first. They can lie on a handle of a box selected with them, and the box has
+        // other handles to drag.
         for (const lineId of selected.lineIds) {
             const line = current.lines.find((candidate) => candidate.id === lineId);
 
@@ -306,6 +290,39 @@ export function Canvas() {
                 if (Math.hypot(endScreen.x - screen.x, endScreen.y - screen.y) <= LINE_END_HIT_DISTANCE)
                     return { kind: 'line-end', lineId, which };
             }
+        }
+
+        // Handles of selected boxes can lie close together, so the nearest one counts.
+        let resizeHit: HandleHit | null = null;
+        let nearestDistance = Infinity;
+
+        for (const nodeId of selected.nodeIds) {
+            const box = currentNodeMap.get(nodeId);
+
+            for (const [handle, point] of box === undefined ? [] : getResizeHandles(box, selected, view)) {
+                const handleScreen = toScreen(point, view);
+                const dx = Math.abs(handleScreen.x - screen.x);
+                const dy = Math.abs(handleScreen.y - screen.y);
+
+                if (Math.max(dx, dy) <= HANDLE_HIT_DISTANCE && Math.hypot(dx, dy) < nearestDistance) {
+                    resizeHit = { kind: 'resize', node: box!, handle };
+                    nearestDistance = Math.hypot(dx, dy);
+                }
+            }
+        }
+
+        if (resizeHit !== null)
+            return resizeHit;
+
+        const node = getGridEditNode(currentNodeMap, selected);
+
+        if (node !== null) {
+            const threshold = GRID_LINE_HIT_DISTANCE / view.zoom;
+            const segment = getGridLineSegments(node)
+                .find(({ from, to }) => distanceToPolyline(world, [from, to]) <= threshold);
+
+            if (segment !== undefined)
+                return { kind: 'grid-line', node, axis: segment.axis, index: segment.index };
         }
 
         const shapedLine = current.lines.find((candidate) => candidate.id === getShapedLineId(selected));
@@ -338,7 +355,7 @@ export function Canvas() {
 
     /** Anchor on the outline of a node, like a draw.io connection point. */
     const hitTestAnchor = (state: EditorState, node: DiagramNode, screen: Point): AnchorRef | null => {
-        if (hasResizeHandles(node, state.selection))
+        if (hasResizeHandles(node, state.selection, state.viewport))
             return null;
 
         const hit = findNearestAnchor(getAnchorPoints(node, state.viewport), screen, ANCHOR_START_DISTANCE);
@@ -509,6 +526,9 @@ export function Canvas() {
             startGesture(event, {
                 kind: 'resize',
                 nodeId: handleHit.node.id,
+                boxIds: state.diagram.nodes
+                    .filter((node) => node.type === 'box' && state.selection.nodeIds.includes(node.id))
+                    .map((node) => node.id),
                 handle: handleHit.handle,
                 baseDiagram: state.diagram,
             });
@@ -697,10 +717,11 @@ export function Canvas() {
 
             case 'resize': {
                 // The dragged edge snaps to the grid. Alt moves the opposite edge the other way as well, and Shift
-                // scales every column and row with the box instead of changing only those at the moved edges.
+                // scales every column and row with the box instead of changing only those at the moved edges. The other
+                // selected boxes change by the same amount.
+                const { baseDiagram, nodeId, boxIds, handle } = gesture;
                 const mode = { symmetric: event.altKey, proportional: event.shiftKey };
-                const point = snapPointToGrid(world);
-                updateGesture(resizeBox(gesture.baseDiagram, gesture.nodeId, gesture.handle, point, mode));
+                updateGesture(resizeBox(baseDiagram, nodeId, handle, snapPointToGrid(world), mode, boxIds));
                 break;
             }
 

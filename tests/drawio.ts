@@ -6,6 +6,7 @@ import type {
 } from '../src/shared/desktopApi';
 import { App } from '../src/renderer/src/App';
 import { Canvas } from '../src/renderer/src/canvas/Canvas';
+import { getResizeHandles } from '../src/renderer/src/canvas/canvasGeometry';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
 import { FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
@@ -19,6 +20,7 @@ import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio
 import { parseDocument, serializeDocument } from '../src/renderer/src/model/fileFormat';
 import { createDocument, createPage } from '../src/renderer/src/model/pages';
 import { growContainers } from '../src/renderer/src/model/containment';
+import { getCenter } from '../src/renderer/src/model/geometry';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
 import {
     DEFAULT_TEXT_COLOR, getNextFontSize, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
@@ -28,6 +30,7 @@ import {
     createCell, getBorderSegments, getCellRect, getColumnCount, getNodeName, getRowCount,
 } from '../src/renderer/src/model/grid';
 import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
+import { searchBoxes } from '../src/renderer/src/model/boxSearch';
 import {
     canSeparateGridLines, getBoxMerge, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine, removeGridLines,
     resizeBox, separateGridLines, splitGridCells, updateCells, type GridAxis, type ResizeMode,
@@ -46,7 +49,8 @@ import {
     receivePreferences, setSelection, setTextAlign, setTextColor, setVerticalAlign, setViewport, stepFontSize,
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
     updateGesture, useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
-    pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells,
+    pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells, openBoxSearch,
+    closeBoxSearch, setBoxSearchQuery, stepBoxSearch, type Selection,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -57,6 +61,7 @@ import {
     BOTTOM_PANEL_HEIGHT, DEFAULT_LINE_STYLE, FILE_EXPLORER_WIDTH, loadPreferences, PROPERTY_PANEL_WIDTH,
 } from '../src/renderer/src/store/preferences';
 import { getParentFolder, isInsideFolder } from '../src/renderer/src/ui/FileExplorer';
+import { BoxSearch } from '../src/renderer/src/ui/BoxSearch';
 import { MergeMemoDialog } from '../src/renderer/src/ui/MergeMemoDialog';
 import { HelpDialog } from '../src/renderer/src/ui/HelpDialog';
 import { buildPreviewDecorations } from '../src/renderer/src/ui/livePreview';
@@ -958,6 +963,52 @@ tests.set('Handles resize a box at one edge, at both edges with Alt, or in propo
     check(drag(plain([], 120), 0, { symmetric: true, proportional: false }) === '50 20 []', 'centered smallest box');
 });
 
+tests.set('Dragging a handle of one of several selected boxes resizes them all by the same amount', async () => {
+    const diagram: Diagram = {
+        nodes: [
+            { ...box('a', 0, 0), width: 140, height: 20 }, { ...box('b', 5, 30), width: 60, height: 20 },
+            box('c', 300, 0),
+        ],
+        lines: [],
+    };
+    const plain = { symmetric: false, proportional: false };
+    const format = (result: Diagram) => result.nodes
+        .map((node) => `${node.id} ${node.x},${node.y} ${node.width}x${node.height}`).join(' / ');
+    const drag = (handle: string, x: number, y: number, mode: ResizeMode = plain) => {
+        return format(resizeBox(diagram, 'a', handle, { x, y }, mode, ['a', 'b']));
+    };
+    check(drag('e', 180, 0) === 'a 0,0 180x20 / b 5,30 100x20 / c 300,0 120x40', 'right edges ' + drag('e', 180, 0));
+    check(drag('nw', -20, -10) === 'a -20,-10 160x30 / b -15,20 80x30 / c 300,0 120x40', drag('nw', -20, -10));
+    const both = { symmetric: true, proportional: false };
+    check(drag('e', 150, 0, both) === 'a -10,0 160x20 / b -5,30 80x20 / c 300,0 120x40', drag('e', 150, 0, both));
+    // Each box stops at its own smallest size.
+    check(drag('e', 80, 0) === 'a 0,0 80x20 / b 5,30 20x20 / c 300,0 120x40', 'smallest ' + drag('e', 80, 0));
+
+    // A box selected with its container changes once, and moves with its cell when the cells scale.
+    const outer: DiagramNode = {
+        ...box('o', 0, 0), width: 200, height: 100, columnLines: [100], cells: [createCell(0, 0), createCell(0, 1)],
+    };
+    const inner = { ...box('i', 110, 10), parentId: 'o', parentCell: { row: 0, column: 1 }, width: 60 };
+    const nested: Diagram = { nodes: [outer, inner], lines: [] };
+    const wider = format(resizeBox(nested, 'o', 'e', { x: 240, y: 0 }, plain, ['o', 'i']));
+    check(wider === 'o 0,0 240x100 / i 110,10 100x40', 'container and child ' + wider);
+    const scaled = format(resizeBox(nested, 'i', 'e', { x: 210, y: 0 }, { ...plain, proportional: true }, ['o', 'i']));
+    check(scaled === 'o 0,0 240x100 / i 130,10 100x40', 'child moves with its cell ' + scaled);
+
+    // Every selected box shows handles, except those that would leave a small box no room to grab.
+    const handles = (node: DiagramNode, selection: Selection, zoom: number) => {
+        return getResizeHandles(node, selection, { x: 0, y: 0, zoom }).map(([handle]) => handle).join();
+    };
+    const [a] = diagram.nodes;
+    const pair = { nodeIds: ['a', 'b'], lineIds: [] };
+    check(handles(a, pair, 2) === 'nw,n,ne,e,se,s,sw,w', 'all handles ' + handles(a, pair, 2));
+    check(handles(a, pair, 1) === 'nw,ne,e,se,sw,w', 'middle left free ' + handles(a, pair, 1));
+    check(handles(a, pair, 0.5) === '', 'too small to share ' + handles(a, pair, 0.5));
+    check(handles(a, { nodeIds: ['a'], lineIds: [] }, 0.5).split(',').length === 8, 'alone, every handle');
+    check(handles(a, { nodeIds: ['a'], lineIds: ['l'] }, 2) === '', 'one box and a line');
+    check(handles({ ...a, type: 'text' }, pair, 2) === '', 'texts have none');
+});
+
 tests.set('Merged cells join their text and split back into single cells', async () => {
     let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 0 }, null), id: 'g' }], lines: [] };
     diagram = insertGridLine(insertGridLine(diagram, 'g', 'column', 1), 'g', 'row', 1);
@@ -1342,6 +1393,92 @@ tests.set('Pasting puts the top left of the copies at the pointer, inside the bo
     }
 });
 
+tests.set('The box search goes through the matching boxes of every page', async () => {
+    const get = useEditorStore.getState;
+    const named = (id: string, x: number, y: number, text: string): DiagramNode => {
+        return { ...box(id, x, y), cells: [createCell(0, 0, text)] };
+    };
+    const pages = [
+        { id: 'p1', name: '1', diagram: {
+            nodes: [
+                named('low', 0, 200, 'Pointer'), named('high', 0, 0, 'POINTER\nUnity<P>'), named('o', 0, 100, 'Ray'),
+            ],
+            lines: [],
+        } },
+        { id: 'p2', name: '2', diagram: {
+            nodes: [named('far', 500, 500, 'a pointer unity'), named('3387d92449', 0, 0, 'Hits')], lines: [],
+        } },
+    ];
+    const find = (query: string) => searchBoxes(pages, query).map((result) => result.nodeId).join();
+    check(find('pointer') === 'high,low,far', 'top to bottom, page by page ' + find('pointer'));
+    check(find(' pointer  unity ') === 'high,far', 'case, line breaks and spaces ' + find('pointer unity'));
+    check(find('3387D') === '3387d92449' && find('d924') === '', 'start of an id');
+    check(find('  ') === '', 'empty query');
+
+    loadDocument({ pages }, null);
+    useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
+    const shown = () => {
+        const { pageId, selection, boxSearch } = get();
+        return `${pageId} ${selection.nodeIds.join()} ${boxSearch.index}`;
+    };
+    openBoxSearch();
+    setBoxSearchQuery('pointer');
+    check(shown() === 'p1 high 0', 'first result ' + shown());
+    const { viewport, diagram } = get();
+    const center = getCenter(diagram.nodes.find((node) => node.id === 'high')!);
+    const at = { x: center.x * viewport.zoom + viewport.x, y: center.y * viewport.zoom + viewport.y };
+    check(at.x === 400 && at.y === 300, `in the middle of the view ${at.x} ${at.y}`);
+    stepBoxSearch(1);
+    check(shown() === 'p1 low 1', 'next ' + shown());
+    stepBoxSearch(1);
+    check(shown() === 'p2 far 2', 'next page ' + shown());
+    stepBoxSearch(1);
+    check(shown() === 'p1 high 0', 'around the end ' + shown());
+    stepBoxSearch(-1);
+    check(shown() === 'p2 far 2', 'around the start ' + shown());
+    setBoxSearchQuery('pointer u');
+    check(shown() === 'p2 far 1', 'from the page shown ' + shown());
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    const press = (key: string, shiftKey = false) => {
+        input().dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }));
+    };
+    const input = () => container.querySelector('.box-search-input') as HTMLInputElement;
+    const count = () => container.querySelector('.box-search-count')?.textContent;
+
+    try {
+        openBoxSearch();
+        root.render(createElement(BoxSearch));
+        await settle();
+        const isSelected = input().selectionStart === 0 && input().selectionEnd === 9;
+        check(document.activeElement === input() && input().value === 'pointer u' && isSelected, 'keeps the query');
+        check(count() === '2/2', 'count ' + count());
+        press('Enter');
+        await settle();
+        check(shown() === 'p1 high 0' && count() === '1/2', 'Enter goes on ' + shown());
+        press('Enter', true);
+        await settle();
+        check(shown() === 'p2 far 1' && count() === '2/2', 'Shift+Enter goes back ' + shown());
+
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setValue.call(input(), '없는 상자');
+        input().dispatchEvent(new Event('input', { bubbles: true }));
+        await settle();
+        const buttons = [...container.querySelectorAll('button')];
+        check(count() === '결과 없음' && buttons[0].disabled && buttons[1].disabled, 'nothing found ' + count());
+        check(shown() === 'p2 far -1', 'stays where it was ' + shown());
+        press('Escape');
+        check(!get().boxSearch.isOpen && get().selection.nodeIds.join() === 'far', 'Esc closes it');
+    } finally {
+        root.unmount();
+        container.remove();
+        closeBoxSearch();
+    }
+});
+
 tests.set('Delete removes whole selected rows or columns and clears the text of other cells', async () => {
     const get = useEditorStore.getState;
     const table = grid('g', 0, 0, 3, 2);
@@ -1504,7 +1641,8 @@ tests.set('Whole rows or columns separate into a box of their own, which merges 
         ...box('t', 0, 0), height: 120, columnLines: [60], rowLines: [20, 40],
         summary: '메모', link: 'https://example.org',
         cells: [
-            span(createCell(0, 0, 'T'), 2), createCell(1, 0, 'A'), createCell(1, 1, 'B'), span(createCell(2, 0, 'C'), 2),
+            span(createCell(0, 0, 'T'), 2), createCell(1, 0, 'A'), createCell(1, 1, 'B'),
+            span(createCell(2, 0, 'C'), 2),
         ],
     };
     const child = { ...createNode('box', { x: 10, y: 60 }, 't'), id: 'k', width: 40, height: 20 };
@@ -3146,7 +3284,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 38, `focused search over ${allRows} rows`);
+        check(document.activeElement === input && allRows === 39, `focused search over ${allRows} rows`);
         check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기',
             'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
@@ -3158,7 +3296,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await settle();
         const rows = container.querySelectorAll('.shortcut-table tr').length;
-        check(input.value === '' && rows === 38 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+        check(input.value === '' && rows === 39 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
     } finally {
         root.unmount();
         container.remove();

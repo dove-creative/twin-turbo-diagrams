@@ -7,7 +7,7 @@ import {
     getConnectionHandlePoints,
     getGridEditNode,
     getGridLineSegments,
-    getResizeHandlePoints,
+    getResizeHandles,
     getSegmentHandlePoints,
     getShapedLineId,
     hasResizeHandles,
@@ -58,7 +58,12 @@ export function Overlay(props: OverlayProps) {
     const selectedNodes = selection.nodeIds.flatMap((id) => nodeMap.get(id) ?? []);
     const singleNode = selectedNodes.length === 1 && selection.lineIds.length === 0 ? selectedNodes[0] : null;
     const highlighted = overlay.highlightId === null ? null : nodeMap.get(overlay.highlightId) ?? null;
-    const resizeHandles = singleNode !== null && singleNode.type !== 'text' ? getResizeHandlePoints(singleNode) : [];
+    const resizeHandles = selectedNodes.flatMap((node) => {
+        return getResizeHandles(node, selection, viewport).map(([handle, point]) => ({
+            key: `${node.id}-${handle}`,
+            point,
+        }));
+    });
     const gridNode = props.showsGridControls ? getGridEditNode(nodeMap, selection) : null;
     const shapedLineId = getShapedLineId(selection);
     const segmentHandles = shapedLineId === null
@@ -66,7 +71,7 @@ export function Overlay(props: OverlayProps) {
         : getSegmentHandlePoints(routes.get(shapedLineId) ?? [], viewport);
 
     const showsHoverAnchors = props.showConnectionHandles && hoveredNode !== null
-        && !hasResizeHandles(hoveredNode, selection);
+        && !hasResizeHandles(hoveredNode, selection, viewport);
 
     // Anchors look like draw.io connection points. A circle marks the one a dragged line end will stay on.
     const renderAnchors = (node: DiagramNode, active: AnchorRef | null) => (
@@ -124,11 +129,11 @@ export function Overlay(props: OverlayProps) {
                 <circle key={`segment-${index}`} className="overlay-segment-handle" cx={point.x} cy={point.y} r={4} />
             ))}
 
-            {resizeHandles.map(([handle, point]) => {
+            {resizeHandles.map(({ key, point }) => {
                 const screen = toScreen(point, viewport);
                 return (
                     <rect
-                        key={handle}
+                        key={key}
                         className="overlay-handle"
                         x={screen.x - HANDLE_SIZE / 2}
                         y={screen.y - HANDLE_SIZE / 2}

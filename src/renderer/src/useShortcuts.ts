@@ -15,6 +15,7 @@ import {
     getPointerOrViewportCenter,
     insertPaletteItem,
     nudgeSelection,
+    openBoxSearch,
     openHelp,
     PALETTE_ITEMS,
     PALETTE_KEYS,
@@ -81,6 +82,13 @@ export function useShortcuts(): void {
             if (event.key === 'F1') {
                 event.preventDefault();
                 openHelp('usage');
+                return;
+            }
+
+            // The search opens from a memo or a cell being edited too, and selects its query when it is open.
+            if (hasModifier && event.code === 'KeyF') {
+                event.preventDefault();
+                openBoxSearch();
                 return;
             }
 
