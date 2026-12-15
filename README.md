@@ -4,6 +4,8 @@ Twin Turbo Diagrams는 UML 클래스 다이어그램, Rack, Twin Turbo Compositi
 
 편집기는 상자의 포함관계와 위치, 선이 잇는 대상과 끝 모양을 기록한다. 아래 그림에서 가로선은 대출을 처리하는 Loan Desk 구획과 그 구획이 사용하는 Library Core 구획을 나누고, `LoanRequest` 안의 `Checkout`은 아래쪽의 같은 이름을 가진 상자와 화살표로 이어진다. 에이전트는 이 배치와 Rack, TTC 규칙을 함께 읽어 의존 방향과 대출 동작이 어떤 단계로 나뉘는지 파악할 수 있다.
 
+`.ttd`의 내용과 관계는 모두 파일에 적혀 있다. 포함관계는 중첩으로, 연결은 상자 id로, Rack 구획과 TTC의 붙여 배치는 좌표로 읽는다. 따라서 에이전트는 파일을 읽거나 고친 뒤 내용과 관계를 확인하려고 이미지로 렌더링하거나 편집기를 띄우지 않고, [파일 형식](docs/파일%20형식.md)에 맞는지만 확인한다. 글자 잘림이나 겹침처럼 보이는 모습을 확인해 달라는 요청을 받았을 때만 렌더링한다.
+
 <img src="docs/images/preview.png" alt="가로선으로 나눈 Loan Desk와 Library Core 구획, LoanRequest의 Checkout 동작을 세 단계로 구체화한 TTC 편집 화면" width="900">
 
 ## 주요 기능
