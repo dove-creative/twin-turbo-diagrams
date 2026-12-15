@@ -88,7 +88,8 @@ function createMainWindow(): BrowserWindow {
     const window = new BrowserWindow({
         width: 1440,
         height: 900,
-        minWidth: 900,
+        // Two windows fit side by side on a laptop screen of 1280 pixels after scaling, such as 1920 at 150%.
+        minWidth: 640,
         minHeight: 560,
         icon: join(app.getAppPath(), 'resources/icon.png'),
         show: false,

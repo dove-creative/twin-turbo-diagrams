@@ -72,9 +72,12 @@ kbd {
   background: var(--panel-bg);
 }
 
-/* In a narrow window the menus fold into one button. The tools keep the middle, and the document title gets shorter. */
+/*
+ * In a narrow window the menus fold into one button. The tools keep the middle until the document title has room for
+ * only its status line, then move to the right, and the title gets shorter once the bar is full.
+ */
 .top-bar.is-narrow {
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(min(384px, 100% - 246px), 1fr) auto 1fr;
 }
 
 .top-bar-start {
