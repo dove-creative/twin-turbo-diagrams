@@ -72,11 +72,9 @@ kbd {
   background: var(--panel-bg);
 }
 
-/* In a narrow window the tools keep the middle, and the document title gets shorter. */
-@media (max-width: 1100px) {
-  .top-bar {
-    grid-template-columns: 1fr auto 1fr;
-  }
+/* In a narrow window the menus fold into one button. The tools keep the middle, and the document title gets shorter. */
+.top-bar.is-narrow {
+  grid-template-columns: 1fr auto 1fr;
 }
 
 .top-bar-start {
@@ -144,7 +142,8 @@ kbd {
   cursor: pointer;
 }
 
-.icon-button:hover:not(:disabled) {
+.icon-button:hover:not(:disabled),
+.icon-button.is-open {
   background: #e9ebef;
 }
 
@@ -205,8 +204,15 @@ kbd {
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
 }
 
+/* Menu at the right of its entry in the folded menu, with its first command level with the entry. */
+.submenu {
+  top: -7px;
+  left: calc(100% + 4px);
+}
+
 .menu-item {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   width: 100%;
   padding: 8px 10px;
@@ -217,7 +223,8 @@ kbd {
   cursor: pointer;
 }
 
-.menu-item:hover {
+.menu-item:hover,
+.menu-item.is-open {
   background: #f3f4f6;
 }
 

@@ -199,6 +199,8 @@ export interface EditorState {
     /** Chosen image file whose export waits for the choice between the active page and all pages. */
     exportTarget: ExportTarget | null;
     fileNotice: FileNotice | null;
+    /** Path just copied, which the top bar tells for a moment. A new object for every copy restarts the notice. */
+    pathCopyNotice: { path: string } | null;
     /** Style of new arrows, which the user sets from a line. */
     lineStyle: LineStyle;
     /** Line style that the user copied to paste onto other lines. It lasts until the window closes. */
@@ -253,6 +255,7 @@ export const useEditorStore = create<EditorState>(() => ({
     importRequest: null,
     exportTarget: null,
     fileNotice: null,
+    pathCopyNotice: null,
     copiedLineStyle: null,
     boxMergeChoice: null,
     boxSearch: { isOpen: false, query: '', index: -1, focusRequests: 0 },
@@ -452,6 +455,10 @@ export function reloadDocument(next: DiagramDocument): void {
 
 export function setFileNotice(notice: FileNotice | null): void {
     setState({ fileNotice: notice });
+}
+
+export function setPathCopyNotice(notice: { path: string } | null): void {
+    setState({ pathCopyNotice: notice });
 }
 
 export function markSaved(pages: DiagramPage[], filePath: string): void {
@@ -1660,14 +1667,14 @@ export function getWholeLinesAxis(node: DiagramNode, range: CellRange): GridAxis
 
 /**
  * Keeps the selection to paste in the editor, and puts a text that names the selected shapes and their file on the
- * clipboard, so that an agent's chat can take it.
+ * clipboard, so that an agent's chat can take it. Returns `false` when nothing is selected.
  */
-export function copySelection(): void {
+export function copySelection(): boolean {
     const state = getState();
     const { diagram, selection, filePath } = state;
 
     if (!keepSelectionToPaste())
-        return;
+        return false;
 
     const { id, name } = getActivePage(state);
     window.desktopApi.writeClipboardText(describeSelection({
@@ -1678,6 +1685,7 @@ export function copySelection(): void {
         lineIds: selection.lineIds,
         cellRange: getSelectedCells(diagram, selection)?.range,
     }));
+    return true;
 }
 
 /** Cuts the selection to paste in the editor. The clipboard keeps its text, which would name deleted shapes. */

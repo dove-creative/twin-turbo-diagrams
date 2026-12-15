@@ -17,6 +17,7 @@ import {
     openExportDialog,
     openImportDialog,
     setFileNotice,
+    setPathCopyNotice,
     useEditorStore,
     type ImportSource,
 } from './editorStore';
@@ -54,6 +55,7 @@ export function copyFilePath(): boolean {
         return false;
 
     window.desktopApi.writeClipboardText(filePath);
+    setPathCopyNotice({ path: filePath });
     return true;
 }
 

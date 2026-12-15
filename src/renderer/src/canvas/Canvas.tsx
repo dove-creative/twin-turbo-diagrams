@@ -485,6 +485,9 @@ export function Canvas() {
         if (active instanceof HTMLElement && isTypingTarget(active))
             active.blur();
 
+        // Text selected in a panel would stay selected, and Ctrl+C would copy it instead of the path of the file.
+        window.getSelection()?.removeAllRanges();
+
         const state = useEditorStore.getState();
         const screen = toLocal(event.clientX, event.clientY);
         const world = toWorld(event.clientX, event.clientY);

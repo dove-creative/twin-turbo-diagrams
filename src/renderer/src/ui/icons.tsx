@@ -62,6 +62,10 @@ export const BottomPanelIcon = (props: IconProps) => (
     <Icon {...props}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 14h18" /></Icon>
 );
 
+export const MenuIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M4 7h16M4 12h16M4 17h16" /></Icon>
+);
+
 export const CloseIcon = (props: IconProps) => (
     <Icon {...props}><path d="M6 6l12 12M18 6L6 18" /></Icon>
 );

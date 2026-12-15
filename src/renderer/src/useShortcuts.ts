@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { isTypingTarget } from './dom';
+import { hasSelectedText, isTypingTarget } from './dom';
 import { GRID_SIZE } from './model/constants';
 import {
     addTextAtPointer,
@@ -38,7 +38,7 @@ import {
     useEditorStore,
     zoomBy,
 } from './store/editorStore';
-import { newDocument, openDocument, saveDocument } from './store/fileActions';
+import { copyFilePath, newDocument, openDocument, saveDocument } from './store/fileActions';
 
 const ZOOM_STEP = 1.2;
 
@@ -133,11 +133,19 @@ function runModifierShortcut(event: KeyboardEvent): boolean {
             return true;
         // With Shift, copying and pasting take the style of lines, as format painting in office programs does.
         case 'KeyC':
-            if (event.shiftKey)
+            if (event.shiftKey) {
                 copyLineStyle();
-            else
-                copySelection();
+                return true;
+            }
 
+            if (copySelection())
+                return true;
+
+            // Without selected shapes, text selected in a panel is copied as usual, or else the path of the file.
+            if (hasSelectedText())
+                return false;
+
+            copyFilePath();
             return true;
         case 'KeyX':
             cutSelection();

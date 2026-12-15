@@ -2745,7 +2745,19 @@ tests.set('A memo is edited in its live preview, opens links, ticks tasks, and u
     }
 });
 
+/** Makes the top bar take the window as narrow or wide, whatever its size. Returns a function that puts it back. */
+function stubWindowWidth(isNarrow: boolean): () => void {
+    const matchMedia = window.matchMedia;
+    const list = { matches: isNarrow, addEventListener: () => undefined, removeEventListener: () => undefined };
+    window.matchMedia = () => list as Partial<MediaQueryList> as MediaQueryList;
+
+    return () => {
+        window.matchMedia = matchMedia;
+    };
+}
+
 tests.set('The file buttons copy the path of a saved file and open its folder', async () => {
+    const restoreWidth = stubWindowWidth(false);
     const copied: string[] = [];
     const shown: string[] = [];
     window.desktopApi = {
@@ -2783,6 +2795,129 @@ tests.set('The file buttons copy the path of a saved file and open its folder', 
     check(copied.join() === 'C:/work/plan.ttd' && status === '경로를 복사했습니다.', `copied ${copied} ${status}`);
     root.unmount();
     container.remove();
+    restoreWidth();
+});
+
+tests.set('A narrow window folds the menus into one button with submenus', async () => {
+    const restoreWidth = stubWindowWidth(true);
+    const copied: string[] = [];
+    window.desktopApi = {
+        writeClipboardText: (text) => {
+            copied.push(text);
+        },
+        getRecentFiles: async () => [],
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+    loadDocument(toDocument(createEmptyDiagram()), null);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = (time = 20) => new Promise((resolve) => setTimeout(resolve, time));
+    root.render(createElement(TopBar));
+    await settle();
+
+    const menuButton = container.querySelector<HTMLButtonElement>('.menu-bar button')!;
+    const labels = (selector: string) => [...container.querySelectorAll(`${selector} > * > .menu-item > :first-child`)]
+        .map((item) => item.textContent).join();
+    const entry = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.menu-item')]
+        .find((item) => item.firstElementChild?.textContent === label)!;
+    const submenu = () => container.querySelector('.submenu')?.getAttribute('aria-label') ?? null;
+    // React takes `pointerover` from outside an element as the pointer entering it.
+    const hover = (label: string) => entry(label).dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+
+    try {
+        check(container.querySelectorAll('.menu-bar button').length === 1, 'one button');
+        check(menuButton.getAttribute('aria-label') === '메뉴', 'named');
+        menuButton.click();
+        await settle();
+        const folded = '파일,불러오기,내보내기,경로 복사,폴더 열기,도움말';
+        check(labels('.menu') === folded, 'entries ' + labels('.menu'));
+        check(entry('경로 복사').disabled && entry('폴더 열기').disabled, 'disabled without a file');
+
+        // A menu opens as a submenu by a click, or once the pointer rests on it, and closes over another entry.
+        entry('파일').click();
+        await settle();
+        check(submenu() === '파일' && entry('새로 만들기') !== undefined, 'file submenu');
+        check(container.querySelector('.submenu .recent-files') !== null, 'recent files');
+        hover('도움말');
+        check(submenu() === '파일', 'stays for a moment');
+        await settle(250);
+        check(submenu() === '도움말', 'switched ' + submenu());
+        hover('불러오기');
+        await settle(250);
+        check(submenu() === null, 'closed');
+
+        // Choosing a command closes the whole menu.
+        loadDocument(toDocument(createEmptyDiagram()), 'C:/work/plan.ttd');
+        await settle();
+        entry('경로 복사').click();
+        await settle();
+        check(copied.join() === 'C:/work/plan.ttd', 'copied ' + copied.join());
+        check(container.querySelector('.menu') === null, 'menu closed');
+    } finally {
+        root.unmount();
+        container.remove();
+        restoreWidth();
+    }
+});
+
+tests.set('Ctrl+C with nothing selected copies the path of the open file', async () => {
+    const copied: string[] = [];
+    window.desktopApi = {
+        writeClipboardText: (text) => {
+            copied.push(text);
+        },
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const BarWithKeys = () => {
+        useShortcuts();
+        return createElement(TopBar);
+    };
+    root.render(createElement(BarWithKeys));
+    const status = () => container.querySelector('.document-status')?.textContent;
+    // A function, so that one check of the count does not narrow its type for the next.
+    const copies = () => copied.length;
+    /** Returns whether the editor took the key, so that the browser does not copy. */
+    const pressCopy = (target: Element = document.body) => {
+        const init = { code: 'KeyC', key: 'c', ctrlKey: true, bubbles: true, cancelable: true };
+        return !target.dispatchEvent(new KeyboardEvent('keydown', init));
+    };
+
+    try {
+        loadDocument(toDocument({ nodes: [box('a', 0, 0)], lines: [] }), null);
+        await settle();
+        pressCopy();
+        check(copies() === 0, 'no path without a file');
+
+        loadDocument(toDocument({ nodes: [box('a', 0, 0)], lines: [] }), 'C:/work/plan.ttd');
+        await settle();
+        check(pressCopy() && copied.join() === 'C:/work/plan.ttd', 'copied ' + copied.join());
+        await settle();
+        check(status() === '경로를 복사했습니다.', 'told ' + status());
+
+        // Selected shapes are copied as before.
+        setSelection({ nodeIds: ['a'], lineIds: [] });
+        pressCopy();
+        check(copies() === 2 && copied[1].includes('(id: a)'), 'shapes ' + copied[1]);
+
+        // Text selected in a panel, or a text field with the focus, keeps the usual copy.
+        setSelection({ nodeIds: [], lineIds: [] });
+        const text = document.createElement('p');
+        text.textContent = '읽기 전용 글';
+        const field = document.createElement('input');
+        container.after(text, field);
+        window.getSelection()!.selectAllChildren(text);
+        check(!pressCopy() && copies() === 2, 'selected text');
+        window.getSelection()!.removeAllRanges();
+        check(!pressCopy(field) && copies() === 2, 'text field');
+        text.remove();
+        field.remove();
+    } finally {
+        root.unmount();
+        container.remove();
+    }
 });
 
 tests.set('The property panel and the memo box resize by dragging their edges and keep their size', async () => {
@@ -3287,9 +3422,9 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 39, `focused search over ${allRows} rows`);
-        check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기',
-            'by action');
+        check(document.activeElement === input && allRows === 40, `focused search over ${allRows} rows`);
+        check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기,'
+            + '파일 경로 복사 (아무것도 고르지 않았을 때)', 'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
         check((await search('shift 휠')).join() === '가로로 화면 이동', 'by every word');
         check((await search('파일과 화면 격자')).join() === '격자 보이기·숨기기 (맞춤은 유지)', 'by group');
@@ -3299,7 +3434,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await settle();
         const rows = container.querySelectorAll('.shortcut-table tr').length;
-        check(input.value === '' && rows === 39 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+        check(input.value === '' && rows === 40 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
     } finally {
         root.unmount();
         container.remove();
