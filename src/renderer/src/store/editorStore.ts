@@ -46,11 +46,13 @@ import {
     type CellRange,
 } from '../model/grid';
 import {
+    canSeparateGridLines,
     getBoxMerge,
     insertGridLine,
     mergeBoxes,
     mergeGridCells,
     removeGridLines,
+    separateGridLines,
     splitGridCells,
     updateCells,
     type CellPatch,
@@ -1139,6 +1141,34 @@ export function splitSelectedCells(): void {
     commitDiagram(splitGridCells(diagram, node.id, range));
     const last = { row: range.rowEnd - 1, column: range.columnEnd - 1 };
     selectCells(node.id, { row: range.row, column: range.column }, last);
+}
+
+/** Rows or columns that the selected cells fill and that can become a box of their own. */
+export function getSeparableLines(
+    node: DiagramNode,
+    range: CellRange,
+): { axis: GridAxis; start: number; end: number } | null {
+    const axis = getWholeLinesAxis(node, range);
+
+    if (axis === null)
+        return null;
+
+    const [start, end] = axis === 'column' ? [range.column, range.columnEnd] : [range.row, range.rowEnd];
+    return canSeparateGridLines(node, axis, start, end) ? { axis, start, end } : null;
+}
+
+/** Takes the selected rows or columns out of their box into a new box in the same place, and selects it. */
+export function separateSelectedCells(): void {
+    const { diagram, selection } = getState();
+    const target = getSelectedCells(diagram, selection);
+    const lines = target === null ? null : getSeparableLines(target.node, target.range);
+
+    if (target === null || lines === null)
+        return;
+
+    const result = separateGridLines(diagram, target.node.id, lines.axis, lines.start, lines.end)!;
+    commitDiagram(result.diagram);
+    setState({ selection: { nodeIds: [result.nodeId], lineIds: [] } });
 }
 
 // Merging boxes

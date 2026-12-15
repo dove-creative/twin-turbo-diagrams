@@ -1,6 +1,6 @@
 import { MIN_CELL_SIZE, MIN_NODE_SIZE } from './constants';
 import { CONTAINER_MARGIN, growContainers, settleIntoContainers } from './containment';
-import { buildNodeMap, moveItems, removeItems, updateNode } from './diagram';
+import { buildNodeMap, createId, moveItems, removeItems, updateNode } from './diagram';
 import { getCenter } from './geometry';
 import {
     compactGrid,
@@ -826,4 +826,98 @@ export function mergeBoxes(diagram: Diagram, keptId: string, otherId: string): D
         }),
     };
     return growContainers(next, [kept.id]);
+}
+
+// Separating boxes
+
+/** Whether `separateGridLines` can take the rows or columns from `start` to `end` out of a box. */
+export function canSeparateGridLines(node: DiagramNode, axis: GridAxis, start: number, end: number): boolean {
+    const oriented = axis === 'row' ? node : transposeNode(node);
+    const count = getRowCount(oriented);
+
+    if (node.type !== 'box' || start < 0 || end > count || end <= start || end - start >= count)
+        return false;
+
+    // A merged cell across a cut would belong to both boxes.
+    return oriented.cells.every((cell) => {
+        return [start, end].every((cut) => cell.row >= cut || cell.row + cell.rowSpan <= cut);
+    });
+}
+
+/**
+ * Takes the rows or columns from `start` to `end` out of a box into a new box in the same place, so that
+ * `mergeBoxes` can join them back. When they are in the middle, the rows or columns after them become a box too. The
+ * first part left keeps the box's id, memos, link and the links to it; the new boxes have no memos and come right after
+ * it among its siblings. Children and line ends go with their cells. Returns the changed diagram and the id of the box
+ * made of the taken rows or columns, or `null` when `canSeparateGridLines` does not allow it.
+ */
+export function separateGridLines(
+    diagram: Diagram,
+    nodeId: string,
+    axis: GridAxis,
+    start: number,
+    end: number,
+): { diagram: Diagram; nodeId: string } | null {
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+    if (node === undefined || !canSeparateGridLines(node, axis, start, end))
+        return null;
+
+    const isRow = axis === 'row';
+    const oriented = isRow ? node : transposeNode(node);
+    const edges = [0, ...oriented.rowLines, oriented.height];
+    const bands = [[0, start], [start, end], [end, getRowCount(oriented)]].filter(([first, last]) => first < last);
+    const keptBand = bands.find(([first]) => first !== start)!;
+    // The part that each cell goes to, and its index among the cells of that part.
+    const cellParts = new Map<number, { part: DiagramNode; index: number }>();
+    const parts = bands.map(([first, last]) => {
+        const top = edges[first];
+        const indexes = [...oriented.cells.keys()].filter((index) => {
+            return oriented.cells[index].row >= first && oriented.cells[index].row < last;
+        });
+        const isKept = first === keptBand[0];
+        const piece: DiagramNode = {
+            ...oriented,
+            id: isKept ? node.id : createId(),
+            y: oriented.y + top,
+            height: edges[last] - top,
+            rowLines: oriented.rowLines.slice(first, last - 1).map((line) => line - top),
+            cells: indexes.map((index) => ({ ...oriented.cells[index], row: oriented.cells[index].row - first })),
+            summary: isKept ? node.summary : '',
+            detail: isKept ? node.detail : '',
+            link: isKept ? node.link : '',
+        };
+        const part = compactGrid(isRow ? piece : transposeNode(piece));
+
+        for (const [partIndex, index] of indexes.entries())
+            cellParts.set(index, { part, index: partIndex });
+
+        return part;
+    });
+    const getCellRef = (index: number) => {
+        const { part, index: partIndex } = cellParts.get(index)!;
+        const { row, column } = part.cells[partIndex];
+        return { nodeId: part.id, cell: { row, column } };
+    };
+    const moveEnd = (lineEnd: LineEnd): LineEnd => {
+        if (lineEnd.nodeId !== node.id)
+            return lineEnd;
+
+        return { ...lineEnd, ...getCellRef(resolveEndCell(node, lineEnd)) };
+    };
+    const nodes = diagram.nodes.flatMap((candidate) => {
+        if (candidate.id === node.id)
+            return parts.filter((part) => part.id === node.id).concat(parts.filter((part) => part.id !== node.id));
+
+        if (candidate.parentId !== node.id)
+            return [candidate];
+
+        const { nodeId: parentId, cell: parentCell } = getCellRef(getChildCellIndex(node, candidate));
+        return [{ ...candidate, parentId, parentCell }];
+    });
+    const lines = diagram.lines.map((line) => {
+        const [lineStart, lineEnd] = [moveEnd(line.start), moveEnd(line.end)];
+        return lineStart === line.start && lineEnd === line.end ? line : { ...line, start: lineStart, end: lineEnd };
+    });
+    return { diagram: { ...diagram, nodes, lines }, nodeId: parts[bands.findIndex(([first]) => first === start)].id };
 }

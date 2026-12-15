@@ -1144,7 +1144,8 @@ kbd {
   margin-top: 8px;
 }
 
-.select-row + .field-label {
+.select-row + .field-label,
+.fill-picker + .select-row {
   margin-top: 10px;
 }
 

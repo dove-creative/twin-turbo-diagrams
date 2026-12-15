@@ -38,6 +38,7 @@ import {
     getCommonLineStyle,
     getSelectedBoxPair,
     getSelectedCells,
+    getSeparableLines,
     getStyleValues,
     getTargetCells,
     hasLineStyle,
@@ -52,6 +53,7 @@ import {
     previewTextColor,
     removeSelectedGridLines,
     removesEveryLine,
+    separateSelectedCells,
     setFontSize,
     setDefaultLineStyle,
     setLineSpacing,
@@ -335,12 +337,23 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
                             행 삭제
                         </button>
                     </div>
+                    <div className="button-row">
+                        <button
+                            type="button"
+                            className="button"
+                            disabled={getSeparableLines(node, range) === null}
+                            onClick={separateSelectedCells}
+                        >
+                            칸 분리하기
+                        </button>
+                    </div>
                 </>
             )}
             {hasGrid(node) && (
                 <p className="hint">
                     선택한 상자의 칸을 클릭하면 칸을 선택하고, Shift+클릭으로 여러 칸을 선택합니다. 칸 사이의 선을 끌어
-                    크기를 바꿉니다.
+                    크기를 바꿉니다. 행이나 열 전체를 고르고 ‘칸 분리하기’를 누르면 그 칸을 같은 자리의 새 상자로
+                    떼어 냅니다.
                 </p>
             )}
         </section>

@@ -29,13 +29,13 @@ import {
 } from '../src/renderer/src/model/grid';
 import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
 import {
-    getBoxMerge, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine, removeGridLines, resizeBox, splitGridCells,
-    updateCells, type GridAxis, type ResizeMode,
+    canSeparateGridLines, getBoxMerge, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine, removeGridLines,
+    resizeBox, separateGridLines, splitGridCells, updateCells, type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
 import { moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
-    CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, LineEnd, LineMarker, LineSide, NodeType, Point,
-    TextRun, TextStyle,
+    CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, GridCell, LineEnd, LineMarker, LineSide, NodeType,
+    Point, TextRun, TextStyle,
 } from '../src/renderer/src/model/types';
 import {
     addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
@@ -46,7 +46,7 @@ import {
     receivePreferences, setSelection, setTextAlign, setTextColor, setVerticalAlign, setViewport, stepFontSize,
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
     updateGesture, useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
-    pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer,
+    pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -536,17 +536,17 @@ tests.set('Page selection, Rack and TTC defaults, optional TTC restoration, labe
     await roundTrip(rack);
     const model = await readPageModel(pages[1]);
     const { diagram, changes } = importDrawio(model, IMPORT);
-    check(diagram.paper?.width === 1000 && diagram.paper.height === 2000, 'TTC size');
+    check(diagram.paper?.width === 1500 && diagram.paper.height === 2300, 'TTC size');
     const flat = importDrawio(model, { mergeTouching: false, recoverTtc: false }).diagram;
-    check(flat.nodes.length === 100 && flat.nodes.every((node) => node.parentId === null), 'flat cells');
-    check(diagram.nodes.length === 69 && changes.get('붙어 있는 상자를 한 상자의 칸으로 합칩니다.') === 31, 'merged');
+    check(flat.nodes.length === 136 && flat.nodes.every((node) => node.parentId === null), 'flat cells');
+    check(diagram.nodes.length === 96 && changes.get('붙어 있는 상자를 한 상자의 칸으로 합칩니다.') === 40, 'merged');
     const names = (node: DiagramNode) => node.cells.map((cell) => cell.text).filter(Boolean).join(' / ');
     check(diagram.nodes.filter((node) => names(node) === 'ICold Weapon / Bow').length === 2, 'attached cards');
     const allCells = diagram.nodes.flatMap((node) => node.cells);
     check(allCells.some((cell) => cell.text === 'Melee\nRanged\nMagic'), 'line breaks');
     check(allCells.some((cell) => cell.text === 'String' && !cell.bold), 'HTML override');
     check(allCells.some((cell) => cell.text === 'GameManager' && cell.underline), 'underline');
-    check(diagram.lines.length === 20 && changes.size > 0, 'self loop report');
+    check(diagram.lines.length === 25 && changes.size > 0, 'self loop report');
     await roundTrip(diagram);
     const restored = importDrawio(model, TTC_IMPORT).diagram;
     const attached = restored.nodes.find((node) => names(node) === 'IWeapon / Weapon');
@@ -1494,6 +1494,75 @@ tests.set('Two boxes that share a whole side merge into one box, keeping one mem
     setSelection({ nodeIds: ['b', 'a'], lineIds: [] });
     mergeSelectedBoxes();
     check(get().boxMergeChoice === null && get().diagram.nodes[0].id === 'a', 'the box with a memo');
+});
+
+tests.set('Whole rows or columns separate into a box of their own, which merges back', async () => {
+    const get = useEditorStore.getState;
+    const span = (cell: GridCell, columnSpan: number) => ({ ...cell, columnSpan });
+    // A name row, a row of two cells, and a row with a child, each row across the box.
+    const titled: DiagramNode = {
+        ...box('t', 0, 0), height: 120, columnLines: [60], rowLines: [20, 40],
+        summary: '메모', link: 'https://example.org',
+        cells: [
+            span(createCell(0, 0, 'T'), 2), createCell(1, 0, 'A'), createCell(1, 1, 'B'), span(createCell(2, 0, 'C'), 2),
+        ],
+    };
+    const child = { ...createNode('box', { x: 10, y: 60 }, 't'), id: 'k', width: 40, height: 20 };
+    child.parentCell = { row: 2, column: 0 };
+    const inner = { ...createNode('text', { x: 15, y: 62 }, 'k'), id: 'g' };
+    const pointer = { ...box('p', 300, 0), link: '#t' };
+    const lines = [
+        attach(link('bottom', 'p', undefined, 't', 'bottom'), undefined, { row: 2, column: 0 }),
+        attach(link('top', 'p', undefined, 't', 'top'), undefined, { row: 0, column: 0 }),
+        { ...link('point', 'p', undefined, 't', 'left'), end: { nodeId: 't', x: 0, y: 30, side: 'left' as const } },
+    ];
+    const diagram: Diagram = { nodes: [titled, child, inner, pointer], lines };
+
+    check(!canSeparateGridLines(titled, 'column', 1, 2), 'a merged cell across the cut');
+    check(!canSeparateGridLines(titled, 'row', 0, 3), 'every row');
+    const bottom = separateGridLines(diagram, 't', 'row', 2, 3)!;
+    const node = (result: Diagram, id: string) => result.nodes.find((item) => item.id === id)!;
+    const [kept, taken] = [node(bottom.diagram, 't'), node(bottom.diagram, bottom.nodeId)];
+    check(bottom.diagram.nodes.map((item) => item.id).join() === `t,${taken.id},k,g,p`, 'right after the box');
+    check(kept.height === 40 && kept.rowLines.join() === '20' && kept.columnLines.join() === '60', 'box keeps the top');
+    check(formatCells(kept) === '0,0,1,2:T 1,0,1,1:A 1,1,1,1:B', 'kept cells ' + formatCells(kept));
+    check(kept.summary === '메모' && kept.link === 'https://example.org', 'memo and link stay');
+    check(taken.y === 40 && taken.height === 80 && taken.columnLines.length === 0, 'unused lines removed');
+    check(formatCells(taken) === '0,0,1,1:C' && taken.summary === '' && taken.link === '', 'new box');
+    check(node(bottom.diagram, 'k').parentId === taken.id && node(bottom.diagram, 'k').parentCell?.row === 0, 'child');
+    check(node(bottom.diagram, 'g').parentId === 'k' && node(bottom.diagram, 'p').link === '#t', 'grandchild, link');
+    const ends = bottom.diagram.lines.map((line) => `${line.end.nodeId === 't' ? 't' : 'new'}${line.end.cell?.row}`);
+    check(ends.join() === 'new0,t0,t1', 'line ends follow their cells ' + ends);
+
+    const merged = mergeBoxes(bottom.diagram, 't', taken.id);
+    check(formatCells(node(merged, 't')) === formatCells(titled) && merged.nodes.length === 4, 'merges back');
+
+    // Middle rows leave the rows after them as a box too; top rows leave the rest to the box.
+    const middle = separateGridLines(diagram, 't', 'row', 1, 2)!;
+    const heights = middle.diagram.nodes.slice(0, 3).map((item) => `${item.y}+${item.height}`);
+    check(heights.join() === '0+20,20+20,40+80' && middle.diagram.nodes[1].id === middle.nodeId, 'three ' + heights);
+    const top = separateGridLines(diagram, 't', 'row', 0, 1)!;
+    check(node(top.diagram, 't').y === 20 && node(top.diagram, top.nodeId).height === 20, 'box keeps the bottom');
+
+    const sideways: DiagramNode = {
+        ...box('s', 0, 0), columnLines: [60], cells: [createCell(0, 0, 'L'), createCell(0, 1, 'R')],
+    };
+    const columns = separateGridLines({ nodes: [sideways], lines: [] }, 's', 'column', 1, 2)!;
+    const right = node(columns.diagram, columns.nodeId);
+    check(columns.diagram.nodes[0].width === 60 && right.x === 60 && formatCells(right) === '0,0,1,1:R', 'columns');
+
+    // In the editor, whole rows separate into the selected new box, and part of a row does not.
+    loadDocument(toDocument(diagram), null);
+    selectCells('t', { row: 1, column: 0 });
+    separateSelectedCells();
+    check(get().diagram.nodes.length === 4, 'part of a row stays');
+    // From A to the merged cell below it, the block takes both rows.
+    selectCells('t', { row: 1, column: 0 }, { row: 2, column: 0 });
+    separateSelectedCells();
+    const [selected] = get().selection.nodeIds;
+    check(get().diagram.nodes.length === 5 && node(get().diagram, selected).height === 100, 'two rows separated');
+    undo();
+    check(get().diagram.nodes.length === 4 && node(get().diagram, 't').height === 120, 'undo joins them');
 });
 
 tests.set('Copying puts the file, the page and the names and ids of the selected shapes on the clipboard', async () => {
