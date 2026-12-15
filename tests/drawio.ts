@@ -863,12 +863,13 @@ tests.set('Cells keep their children as columns are added, moved and removed', a
     check(diagram.nodes.length === 1 && node('t').width === 40, 'child removed with its column');
 
     // Adding a row to a plain box adds a cell instead of stretching the first one.
-    let plain: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 0 }, null), id: 'p' }], lines: [] };
+    const single = { ...createNode('box', { x: 0, y: 0 }, null), id: 'p', cells: [createCell(0, 0, 'A')] };
+    let plain: Diagram = { nodes: [single], lines: [] };
     plain = insertGridLine(insertGridLine(plain, 'p', 'column', 1), 'p', 'row', 1);
     const grid = plain.nodes[0];
     check(grid.width === 120 && grid.height === 40, 'outline kept');
     check(grid.columnLines.join() === '60' && grid.rowLines.join() === '20', 'halves');
-    check(formatCells(grid) === '0,0,1,1:상자 0,1,1,1: 1,0,1,1: 1,1,1,1:', 'two by two');
+    check(formatCells(grid) === '0,0,1,1:A 0,1,1,1: 1,0,1,1: 1,1,1,1:', 'two by two');
 });
 
 tests.set('Added columns and rows divide the box, which grows only to keep whole and equal cells', async () => {
@@ -1010,13 +1011,14 @@ tests.set('Dragging a handle of one of several selected boxes resizes them all b
 });
 
 tests.set('Merged cells join their text and split back into single cells', async () => {
-    let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 0 }, null), id: 'g' }], lines: [] };
+    const single = { ...createNode('box', { x: 0, y: 0 }, null), id: 'g', cells: [createCell(0, 0, 'A')] };
+    let diagram: Diagram = { nodes: [single], lines: [] };
     diagram = insertGridLine(insertGridLine(diagram, 'g', 'column', 1), 'g', 'row', 1);
     diagram = updateCells(diagram, ['g'], { text: 'B' }, { row: 0, column: 1, rowEnd: 1, columnEnd: 2 });
     diagram = mergeGridCells(diagram, 'g', { row: 0, column: 0, rowEnd: 1, columnEnd: 2 });
-    check(formatCells(diagram.nodes[0]) === '0,0,1,2:상자\nB 1,0,1,1: 1,1,1,1:', 'merged top row');
+    check(formatCells(diagram.nodes[0]) === '0,0,1,2:A\nB 1,0,1,1: 1,1,1,1:', 'merged top row');
     diagram = splitGridCells(diagram, 'g', { row: 0, column: 0, rowEnd: 1, columnEnd: 2 });
-    check(formatCells(diagram.nodes[0]) === '0,0,1,1:상자\nB 0,1,1,1: 1,0,1,1: 1,1,1,1:', 'split top row');
+    check(formatCells(diagram.nodes[0]) === '0,0,1,1:A\nB 0,1,1,1: 1,0,1,1: 1,1,1,1:', 'split top row');
 
     // Merging every cell leaves a box with one cell.
     const merged = mergeGridCells(diagram, 'g', { row: 0, column: 0, rowEnd: 2, columnEnd: 2 }).nodes[0];
@@ -1024,7 +1026,8 @@ tests.set('Merged cells join their text and split back into single cells', async
 });
 
 tests.set('Selected cells take styles, fills, deletion and merging', async () => {
-    let diagram: Diagram = { nodes: [{ ...createNode('box', { x: 0, y: 0 }, null), id: 'g' }], lines: [] };
+    const single = { ...createNode('box', { x: 0, y: 0 }, null), id: 'g', cells: [createCell(0, 0, 'A')] };
+    let diagram: Diagram = { nodes: [single], lines: [] };
     diagram = insertGridLine(insertGridLine(diagram, 'g', 'column', 1), 'g', 'row', 1);
     diagram = updateCells(diagram, ['g'], { text: 'x' }, { row: 1, column: 0, rowEnd: 2, columnEnd: 2 });
     loadDocument(toDocument(diagram), null);
@@ -1045,7 +1048,7 @@ tests.set('Selected cells take styles, fills, deletion and merging', async () =>
     selectCells('g', { row: 1, column: 0 }, { row: 1, column: 1 });
     mergeSelectedCells();
     const state = useEditorStore.getState();
-    check(formatCells(state.diagram.nodes[0]) === '0,0,1,1:상자 0,1,1,1: 1,0,1,2:', 'merged bottom row');
+    check(formatCells(state.diagram.nodes[0]) === '0,0,1,1:A 0,1,1,1: 1,0,1,2:', 'merged bottom row');
     check(state.selection.cells?.anchor.row === 1 && state.selection.cells.anchor.column === 0, 'merged selected');
     undo();
     check(useEditorStore.getState().diagram.nodes[0].cells.length === 4, 'undo merge');

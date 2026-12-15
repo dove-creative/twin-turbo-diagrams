@@ -21,8 +21,9 @@ export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: numbe
 /** A titled box is a box with a title row above its body row. */
 export const DEFAULT_TITLED_BOX_SIZE = { width: 200, height: 120 };
 
+/** Text of a new node. A box starts empty; a text node has no outline, so it needs text to be seen. */
 export const DEFAULT_NODE_TEXTS: Record<NodeType, string> = {
-    box: '상자',
+    box: '',
     text: '텍스트',
 };
 
