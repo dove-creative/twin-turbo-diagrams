@@ -27,12 +27,15 @@ import {
 import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../shared/diagramFile';
 import { DocumentFile } from './documentFile';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
+import { moveLocalStorage, registerRendererScheme, RENDERER_URL, serveRenderer } from './rendererPage';
 import { readTextFile, TextFileWatch } from './textFile';
 
 const APP_ID = 'com.dove-creative.twin-turbo-diagrams';
 
 if (taskbarProgram !== null)
     app.setAppUserModelId(APP_ID);
+
+registerRendererScheme();
 
 const FILE_FILTERS = [
     { name: 'Twin Turbo Diagram', extensions: [FILE_EXTENSION.slice(1)] },
@@ -68,6 +71,9 @@ const BLOCKED_EXTENSIONS = new Set([
 
 /** Order of names in the file explorer, with numbers in names compared by value. */
 const NAME_ORDER = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
+
+/** Address of the page while `npm run dev` serves it, or `null` for the built page. */
+const DEV_SERVER_URL = app.isPackaged ? null : process.env['ELECTRON_RENDERER_URL'] || null;
 
 let mainWindow: BrowserWindow | null = null;
 let isDocumentDirty = false;
@@ -137,13 +143,7 @@ function createMainWindow(): BrowserWindow {
         });
     }
 
-    const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-
-    if (!app.isPackaged && rendererUrl)
-        void window.loadURL(rendererUrl);
-    else
-        void window.loadFile(join(__dirname, '../renderer/index.html'));
-
+    void window.loadURL(DEV_SERVER_URL ?? RENDERER_URL);
     return window;
 }
 
@@ -500,10 +500,16 @@ async function printSvgPages(images: string[]): Promise<Buffer> {
     }
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     getRecentFiles(true);
     registerIpcHandlers();
+
+    if (DEV_SERVER_URL === null) {
+        serveRenderer();
+        await moveLocalStorage();
+    }
+
     mainWindow = createMainWindow();
 });
 
