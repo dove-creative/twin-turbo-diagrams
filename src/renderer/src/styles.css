@@ -1661,11 +1661,10 @@ kbd {
   color: var(--text);
 }
 
-.page-menu {
+.context-menu {
   position: fixed;
   top: auto;
   min-width: 180px;
-  margin-bottom: 6px;
 }
 
 .menu-item:disabled {
@@ -1696,6 +1695,7 @@ kbd {
 
 .node {
   position: absolute;
+  isolation: isolate;
   border: 1px solid transparent;
   background: #ffffff;
   color: var(--ink);
@@ -1717,10 +1717,9 @@ kbd {
   padding: 0 4px;
 }
 
-/* A box keeps its border lines visible, and its label clips itself. A text keeps the room that its size counts in. */
+/* A text keeps the room that its size counts in. */
 .node-text {
   padding: 4px;
-  overflow: hidden;
   background: transparent;
 }
 
@@ -1744,13 +1743,17 @@ kbd {
   align-items: center;
   justify-content: center;
   padding: 0 4px;
-  overflow: hidden;
 }
 
+/*
+ * Nothing clips a label but the label itself, when it hides the lines that do not fit its cell. Labels lie above all
+ * cells of their node, so that the cells beside a large text do not cover it.
+ */
 .node-label {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-height: 100%;
-  overflow: hidden;
   white-space: pre-wrap;
   text-align: center;
   overflow-wrap: anywhere;
@@ -1792,6 +1795,7 @@ kbd {
   position: absolute;
   top: 2px;
   right: 3px;
+  z-index: 1;
   display: flex;
   gap: 2px;
   color: #9ca3af;
@@ -1878,7 +1882,7 @@ kbd {
 
 /* Inline text editor */
 
-/* A box centers its text vertically; a text node grows with its text. */
+/* A box keeps its size while its text is edited, unless one line is higher; a text node grows with its text. */
 .text-editor {
   position: absolute;
   z-index: 5;

@@ -60,6 +60,12 @@ interface TextPiece {
     run: TextRun;
 }
 
+/** Texts of a node as SVG, and the boxes of its labels, which a large text takes past the node's edges. */
+interface NodeText {
+    markup: string;
+    labels: Rect[];
+}
+
 type Attributes = Record<string, string | number | undefined>;
 
 /** Draws the diagram, or returns `null` when it has nothing to draw. */
@@ -67,15 +73,15 @@ export function drawDiagram(diagram: Diagram): DiagramImage | null {
     const nodeMap = buildNodeMap(diagram);
     const nodes = getRenderOrder(diagram);
     const lines = diagram.lines.map((line): DrawnLine => ({ line, ...getLineShape(line, routeLine(line, nodeMap)) }));
-    const bounds = getBounds(nodes, lines);
+    const texts = layOutTexts(nodes);
+    const bounds = getBounds([...nodes, ...texts.flatMap((text) => text.labels)], lines);
 
     if (bounds === null)
         return null;
 
-    const texts = layOutTexts(nodes);
     const content = [
         element('rect', { ...bounds, fill: BACKGROUND }),
-        ...nodes.map((node, index) => drawNode(node, texts[index])),
+        ...nodes.map((node, index) => drawNode(node, texts[index].markup)),
         ...lines.map(drawLine),
     ].join('');
 
@@ -117,7 +123,7 @@ export function toPdfSvg(image: DiagramImage): string {
     return image.toSvg(Math.min(1, MAX_PDF_SIDE / Math.max(image.width, image.height)));
 }
 
-function getBounds(nodes: DiagramNode[], lines: DrawnLine[]): Rect | null {
+function getBounds(boxes: Rect[], lines: DrawnLine[]): Rect | null {
     let left = Infinity;
     let top = Infinity;
     let right = -Infinity;
@@ -130,9 +136,9 @@ function getBounds(nodes: DiagramNode[], lines: DrawnLine[]): Rect | null {
         bottom = Math.max(bottom, point.y);
     };
 
-    for (const node of nodes) {
-        add(node);
-        add({ x: node.x + node.width, y: node.y + node.height });
+    for (const box of boxes) {
+        add(box);
+        add({ x: box.x + box.width, y: box.y + box.height });
     }
 
     for (const { line, points, start, end } of lines) {
@@ -154,7 +160,7 @@ function getBounds(nodes: DiagramNode[], lines: DrawnLine[]): Rect | null {
 }
 
 /** SVG text of each node's labels, laid out by the canvas elements. */
-function layOutTexts(nodes: DiagramNode[]): string[] {
+function layOutTexts(nodes: DiagramNode[]): NodeText[] {
     const host = document.createElement('div');
     host.style.cssText = 'position: fixed; left: 0; top: 0; visibility: hidden; pointer-events: none';
     document.body.append(host);
@@ -176,12 +182,19 @@ function layOutTexts(nodes: DiagramNode[]): string[] {
         const nextClipId = (): string => `clip-${++clipCount}`;
 
         return nodes.map((node, index) => {
-            const labels = host.children[index].querySelectorAll<HTMLElement>('.node-label');
+            const labels = [...host.children[index].querySelectorAll<HTMLElement>('.node-label')];
             const cells = hasGrid(node) ? node.cells : node.cells.slice(0, 1);
-            return cells.map((cell, cellIndex) => {
+            const markup = cells.map((cell, cellIndex) => {
                 const text = { runs: getTextRuns(cell), fontSize: cell.fontSize, metrics: getMetrics(cell.fontSize) };
                 return writeLabel(labels[cellIndex], text, origin, nextClipId);
             }).join('');
+            return {
+                markup,
+                labels: labels.map((label) => {
+                    const { left, top, width, height } = label.getBoundingClientRect();
+                    return { x: left - origin.left, y: top - origin.top, width, height };
+                }),
+            };
         });
     } finally {
         root.unmount();
@@ -203,7 +216,17 @@ function writeLabel(
     origin: DOMRect,
     nextClipId: () => string,
 ): string {
-    const bounds = label.getBoundingClientRect();
+    // Only a label that hides lines clips its text, a little outside its box.
+    const { overflowY, overflowClipMargin } = getComputedStyle(label);
+    const clips = overflowY === 'clip';
+    const clipMargin = clips ? parseFloat(overflowClipMargin) || 0 : 0;
+    const box = label.getBoundingClientRect();
+    const bounds = new DOMRect(
+        box.x - clipMargin,
+        box.y - clipMargin,
+        box.width + clipMargin * 2,
+        box.height + clipMargin * 2,
+    );
     const range = document.createRange();
     const pieces: TextPiece[] = [];
     let isClipped = false;
@@ -224,12 +247,12 @@ function writeLabel(
             const rect = range.getBoundingClientRect();
 
             // A label clips the text that does not fit, which then starts a new piece where it shows again.
-            if (char === '\n' || !overlaps(rect, bounds)) {
+            if (char === '\n' || (clips && !overlaps(rect, bounds))) {
                 piece = null;
                 continue;
             }
 
-            if (char.trim() !== '' && !contains(bounds, rect))
+            if (clips && char.trim() !== '' && !contains(bounds, rect))
                 isClipped = true;
 
             if (piece !== null && Math.abs(rect.top - piece.top) < 1) {

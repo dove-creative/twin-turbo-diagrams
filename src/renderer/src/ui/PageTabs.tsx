@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { joinClassNames } from '../dom';
+import type { Point } from '../model/types';
 import {
     addPage,
     deletePage,
@@ -9,14 +10,14 @@ import {
     switchPage,
     useEditorStore,
 } from '../store/editorStore';
+import { ContextMenu } from './ContextMenu';
 import { IconButton } from './IconButton';
 import { PlusIcon } from './icons';
 import { useBottomPanelLift } from './BottomPanel';
 
 interface PageMenu {
     pageId: string;
-    x: number;
-    y: number;
+    point: Point;
 }
 
 /**
@@ -89,7 +90,7 @@ export function PageTabs() {
                             onContextMenu={(event) => {
                                 event.preventDefault();
                                 switchPage(page.id);
-                                setMenu({ pageId: page.id, x: event.clientX, y: event.clientY });
+                                setMenu({ pageId: page.id, point: { x: event.clientX, y: event.clientY } });
                             }}
                         >
                             {page.name}
@@ -160,64 +161,26 @@ interface PageContextMenuProps {
 }
 
 function PageContextMenu({ menu, onRename, onClose }: PageContextMenuProps) {
-    const ref = useRef<HTMLDivElement>(null);
     const pages = useEditorStore((state) => state.pages);
     const index = pages.findIndex((page) => page.id === menu.pageId);
 
-    useEffect(() => {
-        const handlePointerDown = (event: PointerEvent): void => {
-            if (!ref.current?.contains(event.target as Node))
-                onClose();
-        };
-
-        const handleEscape = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') {
-                event.stopPropagation();
-                onClose();
-            }
-        };
-
-        window.addEventListener('pointerdown', handlePointerDown);
-        window.addEventListener('keydown', handleEscape, true);
-        return () => {
-            window.removeEventListener('pointerdown', handlePointerDown);
-            window.removeEventListener('keydown', handleEscape, true);
-        };
-    }, [onClose]);
-
-    const items = [
-        { label: '이름 바꾸기', isDisabled: false, action: onRename },
-        { label: '복제', isDisabled: false, action: () => duplicatePage(menu.pageId) },
-        { label: '삭제', isDisabled: pages.length < 2, action: () => deletePage(menu.pageId) },
-        null,
-        { label: '왼쪽으로 옮기기', isDisabled: index <= 0, action: () => movePage(menu.pageId, -1) },
-        { label: '오른쪽으로 옮기기', isDisabled: index >= pages.length - 1, action: () => movePage(menu.pageId, 1) },
-    ];
-
     return (
-        <div
-            ref={ref}
-            className="menu page-menu"
-            role="menu"
-            style={{ left: menu.x, bottom: window.innerHeight - menu.y }}
-        >
-            {items.map((item, i) => item === null
-                ? <div key={i} className="menu-separator" />
-                : (
-                    <button
-                        key={item.label}
-                        type="button"
-                        role="menuitem"
-                        className="menu-item"
-                        disabled={item.isDisabled}
-                        onClick={() => {
-                            onClose();
-                            item.action();
-                        }}
-                    >
-                        {item.label}
-                    </button>
-                ))}
-        </div>
+        <ContextMenu
+            point={menu.point}
+            label="페이지"
+            items={[
+                { label: '이름 바꾸기', action: onRename },
+                { label: '복제', action: () => duplicatePage(menu.pageId) },
+                { label: '삭제', isDisabled: pages.length < 2, action: () => deletePage(menu.pageId) },
+                null,
+                { label: '왼쪽으로 옮기기', isDisabled: index <= 0, action: () => movePage(menu.pageId, -1) },
+                {
+                    label: '오른쪽으로 옮기기',
+                    isDisabled: index >= pages.length - 1,
+                    action: () => movePage(menu.pageId, 1),
+                },
+            ]}
+            onClose={onClose}
+        />
     );
 }

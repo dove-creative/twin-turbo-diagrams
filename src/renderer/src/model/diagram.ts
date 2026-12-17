@@ -1,6 +1,7 @@
 import {
     DEFAULT_LINE_COLOR,
     DEFAULT_MARKER_SIZE,
+    DEFAULT_NODE_FONT_SIZES,
     DEFAULT_NODE_SIZES,
     DEFAULT_NODE_TEXTS,
     DEFAULT_TITLE_TEXT,
@@ -62,7 +63,8 @@ export function createTitledBox(position: Point, parentId: string | null): Diagr
         ...createNode('box', position, parentId),
         ...DEFAULT_TITLED_BOX_SIZE,
         rowLines: [TITLE_HEIGHT],
-        cells: [createCell(0, 0, DEFAULT_TITLE_TEXT), createCell(1, 0)],
+        cells: [createCell(0, 0, DEFAULT_TITLE_TEXT), createCell(1, 0)]
+            .map((cell) => ({ ...cell, fontSize: DEFAULT_NODE_FONT_SIZES.box })),
     };
 }
 

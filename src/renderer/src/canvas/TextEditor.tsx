@@ -123,13 +123,16 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
     const isText = node.type === 'text';
     const area = hasGrid(node) ? getCellRect(node, cell) : node;
     const lineHeight = getLineHeight(cell) * zoom;
+    const areaHeight = area.height * zoom;
+    // A line higher than its cell reaches past the cell's edges evenly, as it does outside the editor.
+    const height = isText ? areaHeight : Math.max(areaHeight, lineHeight);
     const style: CSSProperties = {
         left: area.x * zoom + viewport.x,
-        top: area.y * zoom + viewport.y,
+        top: area.y * zoom + viewport.y - (height - areaHeight) / 2,
         width: isText ? undefined : area.width * zoom,
-        height: isText ? undefined : area.height * zoom,
+        height: isText ? undefined : height,
         minWidth: isText ? Math.max(area.width, 48) * zoom : undefined,
-        minHeight: isText ? area.height * zoom : undefined,
+        minHeight: isText ? height : undefined,
         padding: `${(isText ? TEXT_PADDING : 0) * zoom}px ${TEXT_PADDING * zoom}px`,
         fontSize: cell.fontSize * zoom,
         lineHeight: `${lineHeight}px`,

@@ -8,7 +8,7 @@ import { App } from '../src/renderer/src/App';
 import { Canvas } from '../src/renderer/src/canvas/Canvas';
 import { getResizeHandles } from '../src/renderer/src/canvas/canvasGeometry';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
-import { FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
+import { DEFAULT_NODE_FONT_SIZES, FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
 import {
     alignOrigin, buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment,
@@ -32,8 +32,8 @@ import {
 import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
 import { searchBoxes } from '../src/renderer/src/model/boxSearch';
 import {
-    canSeparateGridLines, getBoxMerge, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine, removeGridLines,
-    resizeBox, separateGridLines, splitGridCells, updateCells, type GridAxis, type ResizeMode,
+    canSeparateGridLines, getBoxMerge, insertCellBeside, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine,
+    removeGridLines, resizeBox, separateGridLines, splitGridCells, updateCells, type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
 import { moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
@@ -50,7 +50,7 @@ import {
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
     updateGesture, useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
     pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells, openBoxSearch,
-    closeBoxSearch, setBoxSearchQuery, stepBoxSearch, type Selection,
+    closeBoxSearch, setBoxSearchQuery, startEditing, stepBoxSearch, type Selection,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -2153,7 +2153,9 @@ tests.set('Text colors, vertical alignment and line spacing apply to the selecti
 tests.set('Font sizes save, import from draw.io and scale text', async () => {
     const big = box('a', 0, 0);
     big.cells = [{ ...big.cells[0], text: 'Big', fontSize: 24 }];
-    const saved = serializeDiagram({ nodes: [big, box('b', 0, 100)], lines: [] });
+    const unsized = box('b', 0, 100);
+    unsized.cells = [{ ...unsized.cells[0], fontSize: FONT_SIZE }];
+    const saved = serializeDiagram({ nodes: [big, unsized], lines: [] });
     check(saved.includes('"fontSize": 24') && (saved.match(/"fontSize"/g) ?? []).length === 1, 'only a set size saved');
     const reread = parseDiagram(saved);
     check(reread.nodes[0].cells[0].fontSize === 24 && reread.nodes[1].cells[0].fontSize === FONT_SIZE, 'sizes read');
@@ -2202,6 +2204,232 @@ tests.set('Font sizes save, import from draw.io and scale text', async () => {
     check(sizeOf('Big') === '24' && sizeOf('Small') === '11', `image sizes ${sizeOf('Big')}, ${sizeOf('Small')}`);
 });
 
+tests.set('New boxes start with 12-pixel text, and boxes of saved files keep their size', async () => {
+    const sizes = (node: DiagramNode) => node.cells.map((cell) => cell.fontSize).join();
+    const titled = { ...createTitledBox({ x: 0, y: 100 }, null), id: 't' };
+    check(sizes(box('a', 0, 0)) === '12' && sizes(titled) === '12,12', 'new boxes');
+    check(sizes(createNode('text', { x: 0, y: 0 }, null)) === '14', 'new text');
+
+    // A file that names no size was saved with the size that boxes had before.
+    const file = JSON.parse(serializeDiagram({ nodes: [box('a', 0, 0), titled], lines: [] }));
+    const [plain, card] = file.pages[0].nodes;
+    check(plain.fontSize === 12 && card.cells[1].fontSize === 12, 'new sizes saved');
+    delete plain.fontSize;
+    card.cells.forEach((cell: { fontSize?: number }) => delete cell.fontSize);
+    const old = parseDiagram(JSON.stringify(file));
+    check(sizes(old.nodes[0]) === '14' && sizes(old.nodes[1]) === '14,14', 'sizes of an older file');
+
+    // Cells that come from dividing a box, or from splitting a merged cell, keep its size.
+    const divided = insertGridLine({ nodes: [titled], lines: [] }, 't', 'column', 1);
+    check(sizes(divided.nodes[0]) === '12,12,12', `divided ${sizes(divided.nodes[0])}`);
+    const plainGrid = insertGridLine({ nodes: [box('a', 0, 0)], lines: [] }, 'a', 'column', 1);
+    const grid = insertGridLine(plainGrid, 'a', 'row', 1);
+    const block = { row: 1, column: 0, rowEnd: 2, columnEnd: 2 };
+    const merged = mergeGridCells(grid, 'a', block);
+    check(sizes(merged.nodes[0]) === '12,12,12', `merged ${sizes(merged.nodes[0])}`);
+    const split = splitGridCells(merged, 'a', block);
+    check(sizes(split.nodes[0]) === '12,12,12,12', `split ${sizes(split.nodes[0])}`);
+    const dividedOld = insertGridLine(old, 't', 'column', 1).nodes[1];
+    check(sizes(dividedOld) === '14,14,14', `divided older box ${sizes(dividedOld)}`);
+
+    // A titled box stays a swimlane in draw.io, whatever size its empty body has.
+    for (const diagram of [divided, { nodes: [old.nodes[1]], lines: [] }]) {
+        const model = await roundTrip(diagram);
+        const style = model.querySelector('[id="t"] mxCell')?.getAttribute('style');
+        check(style?.startsWith('swimlane;') === true, String(style));
+    }
+});
+
+tests.set('An added row has no background, and an added column takes that of its neighbor', async () => {
+    const card = { ...createTitledBox({ x: 0, y: 0 }, null), id: 't' };
+    card.cells = [{ ...card.cells[0], fill: '#dae8fc' }, { ...card.cells[1], fill: '#fff2cc', dashed: true }];
+    const diagram: Diagram = { nodes: [card], lines: [] };
+    const fills = (changed: Diagram) => [...changed.nodes[0].cells]
+        .sort((a, b) => a.row - b.row || a.column - b.column)
+        .map((cell) => cell.fill).join();
+
+    const below = insertGridLine(diagram, 't', 'row', 2);
+    check(fills(below) === '#dae8fc,#fff2cc,none', `row below ${fills(below)}`);
+    check(below.nodes[0].cells.find((cell) => cell.row === 2)?.dashed === true, 'border of the neighbor');
+    const above = insertGridLine(diagram, 't', 'row', 0);
+    check(fills(above) === 'none,#dae8fc,#fff2cc', `row above ${fills(above)}`);
+    const beside = insertGridLine(diagram, 't', 'column', 1);
+    check(fills(beside) === '#dae8fc,#fff2cc,#fff2cc', `column ${fills(beside)}`);
+    const both = insertGridLine(beside, 't', 'row', 2);
+    check(fills(both) === '#dae8fc,#fff2cc,#fff2cc,none,none', `row of two columns ${fills(both)}`);
+
+    // A plain box with an added row goes to draw.io and back without gaining a background.
+    const plain = insertGridLine({ nodes: [box('a', 0, 0)], lines: [] }, 'a', 'row', 1);
+    check(fills(plain) === '#ffffff,none', `plain box ${fills(plain)}`);
+    await roundTrip(plain);
+    await roundTrip(both);
+});
+
+tests.set('A cell gets a new cell above, below, left or right of it', async () => {
+    const add = (node: DiagramNode, ref: CellRef, side: LineSide) => {
+        const result = insertCellBeside({ nodes: [node], lines: [] }, node.id, ref, side)!;
+        const [changed] = result.diagram.nodes;
+        return { node: changed, cell: `${result.cell.row},${result.cell.column}`, cells: formatCells(changed) };
+    };
+    const first = { row: 0, column: 0 };
+    const axis = box('a', 0, 0);
+    axis.cells = [{ ...axis.cells[0], text: 'Axis' }];
+    const expected: Record<LineSide, [string, string]> = {
+        top: ['0,0,1,1: 1,0,1,1:Axis', '0,0'],
+        bottom: ['0,0,1,1:Axis 1,0,1,1:', '1,0'],
+        left: ['0,0,1,1: 0,1,1,1:Axis', '0,0'],
+        right: ['0,0,1,1:Axis 0,1,1,1:', '0,1'],
+    };
+
+    for (const side of LINE_SIDES) {
+        const { node, cell, cells } = add(axis, first, side);
+        check(cells === expected[side][0] && cell === expected[side][1], `${side} of a plain box: ${cells} / ${cell}`);
+        check(node.width === 120 && node.height === 40, `${side} keeps the outline`);
+    }
+
+    // The title keeps its height under a new row, and shares its row only when the cell is added beside it.
+    const titled = { ...createTitledBox({ x: 0, y: 0 }, null), id: 't' };
+    const above = add(titled, first, 'top');
+    check(above.node.rowLines.join() === '45,75' && above.node.height === 120, `above ${above.node.rowLines}`);
+    check(add(titled, { row: 1, column: 0 }, 'right').cells === '0,0,1,2:제목 1,0,1,1: 1,1,1,1:', 'beside the body');
+    const beside = add(titled, first, 'right');
+    check(beside.cells === '0,0,1,1:제목 0,1,1,1: 1,0,1,1: 1,1,1,1:', `beside the title ${beside.cells}`);
+    const twoColumns = insertGridLine({ nodes: [titled], lines: [] }, 't', 'column', 1).nodes[0];
+    const third = add(twoColumns, first, 'left');
+    check(third.cells === '0,0,1,1: 0,1,1,2:제목 1,0,1,1: 1,1,1,1: 1,2,1,1:', `beside a merged title ${third.cells}`);
+
+    // In the middle of a grid, the whole row or column joins, and a merged cell across it grows.
+    const middle = add(grid('g', 0, 0, 2, 2), { row: 0, column: 1 }, 'left');
+    const columnCount = getColumnCount(middle.node);
+    check(columnCount === 3 && middle.node.cells.length === 6 && middle.cell === '0,1', 'middle column');
+    check(insertCellBeside({ nodes: [axis], lines: [] }, 'a', { row: 3, column: 0 }, 'top') === null, 'no such cell');
+});
+
+tests.set('A right click on a cell opens a menu that adds cells around it', async () => {
+    const titled = { ...createTitledBox({ x: 100, y: 200 }, null), id: 't' };
+    const axis = box('a', 100, 100);
+    const label = { ...createNode('text', { x: 400, y: 100 }, null), id: 'x' };
+    loadDocument(toDocument({ nodes: [axis, titled, label], lines: [] }), null);
+    setViewport({ x: 0, y: 0, zoom: 1 });
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; top: 0; left: 0; width: 700px; height: 500px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(Canvas));
+    await settle();
+
+    const get = useEditorStore.getState;
+    const menu = () => container.querySelector('.context-menu');
+    const rightClick = async (x: number, y: number) => {
+        const init = { bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y };
+        const canvas = container.querySelector('.canvas')!;
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { ...init, pointerId: 3 }));
+        canvas.dispatchEvent(new PointerEvent('pointerup', { ...init, pointerId: 3 }));
+        canvas.dispatchEvent(new MouseEvent('contextmenu', init));
+        await settle();
+    };
+    const choose = async (text: string) => {
+        [...menu()!.querySelectorAll('button')].find((button) => button.textContent === text)!.click();
+        await settle();
+    };
+    const node = (id: string) => get().diagram.nodes.find((item) => item.id === id)!;
+
+    try {
+        await rightClick(160, 120);
+        const labels = [...menu()?.querySelectorAll('button') ?? []].map((button) => button.textContent).join();
+        check(labels === '위에 칸 추가,아래에 칸 추가,왼쪽에 칸 추가,오른쪽에 칸 추가', 'commands ' + labels);
+        check(get().selection.nodeIds.join() === 'a' && get().selection.cells === undefined, 'selects the box');
+        await choose('오른쪽에 칸 추가');
+        check(formatCells(node('a')) === '0,0,1,1: 0,1,1,1:' && menu() === null, 'added ' + formatCells(node('a')));
+        check(JSON.stringify(get().selection.cells?.anchor) === '{"row":0,"column":1}', 'selects the new cell');
+        undo();
+        check(node('a').cells.length === 1, 'one step to undo');
+
+        // In a box with several cells, the cell under the pointer is selected and gets the new cell.
+        await rightClick(150, 215);
+        check(JSON.stringify(get().selection.cells?.anchor) === '{"row":0,"column":0}', 'selects the title cell');
+        await choose('위에 칸 추가');
+        check(formatCells(node('t')) === '0,0,1,1: 1,0,1,1:제목 2,0,1,1:', 'above the title ' + formatCells(node('t')));
+
+        // Esc and a press elsewhere close the menu, and a text or an empty place opens none.
+        await rightClick(160, 120);
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await settle();
+        check(menu() === null, 'closed by Esc');
+        await rightClick(160, 120);
+        await rightClick(410, 110);
+        check(menu() === null, 'none on a text');
+        await rightClick(600, 400);
+        check(menu() === null, 'none on an empty place');
+
+        // Near the corner of the window, the menu opens up and to the left.
+        setViewport({ x: window.innerWidth - 110, y: window.innerHeight - 110, zoom: 1 });
+        container.style.width = '100vw';
+        container.style.height = '100vh';
+        await settle();
+        await rightClick(window.innerWidth - 5, window.innerHeight - 5);
+        const rect = menu()!.getBoundingClientRect();
+        const isInside = rect.right <= window.innerWidth && rect.bottom <= window.innerHeight && rect.top > 0;
+        check(isInside, 'inside the window');
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('Large text shows whole lines, past the edges of a low text or cell', async () => {
+    // Text of draw.io that is lower than its line, as its own height came from the file.
+    const note = { ...createNode('text', { x: 0, y: 0 }, null), id: 'n', width: 180, height: 30 };
+    note.cells = [{ ...note.cells[0], text: 'Navigation', fontSize: 28, bold: true }];
+    const wrapped = { ...note, id: 'w', y: 100, cells: [{ ...note.cells[0], text: 'Navigation\nSystem\ngroup' }] };
+    const low = { ...box('b', 300, 0), width: 200, height: 20 };
+    low.cells = [{ ...low.cells[0], text: 'Pages', fontSize: 28 }];
+    const hiding = { ...low, id: 'h', y: 100, cells: [{ ...low.cells[0], text: 'Pages\nhidden' }] };
+    const card = { ...createTitledBox({ x: 600, y: 0 }, null), id: 'c' };
+    card.cells = [{ ...card.cells[0], text: 'Paging', fontSize: 32 }, card.cells[1]];
+    const nodes = [note, wrapped, low, hiding, card];
+    const image = drawDiagram({ nodes, lines: [] })!;
+    const svg = readSvg(image.toSvg());
+    const texts = [...svg.querySelectorAll('text')];
+    const shown = texts.filter((text) => text.closest('g') === null).map((text) => text.textContent).join();
+    check(shown === 'Navigation,Navigation,System,group,Pages,Paging', 'whole lines ' + shown);
+
+    // The only clip hides the second line of a box and leaves the room below the first line for its letters.
+    const clipped = svg.querySelector('g[clip-path]')!;
+    check(svg.querySelectorAll('g[clip-path]').length === 1 && clipped.textContent!.startsWith('Pages'), 'one clip');
+    const clip = svg.querySelector('clipPath rect')!;
+    const [top, height] = ['y', 'height'].map((name) => Number(clip.getAttribute(name)));
+    check(Math.abs(top - 91.5) < 0.6 && Math.abs(height - 37) < 0.6, `clip ${top} ${height}`);
+
+    // The line lies around the middle of its text or cell, and the image has room for lines past the edges.
+    const baseline = Number(texts[0].getAttribute('y'));
+    check(baseline > 22 && baseline < 29, 'baseline ' + baseline);
+    const [, imageTop] = svg.documentElement.getAttribute('viewBox')!.split(' ').map(Number);
+    check(imageTop === -26 || imageTop === -25 || imageTop === -24, 'image top ' + imageTop);
+
+    // While it is edited, a box is as high as the line.
+    loadDocument(toDocument({ nodes, lines: [] }), null);
+    setViewport({ x: 0, y: 0, zoom: 1 });
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; top: 0; left: 0; width: 900px; height: 500px';
+    document.body.append(container);
+    const root = createRoot(container);
+    root.render(createElement(Canvas));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    try {
+        startEditing('b');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const rect = container.querySelector('.text-editor')!.getBoundingClientRect();
+        check(rect.height === 40 && rect.top === -10, `editor ${rect.top} ${rect.height}`);
+    } finally {
+        root.unmount();
+        container.remove();
+        useEditorStore.setState({ editingNodeId: null, editingCell: null });
+    }
+});
+
 tests.set('Font sizes apply to the selection and step through the listed sizes', async () => {
     check(getNextFontSize(13, 1) === 14 && getNextFontSize(13, -1) === 12, 'unlisted size');
     check(getNextFontSize(72, 1) === 72 && getNextFontSize(8, -1) === 8 && getNextFontSize(100, -1) === 72, 'ends');
@@ -2216,7 +2444,7 @@ tests.set('Font sizes apply to the selection and step through the listed sizes',
 
     selectCells('g', { row: 0, column: 1 });
     setFontSize(20);
-    check(sizes('g') === '14,20', sizes('g'));
+    check(sizes('g') === '12,20', sizes('g'));
 
     // Mixed sizes grow from the largest and shrink from the smallest.
     setSelection({ nodeIds: ['g'], lineIds: [] });
@@ -2252,7 +2480,7 @@ function imageDiagram(): Diagram {
     const note = { ...createNode('text', { x: 0, y: 200 }, null), id: 't', width: 120, height: 48 };
     note.cells = [{ ...note.cells[0], text: 'left\nlines', dashed: true }];
     const full = box('c', 0, 300);
-    full.cells = [{ ...full.cells[0], text: '1\n2\n3\n4\n5' }];
+    full.cells = [{ ...full.cells[0], text: '1\n2\n3\n4\n5', fontSize: 14 }];
     const short = { ...box('d', 300, 300), height: 16 };
     short.cells = [{ ...short.cells[0], text: 'Tall' }];
     const line = { ...link('l', 'a', 'right', 'b', 'left'), dashed: true };
@@ -2265,9 +2493,10 @@ function readSvg(svg: string): Document {
     return image;
 }
 
+/** Width of text in a new box. */
 function textWidth(text: string, bold = false): number {
     const context = document.createElement('canvas').getContext('2d')!;
-    context.font = `${bold ? 700 : 400} ${FONT_SIZE}px ${FONT_FAMILY}`;
+    context.font = `${bold ? 700 : 400} ${DEFAULT_NODE_FONT_SIZES.box}px ${FONT_FAMILY}`;
     return context.measureText(text).width;
 }
 
@@ -2310,11 +2539,9 @@ tests.set('Images draw boxes, cells, wrapped text and lines as SVG', async () =>
 
     // Five lines in a box of 40 pixels: the two lines that fit share its height, and the rest stay hidden.
     check(find('1') && find('2') && !find('3') && !find('5'), 'whole lines of overflowing text');
-    // A box lower than a line clips its text.
-    const clipped = svg.querySelector('g[clip-path]')!;
-    const shown = Array.from(clipped?.querySelectorAll('text') ?? [], (element) => element.textContent).join();
-    check(shown === 'Tall', `overflowing text clips: ${shown}`);
-    check(svg.querySelector(`clipPath${clipped.getAttribute('clip-path')!.slice(4, -1)}`), 'clip path');
+    // A box lower than a line shows the whole line.
+    const tall = find('Tall');
+    check(y(tall) > 308 && y(tall) < 316 && !svg.querySelector('g[clip-path]'), `whole line at ${y(tall)}`);
 
     check(svg.querySelectorAll('polyline[stroke-dasharray="6 4"]').length === 1, 'dashed line');
     check(svg.querySelectorAll('path[fill="none"][transform]').length === 1, 'open arrow');
@@ -3422,19 +3649,20 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 40, `focused search over ${allRows} rows`);
+        check(document.activeElement === input && allRows === 41, `focused search over ${allRows} rows`);
         check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기,'
             + '파일 경로 복사 (아무것도 고르지 않았을 때)', 'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
         check((await search('shift 휠')).join() === '가로로 화면 이동', 'by every word');
         check((await search('파일과 화면 격자')).join() === '격자 보이기·숨기기 (맞춤은 유지)', 'by group');
+        check((await search('상자 추가 b')).join() === '상자 추가', 'the second key of a box');
         check((await search('아래 패널')).join() === '도형 패널, 속성 패널, 아래 패널 보이기·숨기기', 'panels');
         await search('없는 기능');
         check(container.querySelector('.empty-state')?.textContent === '‘없는 기능’에 맞는 단축키가 없습니다.', 'none');
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await settle();
         const rows = container.querySelectorAll('.shortcut-table tr').length;
-        check(input.value === '' && rows === 40 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+        check(input.value === '' && rows === 41 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
     } finally {
         root.unmount();
         container.remove();

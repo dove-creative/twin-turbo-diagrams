@@ -107,10 +107,12 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
         const link = node.link;
         const isUrl = /^(https?:|mailto:|obsidian:)/i.test(link);
         const isGrid = isCellGrid(node);
+        const bodyFontSize = isSwimlane(node) ? node.cells[1].fontSize : FONT_SIZE;
         const data = append(root, 'UserObject', {
             id: node.id,
             label: isGrid ? '' : getLabel(node.cells[0]),
             ttdLineSpacing: isGrid ? undefined : getLineSpacing(node.cells[0]),
+            ttdBodyFontSize: bodyFontSize === FONT_SIZE ? undefined : bodyFontSize,
             ttdSummary: node.summary || undefined,
             ttdDetail: node.detail || undefined,
             link: isUrl ? link : undefined,
@@ -196,7 +198,8 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
 
 /**
  * A box with a title row above one body row of plain cells looks like a draw.io swimlane, and draw.io users expect
- * one. Its body cells share one background and have no text, and all of its cells share one border style.
+ * one. Its body cells share one background and text size and have no text, and all of its cells share one border
+ * style. A swimlane has no text size for its body, so an exported copy keeps it aside.
  */
 function isSwimlane(node: DiagramNode): boolean {
     if (node.rowLines.length !== 1 || node.rowLines[0] !== TITLE_HEIGHT)
@@ -205,14 +208,15 @@ function isSwimlane(node: DiagramNode): boolean {
     const [title, ...body] = node.cells;
     return title.row === 0 && title.columnSpan === getColumnCount(node)
         && body.every((cell) => cell.row === 1 && cell.rowSpan === 1 && cell.columnSpan === 1 && cell.text === ''
-            && hasDefaultText(cell) && cell.fill === body[0].fill && cell.dashed === title.dashed);
+            && hasDefaultText(cell) && cell.fontSize === body[0].fontSize && cell.fill === body[0].fill
+            && cell.dashed === title.dashed);
 }
 
-/** Whether a cell's text settings are all defaults, so that an empty cell has nothing to keep. */
+/** Whether a cell's text settings besides the size are all defaults, so that an empty cell has only that to keep. */
 function hasDefaultText(cell: GridCell): boolean {
     return TEXT_STYLE_NAMES.every((name) => !cell[name]) && cell.color === DEFAULT_TEXT_COLOR
         && cell.align === DEFAULT_TEXT_ALIGNS.box && cell.verticalAlign === DEFAULT_VERTICAL_ALIGN
-        && cell.fontSize === FONT_SIZE && cell.lineSpacing === DEFAULT_LINE_SPACING;
+        && cell.lineSpacing === DEFAULT_LINE_SPACING;
 }
 
 /** A box with several cells that is not a swimlane, which draw.io gets as one rectangle per cell. */

@@ -49,6 +49,7 @@ import {
 import {
     canSeparateGridLines,
     getBoxMerge,
+    insertCellBeside,
     insertGridLine,
     mergeBoxes,
     mergeGridCells,
@@ -65,6 +66,7 @@ import { describeSelection } from '../model/selectionReference';
 import { measureTextNode } from '../model/textMeasure';
 import type {
     LineEnd,
+    LineSide,
     LineStyle,
     CellRef,
     Diagram,
@@ -1169,6 +1171,17 @@ export function previewNodeFill(nodeIds: string[], fill: string, range?: CellRan
 export function addGridLine(nodeId: string, axis: GridAxis, index: number): void {
     commitDiagram(insertGridLine(getState().diagram, nodeId, axis, index));
     setState({ selection: { nodeIds: [nodeId], lineIds: [] } });
+}
+
+/** Adds a cell on one side of a cell, with the rest of its row or column, and selects it. */
+export function addCellBeside(nodeId: string, cell: CellRef, side: LineSide): void {
+    const result = insertCellBeside(getState().diagram, nodeId, cell, side);
+
+    if (result === null)
+        return;
+
+    commitDiagram(result.diagram);
+    selectCells(nodeId, result.cell);
 }
 
 /** Removes the columns or rows of the selected cells. */

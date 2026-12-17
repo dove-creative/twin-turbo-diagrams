@@ -28,12 +28,23 @@ function toCssColor(fill: string): string {
 }
 
 /**
+ * How far letters such as g reach below a line as high as their font size, as a share of that size. The highest
+ * letters, which are Hangul, start just below the top of such a line.
+ */
+const DESCENDER_OVERHANG = 0.16;
+
+/**
  * Lines of text that would overflow their cell come closer together, down to the font size, so that as much of the
  * text as possible stays in view. When they still do not fit, the lines that fit share the cell's height and the rest
- * stay hidden, so that no line shows in part. The file keeps the line spacing that the user chose.
+ * stay hidden, so that no line shows in part. A line too high for the whole cell shows past its edges instead, and so
+ * do the lines of a text, which has no outline to stay in. The file keeps the line spacing that the user chose.
  */
-function fitLineHeight(label: HTMLElement, lineHeight: number, fontSize: number): void {
-    label.style.lineHeight = `${lineHeight}px`;
+function fitLines(label: HTMLElement, lineHeight: number, fontSize: number, showsAllLines: boolean): void {
+    const { style: labelStyle } = label;
+    labelStyle.lineHeight = `${lineHeight}px`;
+    labelStyle.maxHeight = '';
+    labelStyle.overflow = '';
+    labelStyle.overflowClipMargin = '';
     const container = label.parentElement;
 
     if (container === null)
@@ -46,15 +57,36 @@ function fitLineHeight(label: HTMLElement, lineHeight: number, fontSize: number)
     if (lineCount === 0 || lineCount * lineHeight <= available + 0.5)
         return;
 
-    const shownCount = Math.max(1, Math.min(lineCount, Math.floor((available + 0.5) / fontSize)));
-    label.style.lineHeight = `${Math.max(fontSize, available / shownCount)}px`;
+    const shownCount = showsAllLines
+        ? lineCount
+        : Math.max(1, Math.min(lineCount, Math.floor((available + 0.5) / fontSize)));
+    const hidesLines = shownCount < lineCount;
+    const leastHeight = hidesLines && shownCount === 1 ? fontSize * (1 + DESCENDER_OVERHANG) : fontSize;
+    const fittedHeight = Math.max(leastHeight, available / shownCount);
+    labelStyle.lineHeight = `${fittedHeight}px`;
+    labelStyle.maxHeight = `${fittedHeight * shownCount}px`;
+
+    // The clip that hides the other lines leaves the ends of letters below the last line in view, but no part of the
+    // next line.
+    if (hidesLines) {
+        const spread = (fittedHeight - fontSize) / 2;
+        labelStyle.overflow = 'clip';
+        labelStyle.overflowClipMargin = `${Math.max(0, Math.min(DESCENDER_OVERHANG * fontSize - spread, spread))}px`;
+    }
 }
 
-function CellLabel({ cell, isEditing }: { cell: GridCell; isEditing: boolean }) {
+interface CellLabelProps {
+    cell: GridCell;
+    isEditing: boolean;
+    /** Whether lines that do not fit show past the edges instead of staying hidden. */
+    showsAllLines: boolean;
+}
+
+function CellLabel({ cell, isEditing, showsAllLines }: CellLabelProps) {
     const labelRef = useRef<HTMLSpanElement>(null);
 
     // Every change of the text or of the cell's size may change how the lines fit.
-    useLayoutEffect(() => fitLineHeight(labelRef.current!, getLineHeight(cell), cell.fontSize));
+    useLayoutEffect(() => fitLines(labelRef.current!, getLineHeight(cell), cell.fontSize, showsAllLines));
 
     return (
         <span
@@ -161,10 +193,16 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
             {isGrid
                 ? node.cells.map((cell) => (
                     <div key={`${cell.row}-${cell.column}`} className="node-cell" style={getCellStyle(node, cell)}>
-                        <CellLabel cell={cell} isEditing={isEditing(cell)} />
+                        <CellLabel cell={cell} isEditing={isEditing(cell)} showsAllLines={false} />
                     </div>
                 ))
-                : <CellLabel cell={node.cells[0]} isEditing={isEditing(node.cells[0])} />}
+                : (
+                    <CellLabel
+                        cell={node.cells[0]}
+                        isEditing={isEditing(node.cells[0])}
+                        showsAllLines={node.type === 'text'}
+                    />
+                )}
             {node.type === 'box' && <NodeBorder node={node} />}
             {(hasMemo || node.link !== '') && (
                 <span className="node-badges">

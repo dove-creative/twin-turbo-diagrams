@@ -1,4 +1,4 @@
-import { DEFAULT_LINE_COLOR, TITLE_HEIGHT } from '../constants';
+import { DEFAULT_LINE_COLOR, FONT_SIZE, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
 import {
@@ -508,7 +508,7 @@ function splitSwimlaneBody(node: DiagramNode, offsets: number[]): void {
     node.columnLines = columnLines;
     node.cells = [
         { ...title, columnSpan: columnLines.length + 1 },
-        ...[body, ...columnLines].map((_, column) => createCell(1, column, '', body.fill, body.dashed)),
+        ...[body, ...columnLines].map((_, column) => ({ ...body, column })),
     ];
 }
 
@@ -559,6 +559,8 @@ function readNode(
     const dashed = style.dashed === '1';
     const label: GridCell = { ...createCell(0, 0, '', title, dashed), ...readLabel(item, report) };
     const hasBody = type === 'titled-box' && height > TITLE_HEIGHT;
+    const bodySize = Number(data.getAttribute('ttdBodyFontSize'));
+    const bodyFontSize = Number.isFinite(bodySize) && bodySize > 0 ? bodySize : FONT_SIZE;
     // The editor's font can be wider than draw.io's, so a text grows until it breaks none of its words.
     const fittedWidth = type === 'text' ? Math.max(width, measureWidestWord(label)) : width;
 
@@ -569,7 +571,7 @@ function readNode(
         id, type: type === 'text' ? 'text' : 'box', parentId, ...position, width: fittedWidth, height,
         columnLines: [],
         rowLines: hasBody ? [TITLE_HEIGHT] : [],
-        cells: hasBody ? [label, createCell(1, 0, '', fill, dashed)] : [label],
+        cells: hasBody ? [label, { ...createCell(1, 0, '', fill, dashed), fontSize: bodyFontSize }] : [label],
         // A tooltip written in draw.io is a short note, as a summary is.
         summary: data.getAttribute('ttdSummary') ?? data.getAttribute('tooltip') ?? '',
         detail: data.getAttribute('ttdDetail') ?? '',

@@ -1,4 +1,4 @@
-import { DEFAULT_NODE_FILLS, FONT_SIZE, TITLE_HEIGHT } from './constants';
+import { DEFAULT_NODE_FILLS, DEFAULT_NODE_FONT_SIZES, FONT_SIZE, TITLE_HEIGHT } from './constants';
 import { getCenter } from './geometry';
 import {
     DEFAULT_LINE_SPACING,
@@ -54,9 +54,13 @@ export function createCell(
     };
 }
 
-/** The only cell of a node without a grid. */
+/** The only cell of a new node without a grid. */
 export function createSingleCell(type: NodeType, text: string): GridCell[] {
-    return [{ ...createCell(0, 0, text, DEFAULT_NODE_FILLS[type]), align: DEFAULT_TEXT_ALIGNS[type] }];
+    return [{
+        ...createCell(0, 0, text, DEFAULT_NODE_FILLS[type]),
+        align: DEFAULT_TEXT_ALIGNS[type],
+        fontSize: DEFAULT_NODE_FONT_SIZES[type],
+    }];
 }
 
 /** What decides the grid of a node. */

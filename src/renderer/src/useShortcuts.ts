@@ -273,6 +273,10 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
         case 'KeyL':
             setTool('line');
             return true;
+        // Adds a box as the 1 key does.
+        case 'KeyB':
+            insertPaletteItem('box', getPointerOrViewportCenter());
+            return true;
         case 'KeyT':
             addTextAtPointer();
             return true;

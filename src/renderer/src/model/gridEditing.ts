@@ -1,4 +1,4 @@
-import { MIN_CELL_SIZE, MIN_NODE_SIZE } from './constants';
+import { MIN_CELL_SIZE, MIN_NODE_SIZE, TRANSPARENT_FILL } from './constants';
 import { CONTAINER_MARGIN, growContainers, settleIntoContainers } from './containment';
 import { buildNodeMap, createId, moveItems, removeItems, updateNode } from './diagram';
 import { getCenter } from './geometry';
@@ -7,6 +7,7 @@ import {
     compareCells,
     countNameRows,
     createCell,
+    findCellIndex,
     getCellIndexAt,
     getCellIndexAtPosition,
     getCellIndexesInRange,
@@ -20,7 +21,17 @@ import {
 import { findAttachCell, getCellSides, getSideMiddle, resolveEndCell } from './lineCells';
 import { joinTextLines, TEXT_STYLE_NAMES, withTextRuns, type TextStyleName } from './richText';
 import { SIDE_DIRECTIONS } from './routing';
-import type { Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, LineSide, Point, Rect } from './types';
+import type {
+    CellRef,
+    Diagram,
+    DiagramLine,
+    DiagramNode,
+    GridCell,
+    LineEnd,
+    LineSide,
+    Point,
+    Rect,
+} from './types';
 
 // Changes to the grid of a box. Each change also keeps the children in their cells, moving them with their cells, and
 // the line ends on its cells. Rows are handled as the columns of the transposed box, so every change is written once
@@ -174,30 +185,41 @@ function shareSpace(sizes: number[], space: number): number[] {
  * the box rather than growing it. The new column takes an equal share of the width and the other columns shrink in
  * proportion, so a box of equal columns stays one of equal columns. Name rows keep their heights, and only the rows
  * below them share the height. A cell that spans across the insertion point grows with it. At either end, a cell
- * merged across every column keeps spanning every column, and so does a title row above the other rows.
+ * merged across every column keeps spanning every column, and so does a title row above the other rows. The cell
+ * `beside`, if given, never grows, so that it gets a new cell next to it.
  */
-export function insertGridLine(diagram: Diagram, nodeId: string, axis: GridAxis, index: number): Diagram {
+export function insertGridLine(
+    diagram: Diagram,
+    nodeId: string,
+    axis: GridAxis,
+    index: number,
+    beside?: CellRef,
+): Diagram {
     return editGrid(diagram, nodeId, axis, (node, childCells, childCenters) => {
         const count = getColumnCount(node);
         const edges = getRelativeEdges(node);
+        const sizes = edges.slice(1).map((edge, column) => edge - edges[column]);
         const nameRows = axis === 'row' ? countNameRows(transposeNode(node), childCells) : 0;
-        const fixed = Math.min(nameRows, index);
-        const sizes = edges.slice(fixed + 1).map((edge, offset) => edge - edges[fixed + offset]);
-        const shares = shareSpace(sizes, node.width - edges[fixed]);
+        const shares = shareSpace(sizes.slice(nameRows), node.width - edges[nameRows]);
 
         // The new column's share goes to its place among the others.
-        shares.splice(index - fixed, 0, shares.pop()!);
-        const nextEdges = edges.slice(0, fixed + 1);
+        const added = shares.pop()!;
+        const nextSizes = [...sizes.slice(0, nameRows), ...shares];
+        nextSizes.splice(index, 0, added);
+        const nextEdges = [0];
 
-        for (const share of shares)
-            nextEdges.push(nextEdges[nextEdges.length - 1] + share);
+        for (const size of nextSizes)
+            nextEdges.push(nextEdges[nextEdges.length - 1] + size);
 
         const isEnd = index === 0 || index === count;
         const hasRows = node.rowLines.length > 0;
+        const besideIndex = beside === undefined
+            ? -1
+            : findCellIndex(node, axis === 'row' ? { row: beside.column, column: beside.row } : beside);
 
         // The title is the first row's only cell. Rows are columns of the transposed box, so they have no title.
         const keepsFullWidth = (cell: GridCell): boolean => isEnd && cell.column === 0 && cell.columnSpan === count
-            && (count > 1 || (axis === 'column' && cell.row === 0 && hasRows));
+            && (count > 1 || (axis === 'column' && cell.row === 0 && hasRows)) && cell !== node.cells[besideIndex];
         const cells: GridCell[] = node.cells.map((cell) => {
             if (keepsFullWidth(cell))
                 return { ...cell, columnSpan: cell.columnSpan + 1 };
@@ -214,13 +236,18 @@ export function insertGridLine(diagram: Diagram, nodeId: string, axis: GridAxis,
             cells,
         };
 
-        // New cells take the background of their neighbor in the same row.
+        // New cells take the border and the text size of their neighbor in the same row. Those of a new column take its
+        // background too, and those of a new row, which is a column of the transposed box, have none.
         for (let row = 0; row < node.rowLines.length + 1; row++) {
             if (getCellIndexAtPosition(divided, row, index) >= 0)
                 continue;
 
             const neighbor = node.cells[getCellIndexAtPosition(node, row, Math.min(index, count - 1))];
-            divided.cells.push(createCell(row, index, '', neighbor.fill, neighbor.dashed));
+            const fill = axis === 'row' ? TRANSPARENT_FILL : neighbor.fill;
+            divided.cells.push({
+                ...createCell(row, index, '', fill, neighbor.dashed),
+                fontSize: neighbor.fontSize,
+            });
         }
 
         // Children move with the left side of their cells, and settle again into cells that became narrower. A box
@@ -231,11 +258,38 @@ export function insertGridLine(diagram: Diagram, nodeId: string, axis: GridAxis,
 
             const column = node.cells[cellIndex].column;
             const nextColumn = column >= index ? column + 1 : column;
-            return { cell: cellIndex, shift: nextEdges[nextColumn] - edges[column], settles: column >= fixed };
+            return { cell: cellIndex, shift: nextEdges[nextColumn] - edges[column], settles: column >= nameRows };
         });
 
         return { node: divided, plans };
     });
+}
+
+/**
+ * Adds a cell on one side of a cell, with the row or column that it stands in: a row above or below the cell, or a
+ * column on its left or right. `null` means that the box has no such cell.
+ */
+export function insertCellBeside(
+    diagram: Diagram,
+    nodeId: string,
+    ref: CellRef,
+    side: LineSide,
+): { diagram: Diagram; cell: CellRef } | null {
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+    const cell = node?.type === 'box' ? node.cells[findCellIndex(node, ref)] : undefined;
+
+    if (cell === undefined)
+        return null;
+
+    const { row, column } = cell;
+
+    if (side === 'top' || side === 'bottom') {
+        const index = side === 'top' ? row : row + cell.rowSpan;
+        return { diagram: insertGridLine(diagram, nodeId, 'row', index, ref), cell: { row: index, column } };
+    }
+
+    const index = side === 'left' ? column : column + cell.columnSpan;
+    return { diagram: insertGridLine(diagram, nodeId, 'column', index, ref), cell: { row, column: index } };
 }
 
 /**
@@ -359,7 +413,7 @@ export function splitGridCells(diagram: Diagram, nodeId: string, range: CellRang
                     const isAnchor = row === cell.row && column === cell.column;
                     cells.push(isAnchor
                         ? { ...cell, rowSpan: 1, columnSpan: 1 }
-                        : createCell(row, column, '', cell.fill, cell.dashed));
+                        : { ...createCell(row, column, '', cell.fill, cell.dashed), fontSize: cell.fontSize });
                 }
             }
         }

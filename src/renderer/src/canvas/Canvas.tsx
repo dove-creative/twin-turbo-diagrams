@@ -43,6 +43,7 @@ import { moveSegment, routeLine } from '../model/routing';
 import type { CellRef, Diagram, DiagramNode, LineEnd, LineSide, Point, Rect } from '../model/types';
 import { isTypingTarget } from '../dom';
 import {
+    addCellBeside,
     beginGesture,
     cancelGesture,
     cancelLinkPick,
@@ -72,6 +73,7 @@ import {
     type Selection,
     type Viewport,
 } from '../store/editorStore';
+import { ContextMenu } from '../ui/ContextMenu';
 import {
     CONNECTION_HANDLE_OFFSET,
     getAnchorPoints,
@@ -213,6 +215,20 @@ function toLineEnd({ node, cell, side }: Attachment, point: Point): LineEnd {
     return { nodeId: node.id, x: point.x, y: point.y, cell, ...(side === null ? {} : { side }) };
 }
 
+/** Cell whose menu is open, and where the pointer opened it in the window. */
+interface CellMenu {
+    nodeId: string;
+    cell: CellRef;
+    point: Point;
+}
+
+const CELL_MENU_ITEMS: { label: string; side: LineSide }[] = [
+    { label: '위에 칸 추가', side: 'top' },
+    { label: '아래에 칸 추가', side: 'bottom' },
+    { label: '왼쪽에 칸 추가', side: 'left' },
+    { label: '오른쪽에 칸 추가', side: 'right' },
+];
+
 type HandleHit =
     | { kind: 'resize'; node: DiagramNode; handle: ResizeHandle }
     | { kind: 'grid-line'; node: DiagramNode; axis: GridAxis; index: number }
@@ -234,6 +250,7 @@ export function Canvas() {
     const [hoveredAnchor, setHoveredAnchor] = useState<AnchorRef | null>(null);
     const [overlay, setOverlay] = useState<OverlayState>(EMPTY_OVERLAY);
     const [isGestureActive, setIsGestureActive] = useState(false);
+    const [cellMenu, setCellMenu] = useState<CellMenu | null>(null);
 
     const diagram = useEditorStore((state) => state.diagram);
     const viewport = useEditorStore((state) => state.viewport);
@@ -1050,6 +1067,35 @@ export function Canvas() {
         startEditing(node.id, { row: cell.row, column: cell.column });
     };
 
+    const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+        event.preventDefault();
+
+        if ((event.target as HTMLElement).closest('.text-editor'))
+            return;
+
+        const state = useEditorStore.getState();
+
+        if (state.tool !== 'select' || state.linkPickSourceId !== null || gestureRef.current !== null)
+            return;
+
+        const world = toWorld(event.clientX, event.clientY);
+        const node = findTopmostNodeAt(state.diagram, world);
+
+        if (node === null || node.type !== 'box')
+            return;
+
+        // The selection shows the cell that the menu adds cells beside.
+        const { row, column } = node.cells[getCellIndexAt(node, world)];
+        const cell = { row, column };
+
+        if (hasGrid(node))
+            selectCells(node.id, cell);
+        else
+            setSelection({ nodeIds: [node.id], lineIds: [] });
+
+        setCellMenu({ nodeId: node.id, cell, point: { x: event.clientX, y: event.clientY } });
+    };
+
     const handleDragOver = (event: DragEvent<HTMLDivElement>): void => {
         if (!event.dataTransfer.types.includes(NODE_DRAG_TYPE))
             return;
@@ -1154,63 +1200,81 @@ export function Canvas() {
     }, []);
 
     return (
-        <div
-            ref={containerRef}
-            className="canvas"
-            style={isGridVisible ? getGridStyle(viewport) : undefined}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finishGesture}
-            onPointerCancel={finishGesture}
-            onPointerLeave={() => {
-                setCanvasPointer(null);
-
-                if (gestureRef.current === null && hoveredNodeIdRef.current !== null) {
-                    hoveredNodeIdRef.current = null;
-                    setHoveredNodeId(null);
-                }
-            }}
-            onDoubleClick={handleDoubleClick}
-            onDragOver={handleDragOver}
-            onDragLeave={() => setOverlay(EMPTY_OVERLAY)}
-            onDrop={handleDrop}
-            onContextMenu={(event) => event.preventDefault()}
-        >
+        <>
             <div
-                className="canvas-world"
-                style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
+                ref={containerRef}
+                className="canvas"
+                style={isGridVisible ? getGridStyle(viewport) : undefined}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={finishGesture}
+                onPointerCancel={finishGesture}
+                onPointerLeave={() => {
+                    setCanvasPointer(null);
+
+                    if (gestureRef.current === null && hoveredNodeIdRef.current !== null) {
+                        hoveredNodeIdRef.current = null;
+                        setHoveredNodeId(null);
+                    }
+                }}
+                onDoubleClick={handleDoubleClick}
+                onDragOver={handleDragOver}
+                onDragLeave={() => setOverlay(EMPTY_OVERLAY)}
+                onDrop={handleDrop}
+                onContextMenu={handleContextMenu}
             >
-                {orderedNodes.map((node) => (
-                    <NodeView key={node.id} node={node} editingCell={node.id === editingNodeId ? editingCell : null} />
-                ))}
-                <LinesLayer lines={diagram.lines} routes={routes} />
-            </div>
-            <Overlay
-                nodeMap={nodeMap}
-                routes={routes}
-                selection={selection}
-                viewport={viewport}
-                overlay={overlay}
-                hoveredNode={hoveredNode}
-                showConnectionHandles={
-                    tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
-                }
-                hoveredAnchor={hoveredAnchor}
-                isPickingLink={linkPickSourceId !== null}
-                cellRange={getSelectedCells(diagram, selection)?.range ?? null}
-                showsGridControls={
-                    tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
-                }
-            />
-            {editingNode !== null && editingCell !== null && (
-                <TextEditor
-                    key={`${editingNode.id}-${editingCell.row}-${editingCell.column}`}
-                    node={editingNode}
-                    cellRef={editingCell}
+                <div
+                    className="canvas-world"
+                    style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
+                >
+                    {orderedNodes.map((node) => (
+                        <NodeView
+                            key={node.id}
+                            node={node}
+                            editingCell={node.id === editingNodeId ? editingCell : null}
+                        />
+                    ))}
+                    <LinesLayer lines={diagram.lines} routes={routes} />
+                </div>
+                <Overlay
+                    nodeMap={nodeMap}
+                    routes={routes}
+                    selection={selection}
                     viewport={viewport}
+                    overlay={overlay}
+                    hoveredNode={hoveredNode}
+                    showConnectionHandles={
+                        tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
+                    }
+                    hoveredAnchor={hoveredAnchor}
+                    isPickingLink={linkPickSourceId !== null}
+                    cellRange={getSelectedCells(diagram, selection)?.range ?? null}
+                    showsGridControls={
+                        tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
+                    }
+                />
+                {editingNode !== null && editingCell !== null && (
+                    <TextEditor
+                        key={`${editingNode.id}-${editingCell.row}-${editingCell.column}`}
+                        node={editingNode}
+                        cellRef={editingCell}
+                        viewport={viewport}
+                    />
+                )}
+            </div>
+            {/* Beside the canvas, so that a press on the menu does not reach the canvas. */}
+            {cellMenu !== null && (
+                <ContextMenu
+                    point={cellMenu.point}
+                    label="칸"
+                    items={CELL_MENU_ITEMS.map(({ label, side }) => ({
+                        label,
+                        action: () => addCellBeside(cellMenu.nodeId, cellMenu.cell, side),
+                    }))}
+                    onClose={() => setCellMenu(null)}
                 />
             )}
-        </div>
+        </>
     );
 }
 
