@@ -49,6 +49,10 @@ import type {
 export const FILE_FORMAT = 'twin-turbo-diagrams';
 export const FILE_VERSION = 6;
 
+/** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
+export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
+    + 'Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams';
+
 /** Character styles. Each style is left out when it is off, and the color when it is the default. */
 interface FileCharacterStyle {
     bold?: true;
@@ -139,6 +143,7 @@ interface FilePage {
 }
 
 interface DocumentFile {
+    about: typeof FILE_ABOUT;
     format: typeof FILE_FORMAT;
     version: number;
     pages: FilePage[];
@@ -146,6 +151,7 @@ interface DocumentFile {
 
 export function serializeDocument(document: DiagramDocument): string {
     const file: DocumentFile = {
+        about: FILE_ABOUT,
         format: FILE_FORMAT,
         version: FILE_VERSION,
         pages: document.pages.map(({ id, name, diagram }) => ({ id, name, ...toFilePage(diagram) })),
