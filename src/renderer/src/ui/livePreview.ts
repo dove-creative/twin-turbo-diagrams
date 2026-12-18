@@ -1,3 +1,4 @@
+import { getMessages } from '../i18n/messages';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import {
@@ -100,7 +101,8 @@ class CheckboxWidget extends WidgetType {
         box.className = 'cm-md-checkbox';
         box.checked = this.isChecked;
         box.disabled = this.isReadOnly;
-        box.setAttribute('aria-label', this.isChecked ? '완료한 할 일' : '할 일');
+        const { memo } = getMessages();
+        box.setAttribute('aria-label', this.isChecked ? memo.doneTask : memo.task);
         // The cursor stays where it was.
         box.addEventListener('mousedown', (event) => event.preventDefault());
         box.addEventListener('click', (event) => {

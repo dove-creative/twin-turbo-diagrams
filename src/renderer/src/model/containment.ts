@@ -1,8 +1,9 @@
 import { GRID_SIZE, MIN_CELL_SIZE } from './constants';
-import { buildNodeMap, moveItems, updateNode } from './diagram';
-import { getBottom, getRight, unionRects } from './geometry';
+import { buildNodeMap, moveItems, updateNode, updateNodes } from './diagram';
+import { containsPoint, distanceToRect, getBottom, getCenter, getRight, unionRects } from './geometry';
 import {
     findCellIndex,
+    getCellIndexAt,
     getCellRect,
     getChildCellIndex,
     getColumnEdges,
@@ -10,7 +11,7 @@ import {
     hasGrid,
     isSameCell,
 } from './grid';
-import type { Diagram, DiagramNode, Rect } from './types';
+import type { Diagram, DiagramNode, Point, Rect } from './types';
 
 // Keeps contained nodes inside the cells of their containers, one grid step away from the cell's edges.
 // A child that reaches an edge between cells pushes that edge, and the edge in turn pushes the children of the cell
@@ -269,19 +270,73 @@ export function settleIntoContainers(diagram: Diagram, nodeIds: Iterable<string>
         if (node === undefined || container === undefined)
             continue;
 
-        const cellIndex = getChildCellIndex(container, node);
-        const area = getChildArea(container, cellIndex);
-        const dx = getShiftInto(node.x, node.width, area.x, area.width);
-        const dy = getShiftInto(node.y, node.height, area.y, area.height);
-        next = moveItems(next, [id], [], dx, dy);
-
-        if (hasGrid(container)) {
-            const cell = container.cells[cellIndex];
-            next = updateNode(next, id, { parentCell: { row: cell.row, column: cell.column } });
-        }
+        next = settleIntoCell(next, container, getChildCellIndex(container, node), [node], []);
     }
 
     return growParentsOf(next, nodeIds);
+}
+
+/**
+ * Settles nodes that were dropped together on one container. The nodes that go into the same cell move as one block,
+ * so they keep their arrangement and the cell grows to hold all of them.
+ *
+ * Each node goes into the cell under its center. Nodes that together do not fit over the container all go into the
+ * cell of the node at `point`, where the pointer dropped them. The free ends of the given lines move along when the
+ * nodes stay in one block.
+ */
+export function settleDroppedNodes(diagram: Diagram, nodeIds: string[], lineIds: string[], point: Point): Diagram {
+    const nodeMap = buildNodeMap(diagram);
+    const nodes = nodeIds.map((id) => nodeMap.get(id)!);
+    const bounds = unionRects(nodes);
+    const container = bounds === null || nodes[0].parentId === null ? undefined : nodeMap.get(nodes[0].parentId);
+
+    if (bounds === null || container === undefined)
+        return diagram;
+
+    const fits = bounds.width <= container.width
+        && bounds.height <= container.height
+        && nodes.every((node) => containsPoint(container, getCenter(node)));
+    const grabbed = nodes.reduce((nearest, node) => {
+        return distanceToRect(point, node) < distanceToRect(point, nearest) ? node : nearest;
+    });
+    const blocks = new Map<number, DiagramNode[]>();
+
+    for (const node of nodes) {
+        const cellIndex = getCellIndexAt(container, getCenter(fits ? node : grabbed));
+        blocks.set(cellIndex, [...blocks.get(cellIndex) ?? [], node]);
+    }
+
+    let next = diagram;
+
+    for (const [cellIndex, members] of blocks)
+        next = settleIntoCell(next, container, cellIndex, members, blocks.size === 1 ? lineIds : []);
+
+    return growParentsOf(next, nodeIds);
+}
+
+/**
+ * Moves nodes as one block into the inner area of a cell, or to its top left corner when the block is too large for
+ * it, and records the cell.
+ */
+function settleIntoCell(
+    diagram: Diagram,
+    container: DiagramNode,
+    cellIndex: number,
+    nodes: DiagramNode[],
+    lineIds: string[],
+): Diagram {
+    const nodeIds = nodes.map((node) => node.id);
+    const bounds = unionRects(nodes)!;
+    const area = getChildArea(container, cellIndex);
+    const dx = getShiftInto(bounds.x, bounds.width, area.x, area.width);
+    const dy = getShiftInto(bounds.y, bounds.height, area.y, area.height);
+    const moved = moveItems(diagram, nodeIds, lineIds, dx, dy);
+
+    if (!hasGrid(container))
+        return moved;
+
+    const { row, column } = container.cells[cellIndex];
+    return updateNodes(moved, nodeIds, { parentCell: { row, column } });
 }
 
 /** Shift that brings a span inside an area, or that aligns it to the area's start when it is too long to fit. */

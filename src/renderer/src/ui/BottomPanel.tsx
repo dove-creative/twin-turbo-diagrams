@@ -1,3 +1,4 @@
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { updateNode } from '../model/diagram';
 import { describeNode } from '../model/selectionReference';
@@ -37,6 +38,7 @@ export function useBottomPanelLift(): CSSProperties | undefined {
 }
 
 export function BottomPanel() {
+    const messages = useMessages();
     const diagram = useEditorStore((state) => state.diagram);
     const selection = useEditorStore((state) => state.selection);
     const canvasSize = useEditorStore((state) => state.canvasSize);
@@ -71,7 +73,7 @@ export function BottomPanel() {
     } else if (node === undefined) {
         content = (
             <div className="empty-state">
-                <p>상자를 하나 선택하면 메모를 이곳에서 넓게 보고 고칠 수 있습니다.</p>
+                <p>{messages.bottomPanel.noSelection}</p>
             </div>
         );
     } else {
@@ -96,7 +98,7 @@ export function BottomPanel() {
             <ResizeHandle
                 dimension="height"
                 direction={-1}
-                label="아래 패널 높이"
+                label={messages.bottomPanel.height}
                 className="bottom-panel-resize-handle"
                 getSize={getHeight}
                 getMaxSize={() => Math.min(BOTTOM_PANEL_HEIGHT.max, Math.max(BOTTOM_PANEL_HEIGHT.min, getMaxHeight()))}
@@ -110,12 +112,12 @@ export function BottomPanel() {
                 <div className="memo-section-heading">
                     {shownFilePath === null ? (
                         <>
-                            <h2>메모</h2>
+                            <h2>{messages.bottomPanel.memo}</h2>
                             {node !== undefined && <span className="memo-section-target">{describeNode(node)}</span>}
                         </>
                     ) : (
                         <>
-                            <h2>파일</h2>
+                            <h2>{messages.bottomPanel.file}</h2>
                             <span className="memo-section-target" title={shownFilePath}>
                                 {getFileName(shownFilePath)}
                             </span>
@@ -129,12 +131,12 @@ export function BottomPanel() {
                             title={isFileShown ? undefined : pickedFilePath}
                             onClick={() => setIsFileShown(!isFileShown)}
                         >
-                            {isFileShown ? '메모 보기' : '파일 보기'}
+                            {isFileShown ? messages.bottomPanel.showMemo : messages.bottomPanel.showFile}
                         </button>
                     )}
                 </div>
                 <div className="memo-section-body">{content}</div>
-                <IconButton label="아래 패널 닫기 (')" onClick={toggleBottomPanel}>
+                <IconButton label={messages.bottomPanel.close} onClick={toggleBottomPanel}>
                     <CloseIcon size={16} />
                 </IconButton>
             </div>

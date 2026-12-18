@@ -53,7 +53,7 @@ export function mergeTouchingBoxes(diagram: Diagram, cells: ReadonlyMap<string, 
             return { ...rest, nodeId: first.id };
         };
         lines = lines.map((line) => ({ ...line, start: moveEnd(line.start), end: moveEnd(line.end) }));
-        report('붙어 있는 상자를 한 상자의 칸으로 합칩니다.');
+        report('mergedBoxes');
     }
 
     if (replacements.size === 0)
@@ -194,10 +194,10 @@ function mergeNotes(first: DiagramNode, second: DiagramNode, report: Report): No
     const notes = { summary: join('summary'), detail: join('detail'), link: first.link || second.link };
 
     if (isJoined)
-        report('붙어 있는 상자의 메모를 이름별로 나누어 한 메모로 합칩니다.');
+        report('mergedMemos');
 
     if (first.link !== '' && second.link !== '' && first.link !== second.link)
-        report('붙어 있는 상자의 링크 중 위쪽 또는 왼쪽 상자의 링크만 유지합니다.');
+        report('mergedLinks');
 
     return notes;
 }

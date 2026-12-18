@@ -1,14 +1,14 @@
+import type { Messages } from '../i18n/messages';
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { getMarkerInset, MarkerShape } from '../canvas/lineMarkers';
 import { joinClassNames } from '../dom';
 import {
     DEFAULT_LINE_COLOR,
     FILL_SWATCHES,
-    LINE_MARKER_LABELS,
     LINE_MARKERS,
     MARKER_SIZE_RANGE,
     MARKER_SIZES,
-    NODE_TYPE_LABELS,
     TEXT_COLOR_SWATCHES,
     TRANSPARENT_FILL,
 } from '../model/constants';
@@ -29,12 +29,14 @@ import {
     type TextStyleName,
 } from '../model/richText';
 import { describeNode } from '../model/selectionReference';
+import { measureTextNode } from '../model/textMeasure';
 import type { DiagramLine, DiagramNode, LineMarker, LineStyle, TextAlign, VerticalAlign } from '../model/types';
 import {
     addGridLine,
     beginGesture,
     copyLineStyle,
     endGesture,
+    fitTextSize,
     getCommonLineStyle,
     getSelectedBoxPair,
     getSelectedCells,
@@ -91,6 +93,7 @@ import {
 } from './icons';
 
 export function PropertyPanel() {
+    const messages = useMessages();
     const diagram = useEditorStore((state) => state.diagram);
     const selection = useEditorStore((state) => state.selection);
     const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id));
@@ -116,7 +119,7 @@ export function PropertyPanel() {
             <ResizeHandle
                 dimension="width"
                 direction={-1}
-                label="속성 패널 너비"
+                label={messages.propertyPanel.width}
                 className="panel-resize-handle"
                 getSize={() => panelRef.current?.getBoundingClientRect().width ?? width}
                 // The canvas keeps at least half of the space beside the panel.
@@ -129,8 +132,8 @@ export function PropertyPanel() {
                 onReset={() => setPropertyPanelWidth(PROPERTY_PANEL_WIDTH.default, true)}
             />
             <div className="panel-header">
-                <h2>속성</h2>
-                <IconButton label="속성 패널 닫기 (])" onClick={togglePropertyPanel}>
+                <h2>{messages.propertyPanel.title}</h2>
+                <IconButton label={messages.propertyPanel.close} onClick={togglePropertyPanel}>
                     <CloseIcon size={16} />
                 </IconButton>
             </div>
@@ -140,10 +143,11 @@ export function PropertyPanel() {
 }
 
 function EmptyProperties() {
+    const messages = useMessages();
     return (
         <div className="empty-state">
-            <p>상자를 선택하면 메모와 링크를 편집할 수 있습니다.</p>
-            <p>메모와 링크는 저장 파일에 함께 기록되어, 에이전트가 다이어그램을 해석할 때 참고합니다.</p>
+            <p>{messages.propertyPanel.noSelection}</p>
+            <p>{messages.propertyPanel.noSelectionHint}</p>
         </div>
     );
 }
@@ -156,6 +160,7 @@ interface NodePropertiesProps {
 }
 
 function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
+    const messages = useMessages();
     const parent = node.parentId === null ? undefined : nodes.find((candidate) => candidate.id === node.parentId);
     // The bottom panel over the canvas shows the memo instead.
     const isBottomPanelOpen = useEditorStore((state) => state.isBottomPanelOpen);
@@ -167,11 +172,13 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
     return (
         <>
             <div className="node-identity">
-                <span className="node-type">{NODE_TYPE_LABELS[node.type]}</span>
-                <span className="node-id" title="저장 파일에서 이 상자를 가리키는 id">{node.id}</span>
+                <span className="node-type">{messages.nodeTypes[node.type]}</span>
+                <span className="node-id" title={messages.propertyPanel.nodeIdTitle}>{node.id}</span>
             </div>
             <p className="hint">
-                {parent === undefined ? '최상위에 있습니다.' : `‘${describeNode(parent)}’ 안에 있습니다.`}
+                {parent === undefined
+                    ? messages.propertyPanel.topLevel
+                    : messages.propertyPanel.inside(describeNode(parent))}
             </p>
 
             {/* The summary stands above the detail. */}
@@ -184,20 +191,22 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
 
             <LinkSection node={node} nodes={nodes} editLive={editLive} />
 
-            {node.type === 'box' && <CellSection node={node} range={range} />}
+            {node.type === 'box' ? <CellSection node={node} range={range} /> : <TextSizeSection node={node} />}
 
             <section className="panel-section">
-                <h3 className="panel-section-title">글자 스타일</h3>
+                <h3 className="panel-section-title">{messages.propertyPanel.textStyle}</h3>
                 <TextStyleControls />
             </section>
 
             <section className="panel-section">
-                <h3 className="panel-section-title">칸 스타일</h3>
+                <h3 className="panel-section-title">{messages.propertyPanel.cellStyle}</h3>
                 <CellStyleControls />
             </section>
 
             <section className="panel-section">
-                <h3 className="panel-section-title">{range === null ? '배경' : '칸 배경'}</h3>
+                <h3 className="panel-section-title">
+                    {range === null ? messages.propertyPanel.background : messages.propertyPanel.cellBackground}
+                </h3>
                 <FillPicker nodes={[node]} range={range ?? undefined} />
             </section>
         </>
@@ -215,6 +224,7 @@ interface LinkSectionProps {
 
 /** Link of a node, in a section that starts folded. A folded section still shows the link. */
 function LinkSection({ node, nodes, editLive }: LinkSectionProps) {
+    const messages = useMessages();
     const [isOpen, setIsOpen] = useState(isLinkSectionOpen);
     const linkTargetId = node.link.startsWith('#') ? node.link.slice(1) : null;
     const linkTarget = linkTargetId === null ? undefined : nodes.find((candidate) => candidate.id === linkTargetId);
@@ -232,16 +242,16 @@ function LinkSection({ node, nodes, editLive }: LinkSectionProps) {
                 }}
             >
                 <ChevronRightIcon size={12} />
-                <span className="field-label">링크</span>
+                <span className="field-label">{messages.propertyPanel.link}</span>
                 {!isOpen && node.link !== '' && <span className="section-summary">{node.link}</span>}
             </button>
             {isOpen && (
                 <div id="node-link-section">
                     <input
                         className="text-input"
-                        aria-label="링크"
+                        aria-label={messages.propertyPanel.link}
                         value={node.link}
-                        placeholder="https://, 파일 경로, 또는 상자 선택"
+                        placeholder={messages.propertyPanel.linkPlaceholder}
                         spellCheck={false}
                         onFocus={beginGesture}
                         onBlur={endGesture}
@@ -250,8 +260,8 @@ function LinkSection({ node, nodes, editLive }: LinkSectionProps) {
                     {linkTargetId !== null && (
                         <p className="hint">
                             {linkTarget === undefined
-                                ? '연결된 상자를 찾을 수 없습니다.'
-                                : `다이어그램 안의 ‘${describeNode(linkTarget)}’ 상자로 연결됩니다.`}
+                                ? messages.propertyPanel.linkTargetMissing
+                                : messages.propertyPanel.linkTarget(describeNode(linkTarget))}
                         </p>
                     )}
                     <div className="button-row">
@@ -262,15 +272,15 @@ function LinkSection({ node, nodes, editLive }: LinkSectionProps) {
                             onClick={() => void openNodeLink(node.id)}
                         >
                             <LinkIcon size={14} />
-                            열기
+                            {messages.propertyPanel.openLink}
                         </button>
                         <button type="button" className="button" onClick={() => startLinkPick(node.id)}>
                             <TargetIcon size={14} />
-                            상자 선택
+                            {messages.propertyPanel.pickLinkTarget}
                         </button>
                     </div>
                     <p className="hint">
-                        파일 경로는 다이어그램 파일이 있는 폴더를 기준으로 한 상대 경로도 쓸 수 있습니다.
+                        {messages.propertyPanel.linkHint}
                     </p>
                 </div>
             )}
@@ -278,25 +288,49 @@ function LinkSection({ node, nodes, editLive }: LinkSectionProps) {
     );
 }
 
+/** Size of a text: whether the user set it, and a way back to the size of the text itself. */
+function TextSizeSection({ node }: { node: DiagramNode }) {
+    const messages = useMessages();
+    const size = measureTextNode(node.cells[0]);
+    const isFitted = !node.fixedSize && node.width === size.width && node.height === size.height;
+
+    return (
+        <section className="panel-section">
+            <h3 className="panel-section-title">{messages.propertyPanel.size}</h3>
+            <div className="button-row">
+                <button type="button" className="button" disabled={isFitted} onClick={() => fitTextSize(node.id)}>
+                    {messages.propertyPanel.fitToText}
+                </button>
+            </div>
+            <p className="hint">
+                {node.fixedSize
+                    ? messages.propertyPanel.fixedSizeHint
+                    : messages.propertyPanel.fittedSizeHint}
+            </p>
+        </section>
+    );
+}
+
 /** Grid of a box: its size, the selected cells and the changes that apply to them. */
 function CellSection({ node, range }: { node: DiagramNode; range: CellRange | null }) {
+    const messages = useMessages();
     const rowCount = getRowCount(node);
     const columnCount = getColumnCount(node);
     const selectedCount = range === null ? 0 : getCellIndexesInRange(node, range).length;
 
     return (
         <section className="panel-section">
-            <h3 className="panel-section-title">칸</h3>
+            <h3 className="panel-section-title">{messages.propertyPanel.cells}</h3>
             <p className="hint">
-                {rowCount}행 {columnCount}열
-                {range === null ? '' : ` 중 ${selectedCount}칸을 선택했습니다.`}
+                {messages.propertyPanel.gridSize(rowCount, columnCount)}
+                {range === null ? '' : messages.propertyPanel.selectedCells(selectedCount)}
             </p>
             <div className="button-row">
                 <button type="button" className="button" onClick={() => addGridLine(node.id, 'column', columnCount)}>
-                    열 추가
+                    {messages.propertyPanel.addColumn}
                 </button>
                 <button type="button" className="button" onClick={() => addGridLine(node.id, 'row', rowCount)}>
-                    행 추가
+                    {messages.propertyPanel.addRow}
                 </button>
             </div>
             {range !== null && (
@@ -308,7 +342,7 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
                             disabled={selectedCount < 2}
                             onClick={mergeSelectedCells}
                         >
-                            칸 합치기
+                            {messages.propertyPanel.mergeCells}
                         </button>
                         <button
                             type="button"
@@ -316,7 +350,7 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
                             disabled={!hasMergedCells(node, range)}
                             onClick={splitSelectedCells}
                         >
-                            칸 나누기
+                            {messages.propertyPanel.splitCells}
                         </button>
                     </div>
                     <div className="button-row">
@@ -326,7 +360,7 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
                             disabled={removesEveryLine(node, range, 'column')}
                             onClick={() => removeSelectedGridLines('column')}
                         >
-                            열 삭제
+                            {messages.propertyPanel.deleteColumns}
                         </button>
                         <button
                             type="button"
@@ -334,7 +368,7 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
                             disabled={removesEveryLine(node, range, 'row')}
                             onClick={() => removeSelectedGridLines('row')}
                         >
-                            행 삭제
+                            {messages.propertyPanel.deleteRows}
                         </button>
                     </div>
                     <div className="button-row">
@@ -344,17 +378,13 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
                             disabled={getSeparableLines(node, range) === null}
                             onClick={separateSelectedCells}
                         >
-                            칸 분리하기
+                            {messages.propertyPanel.detachCells}
                         </button>
                     </div>
                 </>
             )}
             {hasGrid(node) && (
-                <p className="hint">
-                    선택한 상자의 칸을 클릭하면 칸을 선택하고, Shift+클릭으로 여러 칸을 선택합니다. 칸 사이의 선을 끌어
-                    크기를 바꿉니다. 행이나 열 전체를 고르고 ‘칸 분리하기’를 누르면 그 칸을 같은 자리의 새 상자로
-                    떼어 냅니다.
-                </p>
+                <p className="hint">{messages.propertyPanel.cellsHint}</p>
             )}
         </section>
     );
@@ -365,17 +395,18 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
  * that share one style with an end marker can give it.
  */
 function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
+    const messages = useMessages();
     const lineStyle = useEditorStore((state) => state.lineStyle);
     const style = getCommonLineStyle(lines);
     const isDefault = style !== null && hasLineStyle(style, lineStyle);
-    let hint = '새로 그리는 화살표가 이 끝 모양, 크기, 점선과 색을 따릅니다. 선 도구로 그리는 선은 크기만 따릅니다.';
+    let hint = messages.propertyPanel.defaultStyleHint;
 
     if (style === null)
-        hint = '스타일이 같은 선을 고르면 기본 스타일로 정할 수 있습니다.';
+        hint = messages.propertyPanel.defaultStyleMixed;
     else if (!isArrow(style))
-        hint = '끝 모양이 있는 선만 기본 스타일로 정할 수 있습니다.';
+        hint = messages.propertyPanel.defaultStyleNoMarker;
     else if (isDefault)
-        hint = '지금 기본 스타일입니다. 새로 그리는 화살표가 이 스타일을 따릅니다.';
+        hint = messages.propertyPanel.defaultStyleCurrent;
 
     return (
         <>
@@ -386,7 +417,7 @@ function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
                     disabled={style === null || !isArrow(style) || isDefault}
                     onClick={() => style !== null && setDefaultLineStyle(style)}
                 >
-                    기본 스타일로 설정
+                    {messages.propertyPanel.setDefaultStyle}
                 </button>
             </div>
             <p className="hint">{hint}</p>
@@ -395,14 +426,16 @@ function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
 }
 
 /** Describes a line style in a few words, such as the copied style under the copy and paste buttons. */
-function describeLineStyle(style: LineStyle): string {
+function describeLineStyle(style: LineStyle, messages: Messages): string {
     const { startMarker, endMarker, markerSize, dashed, color } = style;
+    const { propertyPanel, lineMarkers, colors } = messages;
+    const swatch = TEXT_COLOR_SWATCHES.find((candidate) => candidate.color === color);
     return [
-        `시작 ${LINE_MARKER_LABELS[startMarker]}`,
-        `끝 ${LINE_MARKER_LABELS[endMarker]}`,
+        propertyPanel.styleStart(lineMarkers[startMarker]),
+        propertyPanel.styleEnd(lineMarkers[endMarker]),
         `${markerSize}%`,
-        dashed ? '점선' : '실선',
-        TEXT_COLOR_SWATCHES.find((swatch) => swatch.color === color)?.label ?? color,
+        dashed ? propertyPanel.dashed : propertyPanel.solid,
+        swatch === undefined ? color : colors[swatch.name],
     ].join(' · ');
 }
 
@@ -411,6 +444,7 @@ function describeLineStyle(style: LineStyle): string {
  * that `copyLineStyle` and `pasteLineStyle` take from the selection.
  */
 function LineStyleClipboard({ lines }: { lines: DiagramLine[] }) {
+    const messages = useMessages();
     const copiedLineStyle = useEditorStore((state) => state.copiedLineStyle);
     const style = getCommonLineStyle(lines);
 
@@ -420,26 +454,26 @@ function LineStyleClipboard({ lines }: { lines: DiagramLine[] }) {
                 <button
                     type="button"
                     className="button"
-                    title="스타일 복사 (Ctrl+Shift+C)"
+                    title={messages.propertyPanel.copyStyleTitle}
                     disabled={style === null}
                     onClick={copyLineStyle}
                 >
-                    스타일 복사
+                    {messages.propertyPanel.copyStyle}
                 </button>
                 <button
                     type="button"
                     className="button"
-                    title="스타일 붙여넣기 (Ctrl+Shift+V)"
+                    title={messages.propertyPanel.pasteStyleTitle}
                     disabled={copiedLineStyle === null}
                     onClick={pasteLineStyle}
                 >
-                    스타일 붙여넣기
+                    {messages.propertyPanel.pasteStyle}
                 </button>
             </div>
             <p className="hint">
                 {copiedLineStyle === null
-                    ? '끝 모양, 크기, 점선과 색을 복사해 다른 선에 붙여 넣습니다.'
-                    : `복사한 스타일: ${describeLineStyle(copiedLineStyle)}`}
+                    ? messages.propertyPanel.styleClipboardHint
+                    : messages.propertyPanel.copiedStyle(describeLineStyle(copiedLineStyle, messages))}
             </p>
         </>
     );
@@ -447,12 +481,13 @@ function LineStyleClipboard({ lines }: { lines: DiagramLine[] }) {
 
 /** End markers, marker size and dash of lines, which apply to every line given. */
 function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
+    const messages = useMessages();
     const lineIds = lines.map((line) => line.id);
 
     return (
         <>
             <section className="panel-section">
-                <h3 className="panel-section-title">시작 모양</h3>
+                <h3 className="panel-section-title">{messages.propertyPanel.startMarker}</h3>
                 <MarkerPicker
                     which="start"
                     value={getCommonValue(lines.map((line) => line.startMarker))}
@@ -460,7 +495,7 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
                 />
             </section>
             <section className="panel-section">
-                <h3 className="panel-section-title">끝 모양</h3>
+                <h3 className="panel-section-title">{messages.propertyPanel.endMarker}</h3>
                 <MarkerPicker
                     which="end"
                     value={getCommonValue(lines.map((line) => line.endMarker))}
@@ -468,8 +503,8 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
                 />
             </section>
             <section className="panel-section">
-                <h3 className="panel-section-title">스타일</h3>
-                <div className="field-label">선 색</div>
+                <h3 className="panel-section-title">{messages.propertyPanel.style}</h3>
+                <div className="field-label">{messages.propertyPanel.lineColor}</div>
                 <LineColorPicker lines={lines} />
                 <MarkerSizeField
                     value={getCommonValue(lines.map((line) => line.markerSize))}
@@ -481,7 +516,7 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
                         checked={lines.every((line) => line.dashed)}
                         onChange={(event) => updateLineProperties(lineIds, { dashed: event.target.checked })}
                     />
-                    점선
+                    {messages.propertyPanel.dashed}
                 </label>
                 <LineStyleClipboard lines={lines} />
                 <DefaultLineStyleButton lines={lines} />
@@ -491,29 +526,32 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
 }
 
 function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: DiagramNode[] }) {
+    const messages = useMessages();
     const lineIds = lines.map((line) => line.id);
     const describeEnd = (nodeId: string | null): string => {
         const node = nodeId === null ? undefined : nodes.find((candidate) => candidate.id === nodeId);
-        return node === undefined ? '연결 안 됨' : describeNode(node);
+        return node === undefined ? messages.common.notConnected : describeNode(node);
     };
 
     return (
         <>
             <div className="node-identity">
-                <span className="node-type">{lines.length === 1 ? '선' : `선 ${lines.length}개`}</span>
+                <span className="node-type">
+                    {lines.length === 1 ? messages.propertyPanel.line : messages.propertyPanel.lineCount(lines.length)}
+                </span>
                 {lines.length === 1 && <span className="node-id">{lines[0].id}</span>}
             </div>
             {lines.length === 1 && (
                 <p className="hint">
-                    시작: {describeEnd(lines[0].start.nodeId)}
+                    {messages.propertyPanel.lineStart}{describeEnd(lines[0].start.nodeId)}
                     <br />
-                    끝: {describeEnd(lines[0].end.nodeId)}
+                    {messages.propertyPanel.lineEnd}{describeEnd(lines[0].end.nodeId)}
                 </p>
             )}
             <LineStyleSections lines={lines} />
             <section className="panel-section">
-                <h3 className="panel-section-title">경로</h3>
-                <p className="hint">선을 선택하고 선분 가운데의 점을 끌면 경로를 격자 단위로 옮깁니다.</p>
+                <h3 className="panel-section-title">{messages.propertyPanel.route}</h3>
+                <p className="hint">{messages.propertyPanel.routeHint}</p>
                 <div className="button-row">
                     <button
                         type="button"
@@ -521,7 +559,7 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                         disabled={!lines.some((line) => line.manualRoute)}
                         onClick={() => updateLineProperties(lineIds, { manualRoute: undefined })}
                     >
-                        자동 경로로 되돌리기
+                        {messages.propertyPanel.resetRoute}
                     </button>
                 </div>
             </section>
@@ -534,32 +572,35 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
  * selected arrows, so that the plain lines keep their look.
  */
 function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: DiagramLine[] }) {
+    const messages = useMessages();
     const arrows = lines.filter(isArrow);
 
     return (
         <>
             <div className="node-identity">
-                <span className="node-type">{nodes.length + lines.length}개 선택됨</span>
+                <span className="node-type">{messages.propertyPanel.selectedCount(nodes.length + lines.length)}</span>
             </div>
             {nodes.length === 2 && lines.length === 0 && <BoxMergeSection />}
             <section className="panel-section">
-                <h3 className="panel-section-title">글자 스타일</h3>
+                <h3 className="panel-section-title">{messages.propertyPanel.textStyle}</h3>
                 <TextStyleControls />
             </section>
             <section className="panel-section">
-                <h3 className="panel-section-title">{lines.length > 0 ? '칸과 선 스타일' : '칸 스타일'}</h3>
+                <h3 className="panel-section-title">
+                    {lines.length > 0 ? messages.propertyPanel.cellAndLineStyle : messages.propertyPanel.cellStyle}
+                </h3>
                 <CellStyleControls />
             </section>
             <section className="panel-section">
-                <h3 className="panel-section-title">배경</h3>
+                <h3 className="panel-section-title">{messages.propertyPanel.background}</h3>
                 <FillPicker nodes={nodes} />
             </section>
             {arrows.length > 0 && (
                 <>
                     <div className="node-identity arrow-identity">
-                        <span className="node-type">화살표 {arrows.length}개</span>
+                        <span className="node-type">{messages.propertyPanel.arrowCount(arrows.length)}</span>
                     </div>
-                    <p className="hint">아래 설정은 선택한 화살표에만 적용합니다. 상자와 끝 모양이 없는 선은 그대로입니다.</p>
+                    <p className="hint">{messages.propertyPanel.arrowsHint}</p>
                     <LineStyleSections lines={arrows} />
                 </>
             )}
@@ -569,42 +610,38 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
 
 /** Merges two selected boxes that share a whole side into one box. */
 function BoxMergeSection() {
+    const messages = useMessages();
     const canMerge = useEditorStore((state) => getSelectedBoxPair(state.diagram, state.selection) !== null);
 
     return (
         <section className="panel-section">
-            <h3 className="panel-section-title">상자</h3>
+            <h3 className="panel-section-title">{messages.propertyPanel.box}</h3>
             <div className="button-row">
                 <button type="button" className="button" disabled={!canMerge} onClick={mergeSelectedBoxes}>
-                    상자 합치기
+                    {messages.propertyPanel.mergeBoxes}
                 </button>
             </div>
             <p className="hint">
                 {canMerge
-                    ? '두 상자를 칸이 나뉜 한 상자로 합칩니다. 메모가 한쪽에만 있으면 그 메모를, 둘 다 있으면 먼저 고른 '
-                        + '상자의 메모를 남깁니다. 두 상자를 함께 골랐으면 남길 메모를 묻습니다.'
-                    : '같은 칸 안에서 너비나 높이가 같은 변이 맞닿은 두 상자만 합칠 수 있습니다.'}
+                    ? messages.propertyPanel.mergeBoxesHint
+                    : messages.propertyPanel.mergeBoxesUnavailable}
             </p>
         </section>
     );
 }
 
-const TEXT_STYLE_TOGGLES: { style: TextStyleName; label: string; title: string }[] = [
-    { style: 'bold', label: '굵게', title: '굵게 (Ctrl+B)' },
-    { style: 'italic', label: '기울임', title: '기울임 (Ctrl+I)' },
-    { style: 'underline', label: '밑줄', title: '밑줄 (Ctrl+U)' },
+const TEXT_STYLE_TOGGLES: readonly TextStyleName[] = ['bold', 'italic', 'underline'];
+
+const ALIGN_OPTIONS: { align: TextAlign; icon: ReactNode }[] = [
+    { align: 'left', icon: <AlignLeftIcon size={16} /> },
+    { align: 'center', icon: <AlignCenterIcon size={16} /> },
+    { align: 'right', icon: <AlignRightIcon size={16} /> },
 ];
 
-const ALIGN_OPTIONS: { align: TextAlign; label: string; icon: ReactNode }[] = [
-    { align: 'left', label: '왼쪽 정렬', icon: <AlignLeftIcon size={16} /> },
-    { align: 'center', label: '가운데 정렬', icon: <AlignCenterIcon size={16} /> },
-    { align: 'right', label: '오른쪽 정렬', icon: <AlignRightIcon size={16} /> },
-];
-
-const VERTICAL_ALIGN_OPTIONS: { align: VerticalAlign; label: string; icon: ReactNode }[] = [
-    { align: 'top', label: '위쪽 정렬', icon: <AlignTopIcon size={16} /> },
-    { align: 'middle', label: '중간 정렬', icon: <AlignMiddleIcon size={16} /> },
-    { align: 'bottom', label: '아래쪽 정렬', icon: <AlignBottomIcon size={16} /> },
+const VERTICAL_ALIGN_OPTIONS: { align: VerticalAlign; icon: ReactNode }[] = [
+    { align: 'top', icon: <AlignTopIcon size={16} /> },
+    { align: 'middle', icon: <AlignMiddleIcon size={16} /> },
+    { align: 'bottom', icon: <AlignBottomIcon size={16} /> },
 ];
 
 /** Keeps the focus in the open text editor, so that a style applies to its selected text. */
@@ -623,6 +660,7 @@ function withValue(values: readonly number[], value: number | null): readonly nu
  * text.
  */
 function TextStyleControls() {
+    const messages = useMessages();
     const diagram = useEditorStore((state) => state.diagram);
     const selection = useEditorStore((state) => state.selection);
     const editorStyle = useEditorStore((state) => state.textEditorStyle);
@@ -640,7 +678,9 @@ function TextStyleControls() {
     return (
         <>
             <div className="toggle-row">
-                {TEXT_STYLE_TOGGLES.map(({ style, label, title }) => {
+                {TEXT_STYLE_TOGGLES.map((style) => {
+                    const label = messages.propertyPanel[style];
+                    const title = messages.propertyPanel[`${style}Title`];
                     const values = getStyleValues(diagram, selection, style);
                     const isActive = editorStyle === null
                         ? values.length > 0 && values.every(Boolean)
@@ -660,14 +700,14 @@ function TextStyleControls() {
                     );
                 })}
             </div>
-            <div className="toggle-row align-row" role="group" aria-label="정렬">
+            <div className="toggle-row align-row" role="group" aria-label={messages.propertyPanel.align}>
                 {ALIGN_OPTIONS.map((option) => (
                     <button
                         key={option.align}
                         type="button"
                         className={joinClassNames('button', 'icon-only', align === option.align && 'is-active')}
-                        title={option.label}
-                        aria-label={option.label}
+                        title={messages.propertyPanel.alignments[option.align]}
+                        aria-label={messages.propertyPanel.alignments[option.align]}
                         aria-pressed={align === option.align}
                         onMouseDown={keepEditorFocus}
                         onClick={() => setTextAlign(option.align)}
@@ -681,8 +721,8 @@ function TextStyleControls() {
                         type="button"
                         className={joinClassNames('button', 'icon-only', index === 0 && 'group-start',
                             verticalAlign === option.align && 'is-active')}
-                        title={option.label}
-                        aria-label={option.label}
+                        title={messages.propertyPanel.alignments[option.align]}
+                        aria-label={messages.propertyPanel.alignments[option.align]}
                         aria-pressed={verticalAlign === option.align}
                         onMouseDown={keepEditorFocus}
                         onClick={() => setVerticalAlign(option.align)}
@@ -692,13 +732,13 @@ function TextStyleControls() {
                 ))}
             </div>
             <div className="select-row spacing-row">
-                <span>글자 크기</span>
+                <span>{messages.propertyPanel.fontSize}</span>
                 <div className="font-size-control">
                     <button
                         type="button"
                         className="button icon-only"
-                        title="글자 작게 (Ctrl+Shift+<)"
-                        aria-label="글자 작게"
+                        title={messages.propertyPanel.smallerTextTitle}
+                        aria-label={messages.propertyPanel.smallerText}
                         disabled={!canShrink}
                         onClick={() => stepFontSize(-1)}
                     >
@@ -706,11 +746,11 @@ function TextStyleControls() {
                     </button>
                     <select
                         className="select"
-                        aria-label="글자 크기"
+                        aria-label={messages.propertyPanel.fontSize}
                         value={fontSize ?? ''}
                         onChange={(event) => setFontSize(Number(event.target.value))}
                     >
-                        {fontSize === null && <option value="" disabled>여러 값</option>}
+                        {fontSize === null && <option value="" disabled>{messages.common.multipleValues}</option>}
                         {withValue(FONT_SIZES, fontSize).map((size) => (
                             <option key={size} value={size}>{size}px</option>
                         ))}
@@ -718,8 +758,8 @@ function TextStyleControls() {
                     <button
                         type="button"
                         className="button icon-only"
-                        title="글자 크게 (Ctrl+Shift+>)"
-                        aria-label="글자 크게"
+                        title={messages.propertyPanel.largerTextTitle}
+                        aria-label={messages.propertyPanel.largerText}
                         disabled={!canGrow}
                         onClick={() => stepFontSize(1)}
                     >
@@ -728,19 +768,21 @@ function TextStyleControls() {
                 </div>
             </div>
             <label className="select-row spacing-row">
-                행간
+                {messages.propertyPanel.lineSpacing}
                 <select
                     className="select"
                     value={lineSpacing ?? ''}
                     onChange={(event) => setLineSpacing(Number(event.target.value))}
                 >
-                    {lineSpacing === null && <option value="" disabled>여러 값</option>}
+                    {lineSpacing === null && <option value="" disabled>{messages.common.multipleValues}</option>}
                     {withValue(LINE_SPACINGS, lineSpacing).map((spacing) => (
-                        <option key={spacing} value={spacing}>{(spacing / 100).toFixed(1)}배</option>
+                        <option key={spacing} value={spacing}>
+                            {messages.propertyPanel.lineSpacingValue((spacing / 100).toFixed(1))}
+                        </option>
                     ))}
                 </select>
             </label>
-            <div className="field-label">글자 색</div>
+            <div className="field-label">{messages.propertyPanel.textColor}</div>
             <TextColorPicker color={color} />
         </>
     );
@@ -748,6 +790,7 @@ function TextStyleControls() {
 
 /** Text color swatches and a custom color. The custom picker keeps the text editor open while it chooses. */
 function TextColorPicker({ color }: { color: string | null }) {
+    const messages = useMessages();
     const isCustom = color !== null && !TEXT_COLOR_SWATCHES.some((swatch) => swatch.color === color);
     const colorInputRef = useRef<HTMLInputElement>(null);
 
@@ -767,24 +810,24 @@ function TextColorPicker({ color }: { color: string | null }) {
                     className={joinClassNames('fill-swatch', 'text-color-swatch',
                         color === swatch.color && 'is-active')}
                     style={{ color: swatch.color }}
-                    title={swatch.label}
-                    aria-label={`글자 색 ${swatch.label}`}
+                    title={messages.colors[swatch.name]}
+                    aria-label={messages.propertyPanel.textColorSwatch(messages.colors[swatch.name])}
                     aria-pressed={color === swatch.color}
                     onMouseDown={keepEditorFocus}
                     onClick={() => setTextColor(swatch.color)}
                 >
-                    가
+                    {messages.propertyPanel.textColorSample}
                 </button>
             ))}
             <label
                 className={joinClassNames('fill-swatch', 'is-custom', isCustom && 'is-active')}
                 style={isCustom ? { background: color } : undefined}
-                title="다른 색"
+                title={messages.common.otherColor}
             >
                 <input
                     ref={colorInputRef}
                     type="color"
-                    aria-label="다른 글자 색"
+                    aria-label={messages.propertyPanel.otherTextColor}
                     data-keeps-text-editor=""
                     value={color ?? DEFAULT_TEXT_COLOR}
                     onChange={(event) => previewTextColor(event.target.value)}
@@ -797,6 +840,7 @@ function TextColorPicker({ color }: { color: string | null }) {
 
 /** Line color swatches, the same colors as the text colors, and a custom color. */
 function LineColorPicker({ lines }: { lines: DiagramLine[] }) {
+    const messages = useMessages();
     const lineIds = lines.map((line) => line.id);
     const color = getCommonValue(lines.map((line) => line.color));
     const isCustom = color !== null && !TEXT_COLOR_SWATCHES.some((swatch) => swatch.color === color);
@@ -818,8 +862,8 @@ function LineColorPicker({ lines }: { lines: DiagramLine[] }) {
                     className={joinClassNames('fill-swatch', 'line-color-swatch',
                         color === swatch.color && 'is-active')}
                     style={{ color: swatch.color }}
-                    title={swatch.label}
-                    aria-label={`선 색 ${swatch.label}`}
+                    title={messages.colors[swatch.name]}
+                    aria-label={messages.propertyPanel.lineColorSwatch(messages.colors[swatch.name])}
                     aria-pressed={color === swatch.color}
                     onClick={() => updateLineProperties(lineIds, { color: swatch.color })}
                 />
@@ -827,12 +871,12 @@ function LineColorPicker({ lines }: { lines: DiagramLine[] }) {
             <label
                 className={joinClassNames('fill-swatch', 'is-custom', isCustom && 'is-active')}
                 style={isCustom ? { background: color } : undefined}
-                title="다른 색"
+                title={messages.common.otherColor}
             >
                 <input
                     ref={colorInputRef}
                     type="color"
-                    aria-label="다른 선 색"
+                    aria-label={messages.propertyPanel.otherLineColor}
                     value={color ?? DEFAULT_LINE_COLOR}
                     onChange={(event) => previewLineColor(lineIds, event.target.value)}
                     onBlur={endGesture}
@@ -844,6 +888,7 @@ function LineColorPicker({ lines }: { lines: DiagramLine[] }) {
 
 /** Outline button for the selection: the border of the selected cells or nodes, and the selected lines. */
 function CellStyleControls() {
+    const messages = useMessages();
     const diagram = useEditorStore((state) => state.diagram);
     const selection = useEditorStore((state) => state.selection);
     const values = getStyleValues(diagram, selection, 'dashed');
@@ -854,11 +899,11 @@ function CellStyleControls() {
             <button
                 type="button"
                 className={joinClassNames('button', isActive && 'is-active', 'style-dashed')}
-                title="점선 테두리"
+                title={messages.propertyPanel.dashedBorder}
                 aria-pressed={isActive}
                 onClick={() => setStyle('dashed', !isActive)}
             >
-                점선 테두리
+                {messages.propertyPanel.dashedBorder}
             </button>
         </div>
     );
@@ -874,6 +919,7 @@ function getFillValues(nodes: DiagramNode[], range: CellRange | undefined): stri
 
 /** Preset background colors, a transparent choice, and a custom color picker for a block of cells or every cell. */
 function FillPicker({ nodes, range }: { nodes: DiagramNode[]; range?: CellRange }) {
+    const messages = useMessages();
     const nodeIds = nodes.map((node) => node.id);
     const fill = getCommonValue(getFillValues(nodes, range));
     const isCustom = fill !== null && fill !== TRANSPARENT_FILL && !FILL_SWATCHES.some(({ color }) => color === fill);
@@ -888,14 +934,14 @@ function FillPicker({ nodes, range }: { nodes: DiagramNode[]; range?: CellRange 
 
     return (
         <div className="fill-picker">
-            {FILL_SWATCHES.map(({ color, label }) => (
+            {FILL_SWATCHES.map(({ color, name }) => (
                 <button
                     key={color}
                     type="button"
                     className={joinClassNames('fill-swatch', fill === color && 'is-active')}
                     style={{ background: color }}
-                    title={label}
-                    aria-label={label}
+                    title={messages.colors[name]}
+                    aria-label={messages.colors[name]}
                     aria-pressed={fill === color}
                     onClick={() => setNodeFill(nodeIds, color, range)}
                 />
@@ -903,20 +949,20 @@ function FillPicker({ nodes, range }: { nodes: DiagramNode[]; range?: CellRange 
             <button
                 type="button"
                 className={joinClassNames('fill-swatch', 'is-transparent', fill === TRANSPARENT_FILL && 'is-active')}
-                title="투명"
-                aria-label="투명"
+                title={messages.propertyPanel.transparent}
+                aria-label={messages.propertyPanel.transparent}
                 aria-pressed={fill === TRANSPARENT_FILL}
                 onClick={() => setNodeFill(nodeIds, TRANSPARENT_FILL, range)}
             />
             <label
                 className={joinClassNames('fill-swatch', 'is-custom', isCustom && 'is-active')}
                 style={isCustom ? { background: fill } : undefined}
-                title="다른 색"
+                title={messages.common.otherColor}
             >
                 <input
                     ref={colorInputRef}
                     type="color"
-                    aria-label="다른 색"
+                    aria-label={messages.common.otherColor}
                     value={fill !== null && fill !== TRANSPARENT_FILL ? fill : '#ffffff'}
                     onChange={(event) => previewNodeFill(nodeIds, event.target.value, range)}
                     onBlur={endGesture}
@@ -954,6 +1000,7 @@ interface MarkerSizeFieldProps {
  * and text that is no number keeps the size.
  */
 function MarkerSizeField({ value, onChange }: MarkerSizeFieldProps) {
+    const messages = useMessages();
     const inputId = useId();
     const [text, setText] = useState<string | null>(null);
     const [listSide, setListSide] = useState<'below' | 'above' | null>(null);
@@ -1022,7 +1069,7 @@ function MarkerSizeField({ value, onChange }: MarkerSizeFieldProps) {
 
     return (
         <div className="select-row">
-            <label htmlFor={inputId}>양 끝 모양 크기</label>
+            <label htmlFor={inputId}>{messages.propertyPanel.markerSize}</label>
             <div ref={rootRef} className="number-combo">
                 <input
                     id={inputId}
@@ -1031,8 +1078,8 @@ function MarkerSizeField({ value, onChange }: MarkerSizeFieldProps) {
                     autoComplete="off"
                     spellCheck={false}
                     value={shownText}
-                    placeholder="여러 값"
-                    title={`${MARKER_SIZE_RANGE.min}에서 ${MARKER_SIZE_RANGE.max} 사이의 정수를 입력합니다.`}
+                    placeholder={messages.common.multipleValues}
+                    title={messages.propertyPanel.markerSizeTitle(MARKER_SIZE_RANGE.min, MARKER_SIZE_RANGE.max)}
                     onMouseDown={(event) => {
                         selectsOnMouseUpRef.current = document.activeElement !== event.currentTarget;
                     }}
@@ -1068,7 +1115,7 @@ function MarkerSizeField({ value, onChange }: MarkerSizeFieldProps) {
                 <button
                     type="button"
                     className="number-combo-toggle"
-                    aria-label="양 끝 모양 크기 목록"
+                    aria-label={messages.propertyPanel.markerSizeList}
                     aria-haspopup="listbox"
                     aria-expanded={listSide !== null}
                     onClick={toggleList}
@@ -1079,7 +1126,7 @@ function MarkerSizeField({ value, onChange }: MarkerSizeFieldProps) {
                     <div
                         className={joinClassNames('number-combo-list', listSide === 'above' && 'is-above')}
                         role="listbox"
-                        aria-label="양 끝 모양 크기"
+                        aria-label={messages.propertyPanel.markerSize}
                     >
                         {sizes.map((size) => (
                             <button
@@ -1115,6 +1162,7 @@ interface MarkerPickerProps {
 const MARKER_PREVIEW_SIZE = 50;
 
 function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
+    const messages = useMessages();
     const isStart = which === 'start';
     const tip = { x: isStart ? 4 : 32, y: 11 };
     const tail = isStart ? 32 : 4;
@@ -1127,8 +1175,8 @@ function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
                     type="button"
                     role="radio"
                     className={joinClassNames('marker-option', value === marker && 'is-active')}
-                    title={LINE_MARKER_LABELS[marker]}
-                    aria-label={LINE_MARKER_LABELS[marker]}
+                    title={messages.lineMarkers[marker]}
+                    aria-label={messages.lineMarkers[marker]}
                     aria-checked={value === marker}
                     onClick={() => onChange(marker)}
                 >

@@ -1,4 +1,4 @@
-import { NODE_TYPE_LABELS } from './constants';
+import { getMessages } from '../i18n/messages';
 import { getCellIndexesInRange, getNodeName, type CellRange } from './grid';
 import type { Diagram, DiagramNode } from './types';
 
@@ -23,7 +23,7 @@ export interface SelectionSource {
 /** Name of a node on one line: the text of its first cell with text, or its type and id. */
 export function describeNode(node: DiagramNode): string {
     const text = collapseSpaces(getNodeName(node));
-    return text === '' ? `${NODE_TYPE_LABELS[node.type]} ${node.id}` : text;
+    return text === '' ? `${getMessages().nodeTypes[node.type]} ${node.id}` : text;
 }
 
 /**
@@ -32,6 +32,8 @@ export function describeNode(node: DiagramNode): string {
  */
 export function describeSelection(source: SelectionSource): string {
     const { filePath, page, diagram, cellRange } = source;
+    const messages = getMessages();
+    const reference = messages.selectionReference;
     const nodeIds = new Set(source.nodeIds);
     const lineIds = new Set(source.lineIds);
     const nodeMap = new Map(diagram.nodes.map((node) => [node.id, node]));
@@ -39,25 +41,25 @@ export function describeSelection(source: SelectionSource): string {
     const lines = diagram.lines.filter((line) => lineIds.has(line.id));
     const describeEnd = (nodeId: string | null): string => {
         const node = nodeId === null ? undefined : nodeMap.get(nodeId);
-        return node === undefined ? '연결 안 됨' : describeNode(node);
+        return node === undefined ? messages.common.notConnected : describeNode(node);
     };
     const text = [
         REFERENCE_RULE,
-        'Twin Turbo Diagrams 선택 항목',
-        `파일: ${filePath ?? '저장하지 않은 새 문서 (에이전트가 읽으려면 먼저 저장해야 합니다)'}`,
-        `페이지: ${page.name} (id: ${page.id})`,
+        reference.title,
+        reference.file(filePath ?? reference.unsavedFile),
+        reference.page(page.name, page.id),
     ];
 
     if (nodes.length > 0)
-        text.push('', `상자 ${nodes.length}개`);
+        text.push('', reference.boxCount(nodes.length));
 
     for (const node of nodes) {
         // The parent tells apart boxes of the same name, and the type marks what is no box.
         const parent = node.parentId === null ? undefined : nodeMap.get(node.parentId);
         const details = [
-            ...(node.type === 'box' ? [] : [NODE_TYPE_LABELS[node.type]]),
+            ...(node.type === 'box' ? [] : [messages.nodeTypes[node.type]]),
             `id: ${node.id}`,
-            ...(parent === undefined ? [] : [`부모: ${describeNode(parent)}`]),
+            ...(parent === undefined ? [] : [reference.parent(describeNode(parent))]),
         ];
         text.push(`- ${describeNode(node)} (${details.join(', ')})`);
 
@@ -66,12 +68,12 @@ export function describeSelection(source: SelectionSource): string {
 
         for (const index of getCellIndexesInRange(node, cellRange)) {
             const cell = node.cells[index];
-            text.push(`  - 칸 [${cell.row}, ${cell.column}]: ${collapseSpaces(cell.text) || '(빈 칸)'}`);
+            text.push(`  - ${reference.cell(cell.row, cell.column, collapseSpaces(cell.text) || reference.emptyCell)}`);
         }
     }
 
     if (lines.length > 0)
-        text.push('', `선 ${lines.length}개`);
+        text.push('', reference.lineCount(lines.length));
 
     for (const line of lines)
         text.push(`- id ${line.id}: ${describeEnd(line.start.nodeId)} → ${describeEnd(line.end.nodeId)}`);

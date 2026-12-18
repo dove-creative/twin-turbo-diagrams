@@ -1,3 +1,4 @@
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useMemo, useRef } from 'react';
 import { joinClassNames } from '../dom';
 import { searchBoxes } from '../model/boxSearch';
@@ -10,6 +11,7 @@ import { ArrowDownIcon, ArrowUpIcon, CloseIcon } from './icons';
  * result, Enter and Shift+Enter go to the next and previous ones, and Esc closes it.
  */
 export function BoxSearch() {
+    const messages = useMessages();
     const { query, index, focusRequests } = useEditorStore((state) => state.boxSearch);
     const pages = useEditorStore((state) => state.pages);
     const diagram = useEditorStore((state) => state.diagram);
@@ -29,8 +31,8 @@ export function BoxSearch() {
     const status = isEmpty
         ? ''
         : count === 0
-            ? '결과 없음'
-            : index >= 0 && index < count ? `${index + 1}/${count}` : `${count}개`;
+            ? messages.boxSearch.noResults
+            : index >= 0 && index < count ? `${index + 1}/${count}` : messages.boxSearch.count(count);
 
     return (
         <div className="box-search" role="search">
@@ -38,8 +40,8 @@ export function BoxSearch() {
                 ref={inputRef}
                 type="text"
                 className="box-search-input"
-                aria-label="상자 찾기"
-                placeholder="상자 찾기"
+                aria-label={messages.boxSearch.label}
+                placeholder={messages.boxSearch.label}
                 autoComplete="off"
                 spellCheck={false}
                 value={query}
@@ -64,13 +66,13 @@ export function BoxSearch() {
             >
                 {status}
             </span>
-            <IconButton label="이전 결과 (Shift+Enter)" isDisabled={count === 0} onClick={() => stepBoxSearch(-1)}>
+            <IconButton label={messages.boxSearch.previous} isDisabled={count === 0} onClick={() => stepBoxSearch(-1)}>
                 <ArrowUpIcon size={16} />
             </IconButton>
-            <IconButton label="다음 결과 (Enter)" isDisabled={count === 0} onClick={() => stepBoxSearch(1)}>
+            <IconButton label={messages.boxSearch.next} isDisabled={count === 0} onClick={() => stepBoxSearch(1)}>
                 <ArrowDownIcon size={16} />
             </IconButton>
-            <IconButton label="닫기 (Esc)" onClick={closeBoxSearch}>
+            <IconButton label={messages.common.close} onClick={closeBoxSearch}>
                 <CloseIcon size={16} />
             </IconButton>
         </div>

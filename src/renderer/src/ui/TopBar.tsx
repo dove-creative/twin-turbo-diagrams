@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { LANGUAGE_NAMES, LANGUAGES, type Language, type LanguageSetting } from '../../../shared/language';
 import { joinClassNames, useMediaQuery } from '../dom';
+import { getLanguage, type Messages } from '../i18n/messages';
+import { useMessages } from '../i18n/useMessages';
 import {
     isDirty,
     openHelp,
     redo,
+    setLanguagePreference,
     setPathCopyNotice,
     setTool,
     toggleBottomPanel,
@@ -29,6 +33,7 @@ import { RecentFilesMenu } from './RecentFilesMenu';
 import {
     ArrowIcon,
     BottomPanelIcon,
+    CheckIcon,
     ChevronRightIcon,
     HandIcon,
     LeftPanelIcon,
@@ -46,6 +51,8 @@ interface MenuCommand {
     /** Tooltip of the command. */
     title?: string;
     isDisabled?: boolean;
+    /** Whether the command is the chosen one of a group, which the menu marks. Other commands leave it out. */
+    isChecked?: boolean;
     action: () => unknown;
 }
 
@@ -64,41 +71,71 @@ const NARROW_WINDOW_QUERY = '(max-width: 1100px)';
 /** Time that the pointer rests on an entry of the folded menu before its submenu opens or another one closes. */
 const SUBMENU_DELAY_MS = 150;
 
-const FILE_MENU_ITEMS: MenuItems = [
-    { label: '새로 만들기', shortcut: 'Ctrl+N', action: newDocument },
-    { label: '열기...', shortcut: 'Ctrl+O', action: openDocument },
-    null,
-    { label: '저장', shortcut: 'Ctrl+S', action: () => saveDocument() },
-    { label: '다른 이름으로 저장...', shortcut: 'Ctrl+Shift+S', action: () => saveDocument(true) },
-];
+function getFileMenuItems(messages: Messages): MenuItems {
+    const { topBar } = messages;
+    return [
+        { label: topBar.new, shortcut: 'Ctrl+N', action: newDocument },
+        { label: topBar.open, shortcut: 'Ctrl+O', action: openDocument },
+        null,
+        { label: topBar.save, shortcut: 'Ctrl+S', action: () => saveDocument() },
+        { label: topBar.saveAs, shortcut: 'Ctrl+Shift+S', action: () => saveDocument(true) },
+    ];
+}
 
 /** Time that the status line tells that the path was copied. */
 const PATH_COPY_NOTICE_MS = 2000;
 
-/** The project's README on GitHub, which is the full usage guide. */
-const USAGE_PAGE_URL = 'https://github.com/dove-creative/twin-turbo-diagrams#readme';
+/** The project's README on GitHub in each language, which is the full usage guide. */
+const USAGE_PAGE_URLS: Record<Language, string> = {
+    en: 'https://github.com/dove-creative/twin-turbo-diagrams#readme',
+    ko: 'https://github.com/dove-creative/twin-turbo-diagrams/blob/main/README.ko.md',
+};
 
-/** Opens the usage guide in the browser. F1 still opens the usage in the help dialog, which works offline. */
+/**
+ * Opens the usage guide in the language of the editor in the browser. F1 still opens the usage in the help dialog,
+ * which works offline.
+ */
 async function openUsagePage(): Promise<void> {
-    const error = await window.desktopApi.openLink(USAGE_PAGE_URL, null);
+    const error = await window.desktopApi.openLink(USAGE_PAGE_URLS[getLanguage()], null);
 
     if (error !== null)
         await window.desktopApi.showError(error);
 }
 
-const HELP_MENU_ITEMS: MenuItems = [
-    { label: '사용법', action: () => void openUsagePage() },
-    { label: '단축키', action: () => openHelp('shortcuts') },
-];
+function getHelpMenuItems(messages: Messages): MenuItems {
+    return [
+        { label: messages.topBar.usage, action: () => void openUsagePage() },
+        { label: messages.topBar.shortcuts, action: () => openHelp('shortcuts') },
+    ];
+}
 
-const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
-    { tool: 'select', label: '선택 (V)', icon: <PointerIcon /> },
-    { tool: 'hand', label: '화면 이동 (H, 또는 Space를 누른 채 끌기)', icon: <HandIcon /> },
-    { tool: 'arrow', label: '화살표 (A)', icon: <ArrowIcon /> },
-    { tool: 'line', label: '선 (L)', icon: <LineIcon /> },
+/** The system's language, then each language by its own name, with the chosen one marked. */
+function getLanguageMenuItems(messages: Messages, setting: LanguageSetting): MenuItems {
+    return [
+        {
+            label: messages.language.system,
+            title: messages.language.systemTitle,
+            isChecked: setting === 'system',
+            action: () => setLanguagePreference('system'),
+        },
+        null,
+        ...LANGUAGES.map((language) => ({
+            label: LANGUAGE_NAMES[language],
+            isChecked: setting === language,
+            action: () => setLanguagePreference(language),
+        })),
+    ];
+}
+
+const TOOLS: { tool: Tool; icon: ReactNode }[] = [
+    { tool: 'select', icon: <PointerIcon /> },
+    { tool: 'hand', icon: <HandIcon /> },
+    { tool: 'arrow', icon: <ArrowIcon /> },
+    { tool: 'line', icon: <LineIcon /> },
 ];
 
 export function TopBar() {
+    const messages = useMessages();
     const filePath = useEditorStore((state) => state.filePath);
     const suggestedPath = useEditorStore((state) => state.suggestedPath);
     const hasChanges = useEditorStore(isDirty);
@@ -113,8 +150,8 @@ export function TopBar() {
     const pathCopyNotice = useEditorStore((state) => state.pathCopyNotice);
     const isNarrow = useMediaQuery(NARROW_WINDOW_QUERY);
     const status = pathCopyNotice !== null && pathCopyNotice.path === filePath && fileNotice === null
-        ? '경로를 복사했습니다.'
-        : getStatus(filePath, hasChanges, fileNotice);
+        ? messages.topBar.status.pathCopied
+        : getStatus(filePath, hasChanges, fileNotice, messages);
 
     useEffect(() => {
         if (pathCopyNotice === null)
@@ -134,28 +171,41 @@ export function TopBar() {
                     <div className="document-status">{status}</div>
                 </div>
                 <div className="toolbar-separator" />
-                <IconButton label="도형 패널 ([)" isActive={isShapePanelOpen} onClick={toggleShapePanel}>
+                <IconButton label={messages.topBar.shapePanel} isActive={isShapePanelOpen} onClick={toggleShapePanel}>
                     <LeftPanelIcon />
                 </IconButton>
-                <IconButton label="실행 취소 (Ctrl+Z)" isDisabled={!canUndo} onClick={undo}>
+                <IconButton label={messages.topBar.undo} isDisabled={!canUndo} onClick={undo}>
                     <UndoIcon />
                 </IconButton>
-                <IconButton label="다시 실행 (Ctrl+Y)" isDisabled={!canRedo} onClick={redo}>
+                <IconButton label={messages.topBar.redo} isDisabled={!canRedo} onClick={redo}>
                     <RedoIcon />
                 </IconButton>
             </div>
             <div className="tool-group">
-                {TOOLS.map(({ tool, label, icon }) => (
-                    <IconButton key={tool} label={label} isActive={activeTool === tool} onClick={() => setTool(tool)}>
+                {TOOLS.map(({ tool, icon }) => (
+                    <IconButton
+                        key={tool}
+                        label={messages.topBar.tools[tool]}
+                        isActive={activeTool === tool}
+                        onClick={() => setTool(tool)}
+                    >
                         {icon}
                     </IconButton>
                 ))}
             </div>
             <div className="top-bar-end">
-                <IconButton label="아래 패널 (')" isActive={isBottomPanelOpen} onClick={toggleBottomPanel}>
+                <IconButton
+                    label={messages.topBar.bottomPanel}
+                    isActive={isBottomPanelOpen}
+                    onClick={toggleBottomPanel}
+                >
                     <BottomPanelIcon />
                 </IconButton>
-                <IconButton label="속성 패널 (])" isActive={isPropertyPanelOpen} onClick={togglePropertyPanel}>
+                <IconButton
+                    label={messages.topBar.propertyPanel}
+                    isActive={isPropertyPanelOpen}
+                    onClick={togglePropertyPanel}
+                >
                     <RightPanelIcon />
                 </IconButton>
             </div>
@@ -167,58 +217,57 @@ function getFolder(filePath: string): string {
     return filePath.replace(/[\\/][^\\/]*$/, '');
 }
 
-function getStatus(filePath: string | null, hasChanges: boolean, fileNotice: FileNotice['kind'] | null): string {
+function getStatus(
+    filePath: string | null,
+    hasChanges: boolean,
+    fileNotice: FileNotice['kind'] | null,
+    messages: Messages,
+): string {
+    const { status } = messages.topBar;
+
     if (fileNotice === 'conflict')
-        return '다른 프로그램이 파일을 바꿨습니다.';
+        return status.conflict;
 
     if (fileNotice === 'save-failed')
-        return '자동으로 저장하지 못했습니다.';
+        return status.saveFailed;
 
     if (filePath === null)
-        return hasChanges ? '저장하지 않은 변경 사항이 있습니다.' : '아직 저장하지 않은 새 다이어그램';
+        return hasChanges ? status.unsaved : status.new;
 
-    return hasChanges ? '곧 자동으로 저장합니다.' : '모든 변경 사항이 저장되었습니다.';
+    return hasChanges ? status.saving : status.saved;
 }
 
 /** Menus and commands at the left of the bar, side by side, or under one button while they are folded. */
 function MenuBar({ isFolded }: { isFolded: boolean }) {
+    const messages = useMessages();
+    const { topBar } = messages;
     const filePath = useEditorStore((state) => state.filePath);
+    const language = useEditorStore((state) => state.language);
     const entries: (Menu | MenuCommand)[] = [
-        { label: '파일', items: FILE_MENU_ITEMS, showRecentFiles: true },
+        { label: topBar.file, items: getFileMenuItems(messages), showRecentFiles: true },
+        { label: topBar.import, title: topBar.importTitle, action: importFile },
+        { label: topBar.export, title: topBar.exportTitle, action: exportDocument },
         {
-            label: '불러오기',
-            title: '.ttd 또는 .drawio 파일의 페이지를 이 문서로 불러옵니다.',
-            action: importFile,
-        },
-        {
-            label: '내보내기',
-            title: 'PNG, PDF, SVG 이미지나 draw.io 파일로 내보냅니다. 저장 창의 파일 형식에서 고릅니다.',
-            action: exportDocument,
-        },
-        {
-            label: '경로 복사',
+            label: topBar.copyPath,
             shortcut: 'Ctrl+C',
-            title: filePath === null
-                ? '저장한 파일만 경로를 복사할 수 있습니다.'
-                : `이 파일의 경로를 복사합니다. 아무것도 고르지 않고 Ctrl+C를 눌러도 됩니다.\n${filePath}`,
+            title: filePath === null ? topBar.copyPathUnsaved : topBar.copyPathTitle(filePath),
             isDisabled: filePath === null,
             action: copyFilePath,
         },
         {
-            label: '폴더 열기',
-            title: filePath === null
-                ? '저장한 파일만 폴더를 열 수 있습니다.'
-                : `이 파일이 있는 폴더를 열고 파일을 선택합니다.\n${getFolder(filePath)}`,
+            label: topBar.openFolder,
+            title: filePath === null ? topBar.openFolderUnsaved : topBar.openFolderTitle(getFolder(filePath)),
             isDisabled: filePath === null,
             action: showFileInFolder,
         },
-        { label: '도움말', items: HELP_MENU_ITEMS },
+        { label: messages.language.menu, items: getLanguageMenuItems(messages, language) },
+        { label: topBar.help, items: getHelpMenuItems(messages) },
     ];
 
     if (isFolded) {
         return (
             <nav className="menu-bar">
-                <MenuButton label="메뉴" icon={<MenuIcon />}>
+                <MenuButton label={topBar.menu} icon={<MenuIcon />}>
                     {(close) => <FoldedMenu entries={entries} onClose={close} />}
                 </MenuButton>
             </nav>
@@ -375,7 +424,8 @@ function MenuItem({ command, onClose }: { command: MenuCommand; onClose: () => v
     return (
         <button
             type="button"
-            role="menuitem"
+            role={command.isChecked === undefined ? 'menuitem' : 'menuitemradio'}
+            aria-checked={command.isChecked}
             className="menu-item"
             disabled={command.isDisabled}
             title={command.title}
@@ -384,7 +434,12 @@ function MenuItem({ command, onClose }: { command: MenuCommand; onClose: () => v
                 void command.action();
             }}
         >
-            <span>{command.label}</span>
+            <span className="menu-label">
+                {command.isChecked !== undefined && (
+                    <span className="menu-check">{command.isChecked && <CheckIcon size={14} />}</span>
+                )}
+                {command.label}
+            </span>
             {command.shortcut !== undefined && <span className="menu-shortcut">{command.shortcut}</span>}
         </button>
     );

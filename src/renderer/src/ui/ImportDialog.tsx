@@ -1,4 +1,6 @@
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useRef, useState } from 'react';
+import type { DrawioChange } from '../model/drawio/cells';
 import { importDrawio } from '../model/drawio/importDrawio';
 import { readPageModel } from '../model/drawio/xml';
 import { createPage, isEmptyDiagram } from '../model/pages';
@@ -30,25 +32,13 @@ interface DrawioOptions {
  */
 type Conversion = 'none' | 'ttc';
 
-const CONVERSIONS: { value: Conversion; label: string; hint: string }[] = [
-    {
-        value: 'none',
-        label: '도형을 그대로 가져오기',
-        hint: 'draw.io의 도형을 하나씩 상자로 가져오고, 명시된 포함관계만 읽습니다.',
-    },
-    {
-        value: 'ttc',
-        label: 'TTC 포함관계 복원',
-        hint: '변 하나를 통째로 맞댄 상자를 한 상자의 칸으로 합친 뒤, 이름 칸이 있는 카드의 본문에 완전히 들어간 '
-            + '도형을 그 칸의 자식으로 묶습니다. 도형의 위치와 크기는 바꾸지 않습니다.',
-    },
-];
+const CONVERSIONS: readonly Conversion[] = ['none', 'ttc'];
 
 /** A page of the file as it would come into the editor, with what the import had to change. */
 interface PagePreview {
     name: string;
     diagram: Diagram;
-    changes: Map<string, number>;
+    changes: Map<DrawioChange, number>;
 }
 
 /**
@@ -57,6 +47,8 @@ interface PagePreview {
  * single chosen page can instead go onto the active page.
  */
 export function ImportDialog({ request, onClose }: Props) {
+    const messages = useMessages();
+    const text = messages.importDialog;
     const { mode, source } = request;
     const ref = useRef<HTMLDialogElement>(null);
     const pageCount = source.kind === 'drawio' ? source.pages.length : source.document.pages.length;
@@ -137,11 +129,11 @@ export function ImportDialog({ request, onClose }: Props) {
     const nodeCount = chosenPreviews?.reduce((sum, preview) => sum + preview.diagram.nodes.length, 0) ?? 0;
     const lineCount = chosenPreviews?.reduce((sum, preview) => sum + preview.diagram.lines.length, 0) ?? 0;
     const paper = chosenPreviews?.length === 1 ? chosenPreviews[0].diagram.paper : undefined;
-    const changes = new Map<string, number>();
+    const changes = new Map<DrawioChange, number>();
 
     for (const preview of chosenPreviews ?? []) {
-        for (const [message, count] of preview.changes)
-            changes.set(message, (changes.get(message) ?? 0) + count);
+        for (const [change, count] of preview.changes)
+            changes.set(change, (changes.get(change) ?? 0) + count);
     }
 
     return (
@@ -158,8 +150,8 @@ export function ImportDialog({ request, onClose }: Props) {
             }}
         >
             <div className="panel-header">
-                <h2 id="import-title">{mode === 'open' ? 'draw.io 파일 열기' : '불러오기'}</h2>
-                <IconButton label="닫기 (Esc)" isDisabled={busy} onClick={onClose}>
+                <h2 id="import-title">{mode === 'open' ? text.openTitle : text.importTitle}</h2>
+                <IconButton label={messages.common.close} isDisabled={busy} onClick={onClose}>
                     <CloseIcon size={16} />
                 </IconButton>
             </div>
@@ -168,7 +160,7 @@ export function ImportDialog({ request, onClose }: Props) {
                 {mode === 'import' && (
                     <div role="group" aria-labelledby="import-pages-label">
                         <div className="select-row">
-                            <span id="import-pages-label">페이지</span>
+                            <span id="import-pages-label">{text.pages}</span>
                             {pageCount > 1 && (
                                 <button
                                     type="button"
@@ -178,7 +170,7 @@ export function ImportDialog({ request, onClose }: Props) {
                                         ? []
                                         : Array.from({ length: pageCount }, (_, i) => i))}
                                 >
-                                    {chosen.length === pageCount ? '모두 해제' : '모두 선택'}
+                                    {chosen.length === pageCount ? text.deselectAll : text.selectAll}
                                 </button>
                             )}
                         </div>
@@ -198,8 +190,8 @@ export function ImportDialog({ request, onClose }: Props) {
                     </div>
                 )}
                 {isDrawio && (
-                    <div role="radiogroup" aria-label="도형 변환">
-                        {CONVERSIONS.map(({ value, label, hint }) => (
+                    <div role="radiogroup" aria-label={text.conversion}>
+                        {CONVERSIONS.map((value) => (
                             <div key={value}>
                                 <label className="checkbox-row">
                                     <input
@@ -209,30 +201,37 @@ export function ImportDialog({ request, onClose }: Props) {
                                         disabled={busy}
                                         onChange={() => setConversion(value)}
                                     />
-                                    {label}
+                                    {text.conversions[value]}
                                 </label>
-                                <p className="hint">{hint}</p>
+                                <p className="hint">{text.conversionHints[value]}</p>
                             </div>
                         ))}
                     </div>
                 )}
                 <div className="import-summary" aria-live="polite">
                     {error && <div role="alert">{error}</div>}
-                    {!error && !chosenPreviews && '페이지를 읽는 중입니다…'}
-                    {chosenPreviews?.length === 0 && '불러올 페이지를 고르세요.'}
+                    {!error && !chosenPreviews && text.reading}
+                    {chosenPreviews?.length === 0 && text.choosePages}
                     {chosenPreviews && chosenPreviews.length > 0 && (
                         <>
                             <strong>
-                                {(mode === 'open' || chosenPreviews.length > 1) && `페이지 ${chosenPreviews.length}개 · `}
-                                상자 {nodeCount}개 · 선 {lineCount}개
+                                {[
+                                    ...(mode === 'open' || chosenPreviews.length > 1
+                                        ? [text.pageCount(chosenPreviews.length)]
+                                        : []),
+                                    text.boxCount(nodeCount),
+                                    text.lineCount(lineCount),
+                                ].join(' · ')}
                             </strong>
-                            {paper && <span> · 원본 용지 {paper.width} × {paper.height}px</span>}
+                            {paper && <span> · {text.paper(paper.width, paper.height)}</span>}
                             {isDrawio && (changes.size === 0
-                                ? <p className="hint">대체하거나 생략할 항목이 없습니다.</p>
+                                ? <p className="hint">{text.noChanges}</p>
                                 : (
                                     <ul className="help-list">
-                                        {Array.from(changes, ([message, count]) => (
-                                            <li key={message}>{message} ({count}건)</li>
+                                        {Array.from(changes, ([change, count]) => (
+                                            <li key={change}>
+                                                {text.changeCount(messages.drawioChanges[change], count)}
+                                            </li>
                                         ))}
                                     </ul>
                                 ))}
@@ -241,18 +240,18 @@ export function ImportDialog({ request, onClose }: Props) {
                 </div>
                 {mode === 'open' && (
                     <p className="hint">
-                        모든 페이지를 새 문서로 열고 선의 경로를 다시 계산합니다. 저장할 때 .ttd 파일을 만듭니다.
+                        {text.openHint}
                     </p>
                 )}
                 {mode === 'import' && isPageEmpty && (
                     <p className="hint">
                         {chosen.length > 1
-                            ? '현재 페이지가 비어 있어 첫 페이지는 이 페이지에, 나머지는 그 뒤에 새 페이지로 불러옵니다.'
-                            : '현재 페이지가 비어 있어 이 페이지에 불러옵니다.'}
+                            ? text.emptyPageHintMany
+                            : text.emptyPageHint}
                     </p>
                 )}
                 {mode === 'import' && !isPageEmpty && (
-                    <div role="radiogroup" aria-label="불러올 곳">
+                    <div role="radiogroup" aria-label={text.destination}>
                         <label className="checkbox-row">
                             <input
                                 type="radio"
@@ -261,7 +260,7 @@ export function ImportDialog({ request, onClose }: Props) {
                                 disabled={busy}
                                 onChange={() => setIsPaste(false)}
                             />
-                            새 페이지로 추가
+                            {text.asNewPages}
                         </label>
                         <label className="checkbox-row">
                             <input
@@ -271,24 +270,24 @@ export function ImportDialog({ request, onClose }: Props) {
                                 disabled={busy || !canPaste}
                                 onChange={() => setIsPaste(true)}
                             />
-                            현재 페이지에 붙여넣기
+                            {text.intoCurrentPage}
                         </label>
                         <p className="hint">
                             {canPaste
-                                ? '붙여넣은 도형은 화면 가운데에 놓이고 선택됩니다.'
-                                : '붙여넣기는 페이지를 하나만 골랐을 때 할 수 있습니다.'}
+                                ? text.pasteHint
+                                : text.pasteUnavailable}
                         </p>
                     </div>
                 )}
             </div>
             <div className="button-row">
-                <button className="button" disabled={busy} onClick={onClose}>취소</button>
+                <button className="button" disabled={busy} onClick={onClose}>{messages.common.cancel}</button>
                 <button
                     className="button primary"
                     disabled={!chosenPreviews || chosenPreviews.length === 0 || busy}
                     onClick={() => void confirm()}
                 >
-                    {mode === 'open' ? '열기' : '불러오기'}
+                    {mode === 'open' ? text.open : text.import}
                 </button>
             </div>
         </dialog>

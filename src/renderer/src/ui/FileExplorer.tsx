@@ -1,3 +1,5 @@
+import { getMessages } from '../i18n/messages';
+import { useMessages } from '../i18n/useMessages';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { FolderEntry } from '../../../shared/desktopApi';
 import { hasDiagramExtension, hasDrawioExtension } from '../../../shared/diagramFile';
@@ -100,7 +102,7 @@ async function openEntry(entry: FolderEntry): Promise<void> {
     const error = await window.desktopApi.openLink(entry.path, null);
 
     if (error !== null)
-        await window.desktopApi.showError(`파일을 열 수 없습니다.\n${error}`);
+        await window.desktopApi.showError(`${getMessages().common.cannotOpenFile}\n${error}`);
 }
 
 interface FileExplorerProps {
@@ -109,6 +111,7 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer({ onShowFile }: FileExplorerProps) {
+    const messages = useMessages();
     const filePath = useEditorStore((state) => state.filePath);
     const width = useEditorStore((state) => state.fileExplorerWidth);
     const [rootPath, setRootPath] = useState<string | null>(null);
@@ -320,17 +323,17 @@ export function FileExplorer({ onShowFile }: FileExplorerProps) {
     let notice: string | null = null;
 
     if (rootPath === null)
-        notice = '저장한 파일을 열면 그 파일이 있는 폴더를 이곳에서 봅니다.';
+        notice = messages.fileExplorer.noFile;
     else if (rootListing === 'error')
-        notice = '폴더를 읽을 수 없습니다.';
+        notice = messages.fileExplorer.unreadable;
     else if (rootListing !== undefined && rootListing.length === 0)
-        notice = '빈 폴더입니다.';
+        notice = messages.fileExplorer.empty;
 
     return (
-        <section ref={explorerRef} className="file-explorer" aria-label="파일 탐색기" style={{ width }}>
+        <section ref={explorerRef} className="file-explorer" aria-label={messages.fileExplorer.label} style={{ width }}>
             <ResizeHandle
                 dimension="width"
-                label="파일 탐색기 너비"
+                label={messages.fileExplorer.width}
                 className="file-explorer-resize-handle"
                 getSize={() => explorerRef.current?.getBoundingClientRect().width ?? width}
                 getMaxSize={() => {
@@ -343,19 +346,23 @@ export function FileExplorer({ onShowFile }: FileExplorerProps) {
             />
             <div className="file-explorer-header">
                 <IconButton
-                    label="상위 폴더"
+                    label={messages.fileExplorer.parent}
                     isDisabled={parentPath === null}
                     onClick={() => setRootPath(parentPath)}
                 >
                     <ArrowUpIcon size={16} />
                 </IconButton>
                 <span className="file-explorer-folder" title={rootPath ?? undefined}>
-                    {rootPath === null ? '파일' : getFolderName(rootPath)}
+                    {rootPath === null ? messages.fileExplorer.files : getFolderName(rootPath)}
                 </span>
-                <IconButton label="열린 파일이 있는 폴더로 가기" isDisabled={filePath === null} onClick={revealOpenFile}>
+                <IconButton
+                    label={messages.fileExplorer.reveal}
+                    isDisabled={filePath === null}
+                    onClick={revealOpenFile}
+                >
                     <TargetIcon size={16} />
                 </IconButton>
-                <IconButton label="새로 고침" isDisabled={rootPath === null} onClick={refresh}>
+                <IconButton label={messages.fileExplorer.refresh} isDisabled={rootPath === null} onClick={refresh}>
                     <RefreshIcon size={16} />
                 </IconButton>
             </div>

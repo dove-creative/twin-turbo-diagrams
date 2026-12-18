@@ -1,5 +1,6 @@
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { getMessages } from '../i18n/messages';
 import { FONT_FAMILY, FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { buildNodeMap, getRenderOrder } from '../model/diagram';
 import { hasGrid } from '../model/grid';
@@ -113,7 +114,7 @@ export async function toPng(image: DiagramImage): Promise<Uint8Array> {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
 
     if (blob === null)
-        throw new Error('PNG 이미지를 만들 수 없습니다.');
+        throw new Error(getMessages().document.cannotMakePng);
 
     return new Uint8Array(await blob.arrayBuffer());
 }

@@ -1,3 +1,4 @@
+import { isLanguageSetting, type LanguageSetting } from '../../../shared/language';
 import { DEFAULT_LINE_COLOR, DEFAULT_MARKER_SIZE, LINE_MARKERS } from '../model/constants';
 import type { LineMarker, LineStyle } from '../model/types';
 
@@ -26,6 +27,8 @@ export const BOTTOM_PANEL_HEIGHT = { default: 280, min: 120, max: 1600 };
 export const FILE_EXPLORER_WIDTH = { default: 260, min: 160, max: 1600 };
 
 export interface Preferences {
+    /** Language of the editor's own text. Every window of the app follows it. */
+    language: LanguageSetting;
     /** Style of new arrows. A new plain line takes only its marker size. */
     lineStyle: LineStyle;
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
@@ -44,6 +47,7 @@ export interface Preferences {
 const STORAGE_KEY = 'twin-turbo-diagrams.preferences';
 
 const DEFAULT_PREFERENCES: Preferences = {
+    language: 'system',
     lineStyle: DEFAULT_LINE_STYLE,
     isGridVisible: true,
     propertyPanelWidth: PROPERTY_PANEL_WIDTH.default,
@@ -76,6 +80,7 @@ export function loadPreferences(): Preferences {
     const { memoHeight } = saved;
 
     return {
+        language: isLanguageSetting(saved.language) ? saved.language : DEFAULT_PREFERENCES.language,
         lineStyle: readLineStyle(saved.lineStyle),
         isGridVisible: readFlag('isGridVisible'),
         propertyPanelWidth: readSize(saved.propertyPanelWidth, PROPERTY_PANEL_WIDTH) ?? PROPERTY_PANEL_WIDTH.default,
@@ -91,11 +96,11 @@ export function loadPreferences(): Preferences {
 /** The preferences among the fields of `source`, such as the editor state, without the other fields. */
 export function pickPreferences(source: Preferences): Preferences {
     const {
-        lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
+        language, lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
         isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
     } = source;
     return {
-        lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
+        language, lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
         isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
     };
 }

@@ -1,10 +1,9 @@
+import { getMessages } from '../i18n/messages';
 import {
     DEFAULT_LINE_COLOR,
     DEFAULT_MARKER_SIZE,
     DEFAULT_NODE_FONT_SIZES,
     DEFAULT_NODE_SIZES,
-    DEFAULT_NODE_TEXTS,
-    DEFAULT_TITLE_TEXT,
     DEFAULT_TITLED_BOX_SIZE,
     GRID_SIZE,
     TITLE_HEIGHT,
@@ -38,6 +37,11 @@ export function createId(): string {
     return crypto.randomUUID().replaceAll('-', '').slice(0, 10);
 }
 
+/** Text of a new node. A box starts empty; a text node has no outline, so it needs text to be seen. */
+export function getDefaultNodeText(type: NodeType): string {
+    return type === 'text' ? getMessages().newShapes.text : '';
+}
+
 export function createNode(type: NodeType, position: Point, parentId: string | null): DiagramNode {
     const size = DEFAULT_NODE_SIZES[type];
     return {
@@ -50,7 +54,7 @@ export function createNode(type: NodeType, position: Point, parentId: string | n
         height: size.height,
         columnLines: [],
         rowLines: [],
-        cells: createSingleCell(type, DEFAULT_NODE_TEXTS[type]),
+        cells: createSingleCell(type, getDefaultNodeText(type)),
         summary: '',
         detail: '',
         link: '',
@@ -63,7 +67,7 @@ export function createTitledBox(position: Point, parentId: string | null): Diagr
         ...createNode('box', position, parentId),
         ...DEFAULT_TITLED_BOX_SIZE,
         rowLines: [TITLE_HEIGHT],
-        cells: [createCell(0, 0, DEFAULT_TITLE_TEXT), createCell(1, 0)]
+        cells: [createCell(0, 0, getMessages().newShapes.title), createCell(1, 0)]
             .map((cell) => ({ ...cell, fontSize: DEFAULT_NODE_FONT_SIZES.box })),
     };
 }

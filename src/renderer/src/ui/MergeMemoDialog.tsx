@@ -1,3 +1,4 @@
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useRef, useState } from 'react';
 import { describeNode } from '../model/selectionReference';
 import type { DiagramNode } from '../model/types';
@@ -14,6 +15,7 @@ function getMemoPreview(node: DiagramNode): string {
 
 /** Asks which memo stays when two boxes that were selected together, both with memos, merge. */
 export function MergeMemoDialog({ firstId, secondId }: { firstId: string; secondId: string }) {
+    const messages = useMessages();
     const diagram = useEditorStore((state) => state.diagram);
     const ref = useRef<HTMLDialogElement>(null);
     const [keptId, setKeptId] = useState(firstId);
@@ -41,14 +43,14 @@ export function MergeMemoDialog({ firstId, secondId }: { firstId: string; second
             }}
         >
             <div className="panel-header">
-                <h2 id="merge-memo-title">상자 합치기</h2>
-                <IconButton label="닫기 (Esc)" onClick={cancelBoxMerge}>
+                <h2 id="merge-memo-title">{messages.mergeMemo.title}</h2>
+                <IconButton label={messages.common.close} onClick={cancelBoxMerge}>
                     <CloseIcon size={16} />
                 </IconButton>
             </div>
             <div className="dialog-body">
-                <p className="hint">두 상자에 모두 메모가 있습니다. 합친 상자에 남길 메모를 고르세요.</p>
-                <div role="radiogroup" aria-label="남길 메모">
+                <p className="hint">{messages.mergeMemo.hint}</p>
+                <div role="radiogroup" aria-label={messages.mergeMemo.kept}>
                     {nodes.map((node) => (
                         <label key={node.id} className="checkbox-row merge-memo-option">
                             <input
@@ -64,11 +66,13 @@ export function MergeMemoDialog({ firstId, secondId }: { firstId: string; second
                         </label>
                     ))}
                 </div>
-                <p className="hint">고르지 않은 상자의 메모는 사라집니다. 합친 뒤 Ctrl+Z로 되돌릴 수 있습니다.</p>
+                <p className="hint">{messages.mergeMemo.warning}</p>
             </div>
             <div className="button-row">
-                <button className="button" onClick={cancelBoxMerge}>취소</button>
-                <button className="button primary" onClick={() => mergeBoxesKeeping(keptId)}>합치기</button>
+                <button className="button" onClick={cancelBoxMerge}>{messages.common.cancel}</button>
+                <button className="button primary" onClick={() => mergeBoxesKeeping(keptId)}>
+                    {messages.mergeMemo.merge}
+                </button>
             </div>
         </dialog>
     );

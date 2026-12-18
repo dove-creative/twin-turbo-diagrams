@@ -1,3 +1,5 @@
+import type { Language } from './language';
+
 // Contract between the main process, the preload bridge and the renderer.
 
 /**
@@ -130,6 +132,8 @@ export interface DesktopApi {
     /** Opens the folder of a file with the file selected, or only the folder when the file is gone. */
     showInFolder(path: string): void;
     setDirty(isDirty: boolean): void;
+    /** Tells the language of the editor, in which the main process writes its dialogs, errors and Jump List. */
+    setLanguage(language: Language): void;
 }
 
 export const IpcChannel = {
@@ -157,4 +161,5 @@ export const IpcChannel = {
     WriteClipboardText: 'clipboard:write-text',
     ShowInFolder: 'shell:show-in-folder',
     SetDirty: 'app:set-dirty',
+    SetLanguage: 'app:set-language',
 } as const;

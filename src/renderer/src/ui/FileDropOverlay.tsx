@@ -1,3 +1,4 @@
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useState, type DragEvent as ReactDragEvent } from 'react';
 import { useEditorStore, type EditorState } from '../store/editorStore';
 import { openDroppedFiles } from '../store/fileActions';
@@ -13,10 +14,11 @@ function isDialogOpen(state: EditorState): boolean {
 }
 
 /**
- * Opens a file dragged onto the window, as 파일 → 열기 opens a chosen one. While files are dragged over the window an
- * overlay covers it and takes the drop, so no part of the editor reacts to them.
+ * Opens a file dragged onto the window, as Open in the File menu opens a chosen one. While files are dragged over the
+ * window an overlay covers it and takes the drop, so no part of the editor reacts to them.
  */
 export function FileDropOverlay() {
+    const messages = useMessages();
     const [isShown, setIsShown] = useState(false);
 
     useEffect(() => {
@@ -72,8 +74,8 @@ export function FileDropOverlay() {
             }}
         >
             <div className="file-drop-message">
-                <strong>놓으면 파일을 엽니다</strong>
-                <span>.ttd 또는 .drawio 파일</span>
+                <strong>{messages.fileDrop.title}</strong>
+                <span>{messages.fileDrop.types}</span>
             </div>
         </div>
     );

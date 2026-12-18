@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { Canvas } from './canvas/Canvas';
+import { getLanguage, getMessages, subscribeLanguage } from './i18n/messages';
+import { useMessages } from './i18n/useMessages';
 import {
     closeExportDialog,
     closeImportDialog,
@@ -38,8 +40,10 @@ export function App() {
     const exportTarget = useEditorStore((state) => state.exportTarget);
     const boxMergeChoice = useEditorStore((state) => state.boxMergeChoice);
     const isBoxSearchOpen = useEditorStore((state) => state.boxSearch.isOpen);
+    const messages = useMessages();
 
     useShortcuts();
+    useLanguageSync();
     useDocumentStatusSync();
     useEffect(startFileSync, []);
     useEffect(() => watchPreferences(receivePreferences), []);
@@ -52,7 +56,7 @@ export function App() {
                 <main className="canvas-area">
                     <Canvas />
                     {isPickingLink && (
-                        <div className="canvas-banner">연결할 상자를 누르세요. Esc를 누르면 취소합니다.</div>
+                        <div className="canvas-banner">{messages.app.linkPickBanner}</div>
                     )}
                     <FileNoticeBanner />
                     <OriginNotice />
@@ -70,6 +74,22 @@ export function App() {
             <FileDropOverlay />
         </div>
     );
+}
+
+/** Mirrors the language of the editor into the page and the main process, which writes its dialogs in it. */
+function useLanguageSync(): void {
+    useEffect(() => {
+        const sync = (): void => {
+            const language = getLanguage();
+            const page = document.documentElement;
+            page.lang = language;
+            page.style.setProperty('--memo-image-label', JSON.stringify(`${getMessages().memo.image}: `));
+            window.desktopApi.setLanguage(language);
+        };
+
+        sync();
+        return subscribeLanguage(sync);
+    }, []);
 }
 
 /** Mirrors the document name and unsaved state into the window title and the main process. */

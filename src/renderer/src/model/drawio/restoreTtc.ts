@@ -36,7 +36,7 @@ export function restoreTtc(diagram: Diagram, cells: ReadonlyMap<string, Cell>, r
             current.set(child.id, { ...child, parentId: card.id, parentCell: { row: cell.row, column: cell.column } });
         }
 
-        report('TTC 카드의 본문에 그린 도형을 카드에 넣습니다.');
+        report('ttcCardBodies');
     }
 
     return { ...diagram, nodes: diagram.nodes.map((node) => current.get(node.id)!) };

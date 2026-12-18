@@ -21,6 +21,7 @@ import {
 import { findAttachCell, getCellSides, getSideMiddle, resolveEndCell } from './lineCells';
 import { joinTextLines, TEXT_STYLE_NAMES, withTextRuns, type TextStyleName } from './richText';
 import { SIDE_DIRECTIONS } from './routing';
+import { fitTextHeight } from './textMeasure';
 import type {
     CellRef,
     Diagram,
@@ -553,7 +554,7 @@ function scaleBands(sizes: number[], total: number): number[] {
 
 /**
  * One axis of a resized box, whose moving edges each go outward by `growth`, or inward when it is negative. The
- * growth stops where the box would become smaller than the smallest node size, or where a band would become smaller
+ * growth stops where a box of one band would become smaller than `leastLength`, or where a band would become smaller
  * than the smallest cell size. When the bands scale, the first `fixedCount` bands keep their sizes, and a band at the
  * smallest size stays there while the others go on shrinking.
  */
@@ -563,6 +564,7 @@ function resizeAxis(
     moves: { start: boolean; end: boolean },
     proportional: boolean,
     fixedCount: number,
+    leastLength: number,
 ): AxisSize {
     const movingCount = Number(moves.start) + Number(moves.end);
 
@@ -577,7 +579,7 @@ function resizeAxis(
 
     // A band that is already smaller than the limit does not force the box to grow; it only stops it shrinking.
     if (lines.length === 0) {
-        least = Math.ceil(Math.min(0, MIN_NODE_SIZE - length) / movingCount);
+        least = Math.ceil((leastLength - length) / movingCount);
     } else if (proportional) {
         const smallestBody = sizes.reduce((sum, size) => sum + Math.min(size, MIN_CELL_SIZE), 0);
         least = Math.ceil((smallestBody - (length - fixed)) / movingCount);
@@ -627,7 +629,7 @@ function resizeAxis(
 /**
  * Resizes a box by dragging one of its handles, named by the sides it moves, to a canvas point. The same sides of the
  * other given boxes move by the same amount, each as far as its own cells allow. A box cannot shrink past its
- * children, and its containers grow to hold it.
+ * children, and its containers grow to hold it. A text wraps in its new width, and its height holds the lines.
  */
 export function resizeBox(
     diagram: Diagram,
@@ -670,16 +672,23 @@ export function resizeBox(
             getMoves('w', 'e'),
             mode.proportional,
             0,
+            Math.min(node.width, MIN_NODE_SIZE),
         );
+        const rowMoves = getMoves('n', 's');
+        const text = node.type === 'text' ? fitTextHeight(node, { ...node, width: columns.length }) : null;
+        const height = text === null || rowMoves.start || rowMoves.end ? node.height : text.height;
         const rows = resizeAxis(
-            { start: node.y, length: node.height, lines: node.rowLines },
+            { start: node.y, length: height, lines: node.rowLines },
             rowGrowth,
-            getMoves('n', 's'),
+            rowMoves,
             mode.proportional,
             mode.proportional ? countNameRows(node, childCells) : 0,
+            text?.least ?? Math.min(node.height, MIN_NODE_SIZE),
         );
+        const isChangedText = text !== null && (columns.length !== node.width || rows.length !== node.height);
         const resized: DiagramNode = {
             ...node,
+            ...(isChangedText ? { fixedSize: true } : {}),
             x: columns.start,
             y: rows.start,
             width: columns.length,

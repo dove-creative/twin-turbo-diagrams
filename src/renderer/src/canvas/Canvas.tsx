@@ -1,3 +1,4 @@
+import { useMessages } from '../i18n/useMessages';
 import {
     useEffect,
     useLayoutEffect,
@@ -10,7 +11,7 @@ import {
     type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { GRID_SIZE } from '../model/constants';
-import { growContainers, settleIntoContainers } from '../model/containment';
+import { growContainers, settleDroppedNodes } from '../model/containment';
 import {
     addLine,
     buildNodeMap,
@@ -222,12 +223,8 @@ interface CellMenu {
     point: Point;
 }
 
-const CELL_MENU_ITEMS: { label: string; side: LineSide }[] = [
-    { label: '위에 칸 추가', side: 'top' },
-    { label: '아래에 칸 추가', side: 'bottom' },
-    { label: '왼쪽에 칸 추가', side: 'left' },
-    { label: '오른쪽에 칸 추가', side: 'right' },
-];
+/** Sides of a cell that its context menu adds a cell beside, in the order that the menu lists them. */
+const CELL_MENU_SIDES: readonly LineSide[] = ['top', 'bottom', 'left', 'right'];
 
 type HandleHit =
     | { kind: 'resize'; node: DiagramNode; handle: ResizeHandle }
@@ -240,6 +237,7 @@ function isVerticalSegment(route: Point[], index: number): boolean {
 }
 
 export function Canvas() {
+    const messages = useMessages();
     const containerRef = useRef<HTMLDivElement>(null);
     const gestureRef = useRef<Gesture | null>(null);
     const hoveredNodeIdRef = useRef<string | null>(null);
@@ -880,12 +878,13 @@ export function Canvas() {
                         next = reparentNodes(next, ids, parentId);
                     }
 
-                    // A node that enters a container, or that was freed with Ctrl, settles inside the cell under it.
+                    // Nodes that enter a container, or that were freed with Ctrl, settle together inside its cells.
                     const settlingIds = source.nodeIds.filter((_, index) => {
                         return gesture.isDetaching || gesture.dropParentIds[index] !== source.parentIds[index];
                     });
                     next = updateNodes(next, settlingIds, { parentCell: undefined });
-                    updateGesture(settleIntoContainers(next, settlingIds));
+                    const point = toWorld(event.clientX, event.clientY);
+                    updateGesture(settleDroppedNodes(next, settlingIds, source.lineIds, point));
                 }
 
                 endGesture();
@@ -1243,6 +1242,7 @@ export function Canvas() {
                     viewport={viewport}
                     overlay={overlay}
                     hoveredNode={hoveredNode}
+                    editingNodeId={editingNodeId}
                     showConnectionHandles={
                         tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
                     }
@@ -1266,9 +1266,9 @@ export function Canvas() {
             {cellMenu !== null && (
                 <ContextMenu
                     point={cellMenu.point}
-                    label="칸"
-                    items={CELL_MENU_ITEMS.map(({ label, side }) => ({
-                        label,
+                    label={messages.canvas.cellMenu}
+                    items={CELL_MENU_SIDES.map((side) => ({
+                        label: messages.canvas.addCell[side],
                         action: () => addCellBeside(cellMenu.nodeId, cellMenu.cell, side),
                     }))}
                     onClose={() => setCellMenu(null)}

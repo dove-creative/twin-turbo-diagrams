@@ -113,6 +113,7 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
             label: isGrid ? '' : getLabel(node.cells[0]),
             ttdLineSpacing: isGrid ? undefined : getLineSpacing(node.cells[0]),
             ttdBodyFontSize: bodyFontSize === FONT_SIZE ? undefined : bodyFontSize,
+            ttdFixedSize: node.fixedSize ? 1 : undefined,
             ttdSummary: node.summary || undefined,
             ttdDetail: node.detail || undefined,
             link: isUrl ? link : undefined,

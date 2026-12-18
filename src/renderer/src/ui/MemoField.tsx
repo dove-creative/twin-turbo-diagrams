@@ -1,6 +1,8 @@
+import type { Messages } from '../i18n/messages';
+import { useMessages } from '../i18n/useMessages';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
-import { Annotation, EditorState, Prec, Transaction } from '@codemirror/state';
+import { Annotation, Compartment, EditorState, Prec, Transaction, type Extension } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
 import { joinClassNames } from '../dom';
@@ -25,11 +27,13 @@ import { ResizeHandle } from './ResizeHandle';
 /** Part of the memo of a box: a short summary, and the detail that explains the box at length. */
 export type MemoPart = 'summary' | 'detail';
 
-/** Names and placeholders of the parts of a memo, which the property panel shows in this order. */
-export const MEMO_PARTS: Record<MemoPart, { label: string; placeholder: string }> = {
-    summary: { label: '개요', placeholder: '이 상자가 무엇인지 짧게 적습니다.' },
-    detail: { label: '상세', placeholder: '이 상자를 자세히 설명합니다. 마크다운을 쓸 수 있습니다.' },
-};
+/** Name and placeholder of a part of a memo in the editor's language. */
+function getPartTexts(part: MemoPart, messages: Messages): { label: string; placeholder: string } {
+    const { memo } = messages;
+    return part === 'summary'
+        ? { label: memo.summary, placeholder: memo.summaryPlaceholder }
+        : { label: memo.detail, placeholder: memo.detailPlaceholder };
+}
 
 /** Marks a transaction that brings in a memo changed outside the editor, such as by undo or by another program. */
 const outsideChange = Annotation.define<boolean>();
@@ -72,14 +76,22 @@ interface MemoFieldProps {
 
 /** Give each node its own field, with `key`, so that undo inside the editor never crosses to another node. */
 export function MemoField({ node, part, editLive, fillsPanel = false }: MemoFieldProps) {
+    const messages = useMessages();
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const memoHeight = useEditorStore((state) => state.memoHeight);
     const isEditingRef = useRef(false);
     const latest = useRef({ node, editLive });
     latest.current = { node, editLive };
-    const { label, placeholder: placeholderText } = MEMO_PARTS[part];
+    const { label, placeholder: placeholderText } = getPartTexts(part, messages);
     const labelId = `node-${part}-label`;
+    // The placeholder and the name of the editor follow the language, which may change while it is open.
+    const textCompartment = useRef(new Compartment()).current;
+    const textExtensions: Extension = [
+        placeholder(placeholderText),
+        // The bottom panel shows no labels, so the editor carries its name.
+        EditorView.contentAttributes.of(fillsPanel ? { 'aria-label': label } : { 'aria-labelledby': labelId }),
+    ];
 
     useEffect(() => {
         const finishEditing = (): void => {
@@ -100,14 +112,10 @@ export function MemoField({ node, part, editLive, fillsPanel = false }: MemoFiel
                     keymap.of([...markdownKeymap, ...defaultKeymap, ...historyKeymap]),
                     markdown({ base: markdownLanguage }),
                     EditorView.lineWrapping,
-                    placeholder(placeholderText),
+                    textCompartment.of(textExtensions),
                     livePreview((href) => void openLinkTarget(href)),
                     memoTheme,
                     part === 'summary' ? summaryTheme : [],
-                    // The bottom panel shows no labels, so the editor carries its name.
-                    EditorView.contentAttributes.of(
-                        fillsPanel ? { 'aria-label': label } : { 'aria-labelledby': labelId },
-                    ),
                     EditorView.domEventHandlers({
                         focus: () => {
                             if (!isEditingRef.current) {
@@ -159,6 +167,10 @@ export function MemoField({ node, part, editLive, fillsPanel = false }: MemoFiel
         };
     }, []);
 
+    useEffect(() => {
+        viewRef.current?.dispatch({ effects: textCompartment.reconfigure(textExtensions) });
+    }, [label, placeholderText]);
+
     if (fillsPanel)
         return <div ref={hostRef} className={`memo-editor is-filling memo-${part}`} />;
 
@@ -189,7 +201,7 @@ export function MemoField({ node, part, editLive, fillsPanel = false }: MemoFiel
                 />
                 <ResizeHandle
                     dimension="height"
-                    label="상세 높이"
+                    label={messages.memo.detailHeight}
                     className="memo-resize-handle"
                     getSize={() => hostRef.current?.getBoundingClientRect().height ?? MEMO_HEIGHT.min}
                     getMaxSize={() => MEMO_HEIGHT.max}

@@ -37,6 +37,8 @@ interface OverlayProps {
     viewport: Viewport;
     overlay: OverlayState;
     hoveredNode: DiagramNode | null;
+    /** Node whose text is being edited. */
+    editingNodeId: string | null;
     showConnectionHandles: boolean;
     /** Anchor of the hovered node under the pointer, which starts a fixed line when dragged. */
     hoveredAnchor: AnchorRef | null;
@@ -54,11 +56,15 @@ const ANCHOR_SIZE = 4;
 
 /** Selection and interaction feedback in screen coordinates, so it keeps its size at any zoom. */
 export function Overlay(props: OverlayProps) {
-    const { nodeMap, routes, selection, viewport, overlay, hoveredNode } = props;
+    const { nodeMap, routes, selection, viewport, overlay, hoveredNode, editingNodeId } = props;
     const selectedNodes = selection.nodeIds.flatMap((id) => nodeMap.get(id) ?? []);
     const singleNode = selectedNodes.length === 1 && selection.lineIds.length === 0 ? selectedNodes[0] : null;
     const highlighted = overlay.highlightId === null ? null : nodeMap.get(overlay.highlightId) ?? null;
     const resizeHandles = selectedNodes.flatMap((node) => {
+        // The editor of a text grows past the size that the handles would mark.
+        if (node.type === 'text' && node.id === editingNodeId)
+            return [];
+
         return getResizeHandles(node, selection, viewport).map(([handle, point]) => ({
             key: `${node.id}-${handle}`,
             point,

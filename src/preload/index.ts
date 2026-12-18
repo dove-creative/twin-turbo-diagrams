@@ -33,6 +33,7 @@ const desktopApi: DesktopApi = {
     writeClipboardText: (text) => ipcRenderer.send(IpcChannel.WriteClipboardText, text),
     showInFolder: (path) => ipcRenderer.send(IpcChannel.ShowInFolder, path),
     setDirty: (isDirty) => ipcRenderer.send(IpcChannel.SetDirty, isDirty),
+    setLanguage: (language) => ipcRenderer.send(IpcChannel.SetLanguage, language),
 };
 
 contextBridge.exposeInMainWorld('desktopApi', desktopApi);

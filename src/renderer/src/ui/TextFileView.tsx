@@ -1,3 +1,5 @@
+import { getMessages } from '../i18n/messages';
+import { useMessages } from '../i18n/useMessages';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -38,7 +40,7 @@ async function openFileLink(href: string, filePath: string): Promise<void> {
     const error = await window.desktopApi.openLink(href, filePath);
 
     if (error !== null)
-        await window.desktopApi.showError(`링크를 열 수 없습니다.\n${error}`);
+        await window.desktopApi.showError(`${getMessages().common.cannotOpenLink}\n${error}`);
 }
 
 function getExtensions(path: string, label: string): Extension[] {
@@ -64,6 +66,7 @@ interface TextFileViewProps {
 }
 
 export function TextFileView({ path, label }: TextFileViewProps) {
+    const messages = useMessages();
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const [file, setFile] = useState<ShownFile>(null);
@@ -130,11 +133,11 @@ export function TextFileView({ path, label }: TextFileViewProps) {
     let notice: string | null = null;
 
     if (file?.status === 'binary')
-        notice = '텍스트 파일이 아니어서 내용을 보여 줄 수 없습니다. 두 번 누르면 연결된 프로그램으로 엽니다.';
+        notice = messages.textFileView.binary;
     else if (file?.status === 'too-large')
-        notice = '파일이 커서 내용을 보여 줄 수 없습니다. 두 번 누르면 연결된 프로그램으로 엽니다.';
+        notice = messages.textFileView.tooLarge;
     else if (file?.status === 'error')
-        notice = '파일을 읽을 수 없습니다. 지워졌거나 옮겨졌을 수 있습니다.';
+        notice = messages.textFileView.unreadable;
 
     return (
         <>

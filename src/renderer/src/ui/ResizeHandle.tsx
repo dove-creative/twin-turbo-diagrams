@@ -1,3 +1,4 @@
+import { useMessages } from '../i18n/useMessages';
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
 
 // Edge that the user drags to resize a box. Arrow keys resize it too, and a double click gives it back its
@@ -27,6 +28,7 @@ interface ResizeHandleProps {
 export function ResizeHandle({
     dimension, direction = 1, label, className, getSize, getMaxSize, minSize, onResize, onReset,
 }: ResizeHandleProps) {
+    const messages = useMessages();
     const dragRef = useRef<{ pointerId: number; start: number; size: number; lastSize: number } | null>(null);
     const isWidth = dimension === 'width';
     const cursor = isWidth ? 'ew-resize' : 'ns-resize';
@@ -51,7 +53,7 @@ export function ResizeHandle({
             aria-label={label}
             aria-orientation={isWidth ? 'vertical' : 'horizontal'}
             tabIndex={0}
-            title={`${label}: 끌어서 크기를 바꾸고, 두 번 누르면 기본 크기로 돌아갑니다.`}
+            title={messages.resizeHandle.title(label)}
             className={`resize-handle ${className}`}
             style={{ cursor }}
             onPointerDown={(event) => {

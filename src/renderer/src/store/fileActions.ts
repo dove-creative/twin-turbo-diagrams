@@ -2,6 +2,7 @@ import type { ExportFormat, ExportPage, ExportTarget, OpenedFile, OpenFileSource
 import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../../../shared/diagramFile';
 import { drawDiagram, toPdfSvg, toPng } from '../canvas/imageExport';
 import { isTypingTarget } from '../dom';
+import { getMessages } from '../i18n/messages';
 import { exportDrawio } from '../model/drawio/exportDrawio';
 import { readDrawioPages } from '../model/drawio/xml';
 import { parseDocument, serializeDocument } from '../model/fileFormat';
@@ -22,15 +23,6 @@ import {
     type ImportSource,
 } from './editorStore';
 
-export const UNTITLED_DOCUMENT_NAME = '제목 없는 다이어그램';
-
-export const EXPORT_FORMAT_LABELS: Record<ExportFormat, string> = {
-    png: 'PNG 이미지',
-    pdf: 'PDF 문서',
-    svg: 'SVG 이미지',
-    drawio: 'draw.io 파일',
-};
-
 /** Pages that an image export takes: the active page, or every page with something on it. */
 export type ExportScope = 'page' | 'all';
 
@@ -41,7 +33,7 @@ let pendingSave: Promise<boolean> | null = null;
 
 export function getDocumentName(filePath: string | null): string {
     if (filePath === null)
-        return UNTITLED_DOCUMENT_NAME;
+        return getMessages().document.untitled;
 
     const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
     return hasDiagramExtension(fileName) ? fileName.slice(0, -FILE_EXTENSION.length) : fileName;
@@ -94,8 +86,9 @@ export async function openDroppedFiles(files: readonly File[]): Promise<void> {
     const file = files.find((candidate) => hasDiagramExtension(candidate.name) || hasDrawioExtension(candidate.name));
 
     if (file === undefined) {
-        await reportError('파일을 열 수 없습니다.',
-            new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일만 열 수 있습니다.`));
+        const messages = getMessages();
+        const reason = messages.document.onlyDiagramFiles(FILE_EXTENSION, DRAWIO_EXTENSION);
+        await reportError(messages.common.cannotOpenFile, new Error(reason));
         return;
     }
 
@@ -128,7 +121,8 @@ async function openFrom(read: () => Promise<OpenedFile | null>): Promise<void> {
         alignPageOrigins();
         window.desktopApi.confirmOpened(opened.path);
     } catch (error) {
-        await reportError(isDrawio ? 'draw.io 파일을 열 수 없습니다.' : '파일을 열 수 없습니다.', error);
+        const messages = getMessages();
+        await reportError(isDrawio ? messages.document.cannotOpenDrawio : messages.common.cannotOpenFile, error);
     }
 }
 
@@ -155,7 +149,7 @@ export async function importFile(): Promise<void> {
         if (file !== null)
             openImportDialog({ mode: 'import', source: readImportSource(file.path, file.content) });
     } catch (error) {
-        await reportError('파일을 불러올 수 없습니다.', error);
+        await reportError(getMessages().document.cannotImport, error);
     }
 }
 
@@ -175,17 +169,18 @@ export async function exportDocument(): Promise<void> {
     const { filePath, suggestedPath, pages } = useEditorStore.getState();
     const path = filePath ?? suggestedPath;
     const format = lastExportFormat;
-    // A draw.io copy of an imported draw.io file must not replace that file.
-    const suffix = format === 'drawio' && filePath === null && suggestedPath !== null ? ' 사본' : '';
     const base = path !== null && hasDiagramExtension(path)
         ? path.slice(0, -FILE_EXTENSION.length)
         : getDocumentName(path);
+    // A draw.io copy of an imported draw.io file must not replace that file.
+    const isCopy = format === 'drawio' && filePath === null && suggestedPath !== null;
+    const name = isCopy ? getMessages().document.copyName(base) : base;
     let target: ExportTarget | null;
 
     try {
-        target = await window.desktopApi.chooseExportFile(`${base}${suffix}.${format}`, format);
+        target = await window.desktopApi.chooseExportFile(`${name}.${format}`, format);
     } catch (error) {
-        await reportError('파일을 내보낼 수 없습니다.', error);
+        await reportError(getMessages().document.cannotExport, error);
         return;
     }
 
@@ -208,7 +203,7 @@ export async function writeExport(format: ExportFormat, scope: ExportScope): Pro
     try {
         await window.desktopApi.exportFile({ format, pages: await createExport(format, pages) });
     } catch (error) {
-        await reportError('파일을 내보낼 수 없습니다.', error);
+        await reportError(getMessages().document.cannotExport, error);
     }
 }
 
@@ -221,8 +216,10 @@ async function createExport(format: ExportFormat, pages: DiagramPage[]): Promise
         return image === null ? [] : [{ name: page.name, image }];
     });
 
-    if (images.length === 0)
-        throw new Error(pages.length > 1 ? '어느 페이지에도 상자나 선이 없습니다.' : '그림에 상자나 선이 없습니다.');
+    if (images.length === 0) {
+        const messages = getMessages().document;
+        throw new Error(pages.length > 1 ? messages.noShapesOnAnyPage : messages.noShapes);
+    }
 
     return Promise.all(images.map(async ({ name, image }) => {
         switch (format) {
@@ -316,7 +313,7 @@ async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Pro
         const result = await window.desktopApi.saveFile({
             path: asNewFile ? null : filePath,
             content: serializeDocument({ pages }),
-            suggestedPath: filePath ?? suggestedPath ?? `${UNTITLED_DOCUMENT_NAME}${FILE_EXTENSION}`,
+            suggestedPath: filePath ?? suggestedPath ?? `${getMessages().document.untitled}${FILE_EXTENSION}`,
             overwrite,
         });
 
@@ -336,7 +333,7 @@ async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Pro
         if (isAuto)
             setFileNotice({ kind: 'save-failed', message: getErrorMessage(error) });
         else
-            await reportError('파일을 저장할 수 없습니다.', error);
+            await reportError(getMessages().document.cannotSave, error);
 
         return false;
     }

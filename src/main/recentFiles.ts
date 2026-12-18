@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { app, type JumpListItem } from 'electron';
 import type { RecentFile } from '../shared/desktopApi';
 import { hasDiagramExtension } from '../shared/diagramFile';
+import { getMessages } from './messages';
 
 const MAX_RECENT_FILES = 10;
 const LAUNCH_ARGUMENT = '--ttd-recent=';
@@ -57,7 +58,9 @@ function publishJumpList(files: RecentFile[]): void {
             };
         });
 
-        const result = app.setJumpList(items.length ? [{ type: 'custom', name: '최근 파일', items }] : []);
+        const result = app.setJumpList(items.length
+            ? [{ type: 'custom', name: getMessages().recentFiles, items }]
+            : []);
 
         if (result !== 'ok')
             console.warn('Windows could not update the Jump List', result);

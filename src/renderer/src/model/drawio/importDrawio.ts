@@ -1,3 +1,4 @@
+import { getMessages } from '../../i18n/messages';
 import { DEFAULT_LINE_COLOR, FONT_SIZE, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
@@ -37,6 +38,7 @@ import {
     readLabel,
     resolveCells,
     type Cell,
+    type DrawioChange,
     type Report,
 } from './cells';
 import { mergeTouchingBoxes } from './mergeBoxes';
@@ -45,7 +47,7 @@ import { A4, DRAWIO_MARKER_SIZE, fromDrawioMarkerSize, numberAttribute } from '.
 
 export interface DrawioImport {
     diagram: Diagram;
-    changes: Map<string, number>;
+    changes: Map<DrawioChange, number>;
 }
 
 export interface DrawioImportOptions {
@@ -56,8 +58,8 @@ export interface DrawioImportOptions {
 }
 
 export function importDrawio(model: Element, options: DrawioImportOptions): DrawioImport {
-    const changes = new Map<string, number>();
-    const report: Report = (message) => changes.set(message, (changes.get(message) ?? 0) + 1);
+    const changes = new Map<DrawioChange, number>();
+    const report: Report = (change) => changes.set(change, (changes.get(change) ?? 0) + 1);
     const { cells, root } = readCells(model);
     const data = root.data;
     const origin = { x: numberAttribute(data, 'ttdOriginX'), y: numberAttribute(data, 'ttdOriginY') };
@@ -66,7 +68,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         && item.cell.getAttribute('visible') !== '0');
 
     if (layers.length > 1)
-        report('표시된 레이어를 한 캔버스에 합칩니다.');
+        report('mergedLayers');
 
     const swimlaneIds = new Set<string>();
     const grids = readGrids(vertices.map(({ cell }) => cell), report);
@@ -108,7 +110,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         && scale === 1 && visible;
 
     if (width <= 0 || height <= 0 || scale <= 0)
-        throw new Error('페이지 크기와 배율은 양수여야 합니다.');
+        throw new Error(getMessages().drawio.invalidPageSize);
 
     if (hasPaper && !autoFit)
         diagram.paper = { width, height, scale, visible };
@@ -118,7 +120,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
 
     for (const node of nodes.values()) {
         if (node.link.startsWith('#') && !nodes.has(node.link.slice(1)))
-            report('내부 링크의 대상이 없습니다.');
+            report('missingLinkTarget');
     }
 
     for (const { cell: item, position: base } of edges) {
@@ -131,7 +133,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
             if (offset > 0 && offset < parent.width)
                 dividers.set(parent.id, [...dividers.get(parent.id) ?? [], offset]);
             else
-                report('본문 밖의 세로 구분선을 생략합니다.');
+                report('outerDividers');
 
             continue;
         }
@@ -158,7 +160,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
                 return null;
 
             if (id)
-                report('연결 대상이 없는 선 끝을 자유 끝점으로 변환합니다.');
+                report('looseLineEnds');
 
             return { nodeId: null, ...readPoint(point, base) };
         };
@@ -167,7 +169,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         const end = endPoint('target');
 
         if (!start || !end || (start.nodeId !== null && start.nodeId === end.nodeId)) {
-            report(!start || !end ? '끝점을 찾을 수 없는 선을 생략합니다.' : '자기 자신을 잇는 선을 생략합니다.');
+            report(!start || !end ? 'missingLineEnds' : 'selfLoops');
             continue;
         }
 
@@ -194,10 +196,10 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         if (manualRoute !== null)
             line.manualRoute = manualRoute;
         else if (style.curved === '1' || changedPath)
-            report('곡선 또는 수동 경로를 편집기의 자동 경로로 변환합니다.');
+            report('manualRoutes');
 
         if (style.strokeWidth !== undefined && Number(style.strokeWidth) !== 1)
-            report('선의 두께를 기본값으로 바꿉니다.');
+            report('lineWidths');
 
         diagram.lines.push(line);
     }
@@ -239,7 +241,7 @@ function attachLineCells(diagram: Diagram, report: Report): Diagram {
         const anchor = getSideMiddle(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
 
         if (Math.abs(anchor.x - end.x) > 0.01 || Math.abs(anchor.y - end.y) > 0.01)
-            report('변 위의 연결점을 그 칸이 차지한 변의 가운데로 옮깁니다.');
+            report('centeredConnections');
     }
 
     const attached = assignLineCells(diagram, nodes);
@@ -364,7 +366,7 @@ function readExportedGrid(box: Cell, children: Cell[], report: Report): Grid | n
     };
 
     if (columnLines === null || rowLines === null || !isValidGrid({ ...grid, width, height })) {
-        report('칸 정보가 맞지 않는 상자의 칸을 각각의 상자로 가져옵니다.');
+        report('mismatchedCells');
         return null;
     }
 
@@ -422,7 +424,7 @@ function readClass(box: Cell, children: Cell[], vertices: Cell[], report: Report
         };
     });
 
-    report('UML 클래스의 구획을 칸으로 가져옵니다.');
+    report('classCompartments');
     return {
         columnLines: [],
         rowLines,
@@ -490,11 +492,11 @@ function readTable(box: Cell, rows: Cell[], vertices: Cell[], report: Report): G
     };
 
     if (!isValidGrid({ ...grid, width, height })) {
-        report('칸이 맞지 않는 표를 각각의 도형으로 가져옵니다.');
+        report('mismatchedTables');
         return null;
     }
 
-    report('표를 칸으로 가져옵니다.');
+    report('tables');
     return grid;
 }
 
@@ -526,23 +528,23 @@ function readNode(
     const shift = getTitleShift(item);
 
     if (type === 'box' && !isGrid && (shape !== 'rectangle' || style.image))
-        report('지원하지 않는 도형을 사각형으로 변환합니다.');
+        report('unsupportedShapes');
 
     if (style.rounded === '1' || Number(style.rotation) || style.gradientColor || style.shadow === '1')
-        report('둥근 모서리·회전·그라데이션·그림자 효과를 생략합니다.');
+        report('shapeEffects');
 
     // The rectangles of an exported grid draw its border.
     if (hasCustomStroke(style) || (type !== 'text' && style.strokeColor === 'none' && !data.hasAttribute('ttdColumns')))
-        report('테두리의 색상과 두께를 기본값으로 바꿉니다.');
+        report('borders');
 
     if ((style.align && !TEXT_ALIGNS.includes(style.align as TextAlign))
         || (style.verticalAlign && !VERTICAL_ALIGNS.includes(style.verticalAlign as VerticalAlign)))
-        report('지원하지 않는 글자 정렬을 기본 정렬로 바꿉니다.');
+        report('textAlignment');
 
     if (shift > 0)
-        report('낮은 제목 영역을 30px로 늘리고 내부 도형을 그만큼 내립니다.');
+        report('lowHeaders');
     else if (type === 'titled-box' && Number(style.startSize) !== TITLE_HEIGHT)
-        report('제목 영역을 30px 높이로 맞춥니다.');
+        report('headerHeights');
 
     const title = color(style.fillColor, type === 'text' || shape === 'group' ? 'none' : '#ffffff', report);
     const fill = type === 'titled-box' ? color(style.swimlaneFillColor, 'none', report) : title;
@@ -552,7 +554,7 @@ function readNode(
 
     if (/^(javascript|data|vbscript):/i.test(link.trim())) {
         link = '';
-        report('지원하지 않는 동작 또는 페이지 링크를 생략합니다.');
+        report('unsupportedLinks');
     }
 
     // A swimlane is a box with a title row above its body row. One without a body has only the title.
@@ -561,14 +563,17 @@ function readNode(
     const hasBody = type === 'titled-box' && height > TITLE_HEIGHT;
     const bodySize = Number(data.getAttribute('ttdBodyFontSize'));
     const bodyFontSize = Number.isFinite(bodySize) && bodySize > 0 ? bodySize : FONT_SIZE;
-    // The editor's font can be wider than draw.io's, so a text grows until it breaks none of its words.
-    const fittedWidth = type === 'text' ? Math.max(width, measureWidestWord(label)) : width;
+    // The editor's font can be wider than draw.io's, so a text grows until it breaks none of its words. One whose size
+    // the user set in the editor keeps it.
+    const fixedSize = type === 'text' && data.getAttribute('ttdFixedSize') === '1';
+    const fittedWidth = type === 'text' && !fixedSize ? Math.max(width, measureWidestWord(label)) : width;
 
     if (fittedWidth > width)
-        report('글자가 잘리지 않도록 텍스트의 폭을 늘립니다.');
+        report('widenedText');
 
     return {
         id, type: type === 'text' ? 'text' : 'box', parentId, ...position, width: fittedWidth, height,
+        ...(fixedSize ? { fixedSize } : {}),
         columnLines: [],
         rowLines: hasBody ? [TITLE_HEIGHT] : [],
         cells: hasBody ? [label, { ...createCell(1, 0, '', fill, dashed), fontSize: bodyFontSize }] : [label],
@@ -613,7 +618,7 @@ function readSide(style: Cell['style'], prefix: 'exit' | 'entry', report: Report
     })?.[0];
 
     if (!side)
-        report('변 위에 있지 않은 연결점을 자동 연결로 바꿉니다.');
+        report('offSideConnections');
 
     return side;
 }
@@ -678,7 +683,7 @@ function color(value: string | undefined, fallback: string, report: Report): str
     if (/^(none|#[0-9a-f]{6})$/i.test(value))
         return value.toLowerCase();
 
-    report('지원하지 않는 배경색을 기본색으로 바꿉니다.');
+    report('backgrounds');
     return fallback;
 }
 
@@ -700,7 +705,7 @@ function marker(arrow: string, fill: string | undefined, report: Report): LineMa
         case 'oval':
             return fill === '0' ? 'hollow-circle' : 'circle';
         default:
-            report('지원하지 않는 선 끝 모양을 열린 화살표로 바꿉니다.');
+            report('lineMarkers');
             return 'arrow';
     }
 }

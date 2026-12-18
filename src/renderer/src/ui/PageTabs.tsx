@@ -1,3 +1,4 @@
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useRef, useState } from 'react';
 import { joinClassNames } from '../dom';
 import type { Point } from '../model/types';
@@ -25,6 +26,7 @@ interface PageMenu {
  * commands.
  */
 export function PageTabs() {
+    const messages = useMessages();
     const pages = useEditorStore((state) => state.pages);
     const pageId = useEditorStore((state) => state.pageId);
     const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export function PageTabs() {
     }, [renamingId]);
 
     return (
-        <div className="page-tabs" role="tablist" aria-label="페이지" style={liftStyle}>
+        <div className="page-tabs" role="tablist" aria-label={messages.pageTabs.label} style={liftStyle}>
             <div ref={listRef} className="page-tab-list">
                 {pages.map((page) => page.id === renamingId
                     ? (
@@ -75,7 +77,7 @@ export function PageTabs() {
                             aria-selected={page.id === pageId}
                             className={joinClassNames('page-tab', page.id === pageId && 'is-active')}
                             data-page-id={page.id}
-                            title={`${page.name} (두 번 누르거나 F2를 누르면 이름 바꾸기)`}
+                            title={messages.pageTabs.tabTitle(page.name)}
                             onClick={() => switchPage(page.id)}
                             onDoubleClick={() => setRenamingId(page.id)}
                             onKeyDown={(event) => {
@@ -97,7 +99,7 @@ export function PageTabs() {
                         </button>
                     ))}
             </div>
-            <IconButton label="페이지 추가" onClick={addPage}>
+            <IconButton label={messages.pageTabs.add} onClick={addPage}>
                 <PlusIcon size={16} />
             </IconButton>
             {menu && (
@@ -118,6 +120,7 @@ interface PageNameInputProps {
 }
 
 function PageNameInput({ name, onDone }: PageNameInputProps) {
+    const messages = useMessages();
     const ref = useRef<HTMLInputElement>(null);
     const isDone = useRef(false);
 
@@ -137,7 +140,7 @@ function PageNameInput({ name, onDone }: PageNameInputProps) {
         <input
             ref={ref}
             className="page-name-input"
-            aria-label="페이지 이름"
+            aria-label={messages.pageTabs.name}
             defaultValue={name}
             size={Math.max(name.length + 2, 6)}
             onBlur={(event) => finish(event.currentTarget.value)}
@@ -161,21 +164,22 @@ interface PageContextMenuProps {
 }
 
 function PageContextMenu({ menu, onRename, onClose }: PageContextMenuProps) {
+    const text = useMessages().pageTabs;
     const pages = useEditorStore((state) => state.pages);
     const index = pages.findIndex((page) => page.id === menu.pageId);
 
     return (
         <ContextMenu
             point={menu.point}
-            label="페이지"
+            label={text.label}
             items={[
-                { label: '이름 바꾸기', action: onRename },
-                { label: '복제', action: () => duplicatePage(menu.pageId) },
-                { label: '삭제', isDisabled: pages.length < 2, action: () => deletePage(menu.pageId) },
+                { label: text.rename, action: onRename },
+                { label: text.duplicate, action: () => duplicatePage(menu.pageId) },
+                { label: text.delete, isDisabled: pages.length < 2, action: () => deletePage(menu.pageId) },
                 null,
-                { label: '왼쪽으로 옮기기', isDisabled: index <= 0, action: () => movePage(menu.pageId, -1) },
+                { label: text.moveLeft, isDisabled: index <= 0, action: () => movePage(menu.pageId, -1) },
                 {
-                    label: '오른쪽으로 옮기기',
+                    label: text.moveRight,
                     isDisabled: index >= pages.length - 1,
                     action: () => movePage(menu.pageId, 1),
                 },

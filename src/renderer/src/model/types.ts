@@ -65,6 +65,11 @@ export interface DiagramNode {
     y: number;
     width: number;
     height: number;
+    /**
+     * Whether the user set the size of a text node. Its text then wraps in the node's width, while the size of other
+     * text nodes follows their text.
+     */
+    fixedSize?: boolean;
     /** Distances of the lines between columns from the left edge, in increasing order. */
     columnLines: number[];
     /** Distances of the lines between rows from the top edge, in increasing order. */

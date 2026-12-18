@@ -70,6 +70,13 @@ export function snapPointToGrid(point: Point): Point {
     return { x: snapToGrid(point.x), y: snapToGrid(point.y) };
 }
 
+/** Distance from a point to the nearest point of a rectangle, which is 0 inside it. */
+export function distanceToRect(point: Point, rect: Rect): number {
+    const dx = Math.max(rect.x - point.x, 0, point.x - getRight(rect));
+    const dy = Math.max(rect.y - point.y, 0, point.y - getBottom(rect));
+    return Math.hypot(dx, dy);
+}
+
 export function distanceToPolyline(point: Point, points: Point[]): number {
     let nearest = Infinity;
 

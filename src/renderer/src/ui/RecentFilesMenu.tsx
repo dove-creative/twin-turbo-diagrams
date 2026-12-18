@@ -1,9 +1,11 @@
+import { useMessages } from '../i18n/useMessages';
 import { useEffect, useState } from 'react';
 import type { RecentFile } from '../../../shared/desktopApi';
 import { openDocument } from '../store/fileActions';
 import { CloseIcon } from './icons';
 
 export function RecentFilesMenu({ onClose }: { onClose: () => void }) {
+    const messages = useMessages();
     const [files, setFiles] = useState<RecentFile[]>([]);
 
     useEffect(() => {
@@ -14,29 +16,29 @@ export function RecentFilesMenu({ onClose }: { onClose: () => void }) {
         try {
             setFiles(await window.desktopApi.removeRecentFile(id));
         } catch {
-            await window.desktopApi.showError('최근 파일 목록을 변경할 수 없습니다.');
+            await window.desktopApi.showError(messages.recentFiles.cannotChange);
         }
     };
 
     return (
-        <div className="recent-files" role="group" aria-label="최근 파일">
+        <div className="recent-files" role="group" aria-label={messages.recentFiles.title}>
             <div className="menu-separator" />
             <div className="recent-header">
-                <span>최근 파일</span>
+                <span>{messages.recentFiles.title}</span>
                 {files.length > 0 && (
                     <button
                         type="button"
                         role="menuitem"
                         className="recent-clear"
-                        title="원본 파일을 유지하고 최근 파일 목록만 비웁니다."
+                        title={messages.recentFiles.clearTitle}
                         onClick={() => void remove(null)}
                     >
-                        목록 비우기
+                        {messages.recentFiles.clear}
                     </button>
                 )}
             </div>
             <div className="recent-list">
-                {files.length === 0 && <div className="recent-empty">최근 파일이 없습니다.</div>}
+                {files.length === 0 && <div className="recent-empty">{messages.recentFiles.empty}</div>}
                 {files.map(({ id, path }) => {
                     const split = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
                     const name = path.slice(split + 1);
@@ -62,8 +64,8 @@ export function RecentFilesMenu({ onClose }: { onClose: () => void }) {
                                 type="button"
                                 role="menuitem"
                                 className="recent-remove"
-                                aria-label={`${name} 최근 파일 목록에서 지우기`}
-                                title="최근 파일 목록에서 지우기"
+                                aria-label={messages.recentFiles.removeLabel(name)}
+                                title={messages.recentFiles.remove}
                                 onClick={() => void remove(id)}
                             >
                                 <CloseIcon size={15} />

@@ -14,9 +14,9 @@ export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 export const CONNECTION_HANDLE_OFFSET = 16;
 /** Shortest segment on screen that gets a handle, so that the handle stays clear of the line ends. */
 const MIN_SEGMENT_HANDLE_LENGTH = 24;
-/** Smallest width and height on screen of a box that shows resize handles while other nodes are selected too. */
+/** Smallest width and height on screen of a text, or a box selected with other nodes, that shows resize handles. */
 const MIN_SHARED_HANDLES_SIZE = 12;
-/** Smallest distance on screen between two sides that show handles in their middle while other nodes are selected. */
+/** Smallest distance on screen between two sides of such a node that show handles in their middle. */
 const MIN_SHARED_MIDDLE_SIZE = 24;
 
 export const RESIZE_CURSORS: Record<ResizeHandle, string> = {
@@ -65,21 +65,25 @@ export function toScreenRect(rect: Rect, viewport: Viewport): Rect {
 
 /**
  * Resize handles of a selected node, in canvas coordinates. A box shows them when it is the only selected item or one
- * of several nodes, and a text has none. Dragging one of several nodes moves them all, so a box that is small on
- * screen then shows only the handles that leave its middle free to grab.
+ * of several nodes, and a text only when it is the only selected item. Dragging one of several nodes moves them all,
+ * and a text is often as low as one line, so such a node that is small on screen shows only the handles that leave its
+ * middle free to grab.
  */
 export function getResizeHandles(
     node: DiagramNode,
     selection: Selection,
     viewport: Viewport,
 ): [ResizeHandle, Point][] {
-    if (node.type === 'text')
+    const isText = node.type === 'text';
+    const isAlone = selection.nodeIds.length === 1;
+
+    if (isAlone ? selection.lineIds.length > 0 : isText)
         return [];
 
     const handles = getResizeHandlePoints(node);
 
-    if (selection.nodeIds.length === 1)
-        return selection.lineIds.length === 0 ? handles : [];
+    if (isAlone && !isText)
+        return handles;
 
     const width = node.width * viewport.zoom;
     const height = node.height * viewport.zoom;

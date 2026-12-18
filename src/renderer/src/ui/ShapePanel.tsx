@@ -1,5 +1,6 @@
 import { LINE_DRAG_TYPE, NODE_DRAG_TYPE } from '../canvas/Canvas';
-import { NODE_TYPE_LABELS } from '../model/constants';
+import type { Messages } from '../i18n/messages';
+import { useMessages } from '../i18n/useMessages';
 import {
     getViewportCenter,
     insertLine,
@@ -12,12 +13,21 @@ import {
 import { IconButton } from './IconButton';
 import { CloseIcon } from './icons';
 
-const SHAPE_TEXTS: Record<PaletteItem, { label: string; description: string }> = {
-    box: { label: NODE_TYPE_LABELS.box, description: '글자가 가운데 놓이는 상자' },
-    'titled-box': { label: '제목 상자', description: '제목 칸 아래에 내용 칸이 있는 상자' },
-    text: { label: NODE_TYPE_LABELS.text, description: '테두리 없는 글자' },
-    line: { label: '선', description: '가로선. 양 끝을 끌어 길이와 방향을 바꿉니다.' },
-};
+/** Name and description of a shape in the editor's language. */
+function getShapeTexts(item: PaletteItem, messages: Messages): { label: string; description: string } {
+    const { nodeTypes, shapePanel } = messages;
+
+    switch (item) {
+        case 'box':
+            return { label: nodeTypes.box, description: shapePanel.box };
+        case 'titled-box':
+            return { label: shapePanel.titledBox, description: shapePanel.titledBoxDescription };
+        case 'text':
+            return { label: nodeTypes.text, description: shapePanel.text };
+        case 'line':
+            return { label: shapePanel.line, description: shapePanel.lineDescription };
+    }
+}
 
 /** Items in the upper group of the panel. The text has a row of its own below them. */
 const SHAPE_ITEMS = PALETTE_ITEMS.filter((item) => item !== 'text');
@@ -30,11 +40,12 @@ function insertShape(item: PaletteItem): void {
 }
 
 export function ShapePanel() {
+    const messages = useMessages();
     return (
         <aside className="side-panel shape-panel">
             <div className="panel-header">
-                <h2>도형</h2>
-                <IconButton label="도형 패널 닫기 ([)" onClick={toggleShapePanel}>
+                <h2>{messages.shapePanel.title}</h2>
+                <IconButton label={messages.shapePanel.close} onClick={toggleShapePanel}>
                     <CloseIcon size={16} />
                 </IconButton>
             </div>
@@ -51,14 +62,15 @@ export function ShapePanel() {
 }
 
 function ShapeItem({ item }: { item: PaletteItem }) {
-    const { label, description } = SHAPE_TEXTS[item];
+    const messages = useMessages();
+    const { label, description } = getShapeTexts(item, messages);
     const key = PALETTE_KEYS[item];
 
     return (
         <button
             type="button"
             className="shape-item"
-            title={`${description}\n끌어서 놓거나 눌러서 추가합니다. 캔버스에서 ${key} 키를 누르면 마우스 위치에 추가합니다.`}
+            title={messages.shapePanel.shapeTitle(description, key)}
             draggable
             onDragStart={(event) => {
                 event.dataTransfer.setData(NODE_DRAG_TYPE, item);
@@ -78,6 +90,7 @@ function ShapeItem({ item }: { item: PaletteItem }) {
 }
 
 function ShapePreview({ item }: { item: PaletteItem }) {
+    const messages = useMessages();
     return (
         <svg width="56" height="36" viewBox="0 0 56 36" aria-hidden="true">
             {item === 'titled-box' && (
@@ -89,7 +102,9 @@ function ShapePreview({ item }: { item: PaletteItem }) {
             {item === 'box' && <rect x="4.5" y="9.5" width="47" height="17" fill="#fff" stroke="#111" />}
             {item === 'line' && <line x1="4" y1="18.5" x2="52" y2="18.5" stroke="#111" />}
             {item === 'text' && (
-                <text x="28" y="23" textAnchor="middle" fontSize="13" fill="#111">가 Aa</text>
+                <text x="28" y="23" textAnchor="middle" fontSize="13" fill="#111">
+                    {messages.shapePanel.textSample}
+                </text>
             )}
         </svg>
     );

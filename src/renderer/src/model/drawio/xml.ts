@@ -1,3 +1,4 @@
+import { getMessages } from '../../i18n/messages';
 import type { Paper } from '../types';
 
 export interface DrawioPage {
@@ -33,7 +34,7 @@ export function readDrawioPages(content: string): DrawioPage[] {
     const pages = Array.from(root.children).filter((child) => child.tagName === 'diagram');
 
     if (root.tagName !== 'mxfile' || pages.length === 0)
-        throw new Error('draw.io 페이지를 찾을 수 없습니다.');
+        throw new Error(getMessages().drawio.noPage);
 
     return pages.map((source, index) => ({
         name: source.getAttribute('name') || `Page-${index + 1}`,
@@ -49,25 +50,25 @@ export async function readPageModel({ source }: DrawioPage): Promise<Element> {
         const text = source.textContent.trim();
 
         if (!text)
-            throw new Error('페이지에 다이어그램이 없습니다.');
+            throw new Error(getMessages().drawio.noDiagram);
 
         model = parseXml(text.startsWith('<') ? text : await inflatePage(text));
     }
 
     if (model.tagName !== 'mxGraphModel' || !model.querySelector(':scope > root'))
-        throw new Error('draw.io 페이지 구조가 올바르지 않습니다.');
+        throw new Error(getMessages().drawio.invalidPage);
 
     return model;
 }
 
 function parseXml(text: string): Element {
     if (/<!DOCTYPE/i.test(text))
-        throw new Error('문서 형식 선언이 있는 XML은 지원하지 않습니다.');
+        throw new Error(getMessages().drawio.doctype);
 
     const xml = new DOMParser().parseFromString(text, 'application/xml');
 
     if (xml.querySelector('parsererror'))
-        throw new Error('XML 형식이 올바르지 않습니다.');
+        throw new Error(getMessages().drawio.invalidXml);
 
     return xml.documentElement;
 }
@@ -99,7 +100,7 @@ async function inflatePage(text: string): Promise<string> {
 
         return decodeURIComponent(result + decoder.decode());
     } catch {
-        throw new Error('페이지 압축을 풀 수 없습니다. 손상되었거나 압축 해제 크기가 64MB를 초과합니다.');
+        throw new Error(getMessages().drawio.cannotInflate(MAX_PAGE_BYTES / 1024 / 1024));
     }
 }
 
@@ -112,7 +113,7 @@ export function numberAttribute(element: Element | null, key: string, fallback =
     const value = Number(text);
 
     if (!Number.isFinite(value))
-        throw new Error(`숫자 속성이 올바르지 않습니다 (${key}).`);
+        throw new Error(getMessages().drawio.invalidNumber(key));
 
     return value;
 }

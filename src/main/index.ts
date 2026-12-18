@@ -25,7 +25,9 @@ import {
     type UnsavedChoice,
 } from '../shared/desktopApi';
 import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../shared/diagramFile';
+import { isLanguage } from '../shared/language';
 import { DocumentFile } from './documentFile';
+import { getMessages, setLanguage } from './messages';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
 import { moveLocalStorage, registerRendererScheme, RENDERER_URL, serveRenderer } from './rendererPage';
 import { readTextFile, TextFileWatch } from './textFile';
@@ -37,24 +39,29 @@ if (taskbarProgram !== null)
 
 registerRendererScheme();
 
-const FILE_FILTERS = [
-    { name: 'Twin Turbo Diagram', extensions: [FILE_EXTENSION.slice(1)] },
-];
-const DRAWIO_FILTER = { name: 'draw.io', extensions: [DRAWIO_EXTENSION.slice(1)] };
-const OPEN_FILTERS = [
-    { name: '다이어그램', extensions: [FILE_EXTENSION.slice(1), DRAWIO_EXTENSION.slice(1)] },
-    ...FILE_FILTERS,
-    DRAWIO_FILTER,
-];
+const FILE_FILTER: FileFilter = { name: 'Twin Turbo Diagram', extensions: [FILE_EXTENSION.slice(1)] };
+const DRAWIO_FILTER: FileFilter = { name: 'draw.io', extensions: [DRAWIO_EXTENSION.slice(1)] };
 
-/** File types of the export dialog, in the order that its list shows them. */
-const EXPORT_FILTERS: Record<ExportFormat, FileFilter> = {
-    png: { name: 'PNG 이미지', extensions: ['png'] },
-    pdf: { name: 'PDF 문서', extensions: ['pdf'] },
-    svg: { name: 'SVG 이미지', extensions: ['svg'] },
-    drawio: DRAWIO_FILTER,
+/** Extension of each export format, in the order that the file types of the export dialog show them. */
+const EXPORT_EXTENSIONS: Record<ExportFormat, string> = {
+    png: '.png',
+    pdf: '.pdf',
+    svg: '.svg',
+    drawio: DRAWIO_EXTENSION,
 };
-const EXPORT_FORMATS = Object.keys(EXPORT_FILTERS) as ExportFormat[];
+const EXPORT_FORMATS = Object.keys(EXPORT_EXTENSIONS) as ExportFormat[];
+
+/** File types of the open dialog, the first of which takes every file that the editor opens. */
+function getOpenFilters(): FileFilter[] {
+    const diagrams = { name: getMessages().diagrams, extensions: [FILE_EXTENSION.slice(1), DRAWIO_EXTENSION.slice(1)] };
+    return [diagrams, FILE_FILTER, DRAWIO_FILTER];
+}
+
+function getExportFilter(format: ExportFormat): FileFilter {
+    return format === 'drawio'
+        ? DRAWIO_FILTER
+        : { name: getMessages().imageFormats[format], extensions: [EXPORT_EXTENSIONS[format].slice(1)] };
+}
 
 /** Characters that Windows does not allow in a file name. */
 const INVALID_FILE_NAME_PATTERN = /[\\/:*?"<>|\u0000-\u001f]/g;
@@ -168,7 +175,7 @@ function registerIpcHandlers(): void {
             return { path, content: await readFile(path, 'utf8') };
 
         if (!hasDiagramExtension(path))
-            throw new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일만 열 수 있습니다.`);
+            throw new Error(getMessages().onlyDiagramFiles(FILE_EXTENSION, DRAWIO_EXTENSION));
 
         const content = await readFile(path, 'utf8');
         pendingFile = { path, content };
@@ -181,9 +188,9 @@ function registerIpcHandlers(): void {
     // Interchange files never become the watched document or a recent Twin Turbo document.
     ipcMain.handle(IpcChannel.ChooseImportFile, async (event): Promise<OpenedFile | null> => {
         const result = await dialog.showOpenDialog(getWindow(event), {
-            title: '불러오기',
+            title: getMessages().importTitle,
             properties: ['openFile'],
-            filters: OPEN_FILTERS,
+            filters: getOpenFilters(),
         });
         const path = result.filePaths[0];
 
@@ -191,7 +198,7 @@ function registerIpcHandlers(): void {
             return null;
 
         if (!hasDiagramExtension(path) && !hasDrawioExtension(path))
-            throw new Error(`${FILE_EXTENSION} 또는 ${DRAWIO_EXTENSION} 파일을 선택해 주세요.`);
+            throw new Error(getMessages().chooseDiagramFile(FILE_EXTENSION, DRAWIO_EXTENSION));
 
         return { path, content: await readFile(path, 'utf8') };
     });
@@ -201,24 +208,24 @@ function registerIpcHandlers(): void {
         exportTargets.delete(event.sender.id);
 
         if (typeof suggestedPath !== 'string' || !EXPORT_FORMATS.includes(format))
-            throw new Error('내보낼 형식이 올바르지 않습니다.');
+            throw new Error(getMessages().invalidExportFormat);
 
         // The first file type is selected at first.
         const formats = [format, ...EXPORT_FORMATS.filter((entry) => entry !== format)];
         const result = await dialog.showSaveDialog(getWindow(event), {
-            title: '내보내기',
+            title: getMessages().exportTitle,
             defaultPath: suggestedPath,
-            filters: formats.map((entry) => EXPORT_FILTERS[entry]),
+            filters: formats.map(getExportFilter),
         });
 
         if (result.canceled || !result.filePath)
             return null;
 
         const extension = extname(result.filePath).toLowerCase();
-        const chosen = EXPORT_FORMATS.find((entry) => `.${EXPORT_FILTERS[entry].extensions[0]}` === extension);
+        const chosen = EXPORT_FORMATS.find((entry) => EXPORT_EXTENSIONS[entry] === extension);
 
         if (chosen === undefined)
-            throw new Error('파일 이름에 .png, .pdf, .svg, .drawio 중 하나의 확장자를 붙여 주세요.');
+            throw new Error(getMessages().missingExportExtension(Object.values(EXPORT_EXTENSIONS).join(', ')));
 
         const target: ExportTarget = { format: chosen, path: result.filePath };
         exportTargets.set(event.sender.id, target);
@@ -233,10 +240,10 @@ function registerIpcHandlers(): void {
             && (isBinary ? page.content instanceof Uint8Array : typeof page.content === 'string');
 
         if (target === undefined || target.format !== request.format)
-            throw new Error('내보낼 파일을 다시 골라 주세요.');
+            throw new Error(getMessages().chooseExportFileAgain);
 
         if (!Array.isArray(request.pages) || request.pages.length === 0 || !request.pages.every(isValid))
-            throw new Error('내보낼 내용이 올바르지 않습니다.');
+            throw new Error(getMessages().invalidExportContent);
 
         if (request.format === 'pdf') {
             await writeFile(target.path, await printSvgPages(request.pages.map((page) => page.content as string)));
@@ -255,7 +262,7 @@ function registerIpcHandlers(): void {
 
         for (const [index, page] of request.pages.entries()) {
             const base = page.name.replace(INVALID_FILE_NAME_PATTERN, '_').trim().replace(/[. ]+$/, '')
-                || `페이지 ${index + 1}`;
+                || getMessages().defaultPageName(index + 1);
             let name = base;
 
             for (let count = 2; usedNames.has(name.toLowerCase()); count++)
@@ -273,7 +280,7 @@ function registerIpcHandlers(): void {
         if (source === 'dialog') {
             const result = await dialog.showOpenDialog(getWindow(event), {
                 properties: ['openFile'],
-                filters: OPEN_FILTERS,
+                filters: getOpenFilters(),
             });
 
             if (result.canceled || result.filePaths.length === 0)
@@ -284,7 +291,7 @@ function registerIpcHandlers(): void {
             path = resolve(launchPath);
         } else if (typeof source === 'object' && 'path' in source) {
             if (typeof source.path !== 'string' || !isAbsolute(source.path))
-                throw new Error('파일 경로가 올바르지 않습니다.');
+                throw new Error(getMessages().invalidFilePath);
 
             return readChosenFile(source.path);
         } else {
@@ -296,13 +303,13 @@ function registerIpcHandlers(): void {
             const file = getRecentFiles().find((entry) => entry.id === recentId);
 
             if (!file)
-                throw new Error('최근 파일 목록에 없는 항목입니다. 파일 메뉴에서 다시 열어 주세요.');
+                throw new Error(getMessages().notRecentFile);
 
             path = file.path;
         }
 
         if (!hasDiagramExtension(path))
-            throw new Error(`${FILE_EXTENSION} 파일을 선택해 주세요.`);
+            throw new Error(getMessages().chooseFile(FILE_EXTENSION));
 
         try {
             const content = await readFile(path, 'utf8');
@@ -311,7 +318,7 @@ function registerIpcHandlers(): void {
         } catch (error) {
             if (recentId !== null && (error as NodeJS.ErrnoException).code === 'ENOENT') {
                 removeRecentFile(recentId);
-                throw new Error(`파일을 찾을 수 없어 최근 파일 목록에서 지웠습니다.\n${path}`);
+                throw new Error(getMessages().missingRecentFile(path));
             }
 
             throw error;
@@ -321,7 +328,7 @@ function registerIpcHandlers(): void {
     // The preload takes the path from the dropped file, and an empty path means that the file is not on the disk.
     ipcMain.handle(IpcChannel.OpenDroppedFile, async (_, path: string): Promise<OpenedFile> => {
         if (typeof path !== 'string' || !isAbsolute(path))
-            throw new Error('끌어다 놓은 항목은 디스크의 파일이 아닙니다.');
+            throw new Error(getMessages().droppedItemNotFile);
 
         return readChosenFile(path);
     });
@@ -344,7 +351,7 @@ function registerIpcHandlers(): void {
         if (path === null) {
             const result = await dialog.showSaveDialog(getWindow(event), {
                 defaultPath: request.suggestedPath,
-                filters: FILE_FILTERS,
+                filters: [FILE_FILTER],
             });
 
             if (result.canceled || !result.filePath)
@@ -354,7 +361,7 @@ function registerIpcHandlers(): void {
         }
 
         if (!hasDiagramExtension(path))
-            throw new Error(`파일 이름에 ${FILE_EXTENSION} 확장자를 붙여 주세요.`);
+            throw new Error(getMessages().missingFileExtension(FILE_EXTENSION));
 
         const result = await documentFile.write(path, request.content, request.overwrite);
 
@@ -366,15 +373,14 @@ function registerIpcHandlers(): void {
     });
 
     ipcMain.handle(IpcChannel.AskUnsavedChanges, async (event, isConflict: boolean): Promise<UnsavedChoice> => {
+        const text = getMessages().unsavedChanges;
         const result = await dialog.showMessageBox(getWindow(event), {
             type: 'warning',
-            buttons: [isConflict ? '내 변경으로 덮어쓰기' : '저장', '저장하지 않음', '취소'],
+            buttons: [isConflict ? text.overwrite : text.save, text.discard, text.cancel],
             defaultId: 0,
             cancelId: 2,
-            message: isConflict
-                ? '다른 프로그램이 파일을 바꿨고, 저장하지 않은 변경 사항이 있습니다.'
-                : '저장하지 않은 변경 사항이 있습니다.',
-            detail: '저장하지 않으면 마지막으로 저장한 뒤의 변경 사항이 사라집니다.',
+            message: isConflict ? text.conflictMessage : text.message,
+            detail: text.detail,
         });
 
         return (['save', 'discard', 'cancel'] as const)[result.response] ?? 'cancel';
@@ -391,7 +397,7 @@ function registerIpcHandlers(): void {
 
     ipcMain.handle(IpcChannel.ListFolder, async (_event, path: unknown): Promise<FolderEntry[]> => {
         if (typeof path !== 'string' || !isAbsolute(path))
-            throw new Error('폴더 경로가 올바르지 않습니다.');
+            throw new Error(getMessages().invalidFolderPath);
 
         // Links are left out, so that a folder that links to its parent does not nest without end.
         const entries = (await readdir(path, { withFileTypes: true }))
@@ -402,7 +408,7 @@ function registerIpcHandlers(): void {
 
     ipcMain.handle(IpcChannel.ReadTextFile, async (_event, path: unknown): Promise<TextFileResult> => {
         if (typeof path !== 'string' || !isAbsolute(path))
-            throw new Error('파일 경로가 올바르지 않습니다.');
+            throw new Error(getMessages().invalidFilePath);
 
         return readTextFile(path);
     });
@@ -415,7 +421,7 @@ function registerIpcHandlers(): void {
         const target = link.trim();
 
         if (target === '')
-            return '링크가 비어 있습니다.';
+            return getMessages().emptyLink;
 
         if (EXTERNAL_LINK_PATTERN.test(target)) {
             await shell.openExternal(target);
@@ -423,12 +429,12 @@ function registerIpcHandlers(): void {
         }
 
         if (SCHEME_PATTERN.test(target))
-            return '지원하지 않는 링크 형식입니다.';
+            return getMessages().unsupportedLink;
 
         const path = isAbsolute(target) || documentPath === null ? target : resolve(dirname(documentPath), target);
 
         if (BLOCKED_EXTENSIONS.has(extname(path).toLowerCase()))
-            return '실행 파일은 편집기에서 열 수 없습니다.';
+            return getMessages().blockedProgram;
 
         const error = await shell.openPath(path);
         return error === '' ? null : error;
@@ -454,6 +460,12 @@ function registerIpcHandlers(): void {
     ipcMain.on(IpcChannel.SetDirty, (_event, isDirty: boolean) => {
         isDocumentDirty = isDirty === true;
     });
+
+    // The Jump List shares the language of the editor.
+    ipcMain.on(IpcChannel.SetLanguage, (_event, language: unknown) => {
+        if (isLanguage(language) && setLanguage(language))
+            getRecentFiles(true);
+    });
 }
 
 /** Prints SVG images as the pages of one PDF, each page the size of its image, in a window that runs no scripts. */
@@ -462,7 +474,7 @@ async function printSvgPages(images: string[]): Promise<Buffer> {
         const size = /^<svg [^>]*?width="([\d.]+)" height="([\d.]+)"/.exec(svg);
 
         if (size === null)
-            throw new Error('SVG 이미지의 크기를 알 수 없습니다.');
+            throw new Error(getMessages().unknownSvgSize);
 
         return { width: Number(size[1]), height: Number(size[2]) };
     });

@@ -121,6 +121,8 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
 
     const { zoom } = viewport;
     const isText = node.type === 'text';
+    // A text whose size the user set wraps in its width, and the others widen as their text grows.
+    const widens = isText && !node.fixedSize;
     const area = hasGrid(node) ? getCellRect(node, cell) : node;
     const lineHeight = getLineHeight(cell) * zoom;
     const areaHeight = area.height * zoom;
@@ -129,9 +131,9 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
     const style: CSSProperties = {
         left: area.x * zoom + viewport.x,
         top: area.y * zoom + viewport.y - (height - areaHeight) / 2,
-        width: isText ? undefined : area.width * zoom,
+        width: widens ? undefined : area.width * zoom,
         height: isText ? undefined : height,
-        minWidth: isText ? Math.max(area.width, 48) * zoom : undefined,
+        minWidth: widens ? Math.max(area.width, 48) * zoom : undefined,
         minHeight: isText ? height : undefined,
         padding: `${(isText ? TEXT_PADDING : 0) * zoom}px ${TEXT_PADDING * zoom}px`,
         fontSize: cell.fontSize * zoom,
@@ -141,7 +143,7 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
 
     return (
         <div
-            className={joinClassNames('text-editor', isText && 'is-text')}
+            className={joinClassNames('text-editor', widens && 'is-text')}
             style={style}
             // A press on the padding keeps the text and its selection.
             onMouseDown={(event) => {

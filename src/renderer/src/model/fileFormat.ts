@@ -1,3 +1,4 @@
+import { getMessages } from '../i18n/messages';
 import {
     DEFAULT_LINE_COLOR,
     DEFAULT_MARKER_SIZE,
@@ -23,7 +24,7 @@ import {
     VERTICAL_ALIGNS,
 } from './richText';
 import { assignLineCells, resolveEndCell } from './lineCells';
-import { createDocument, PAGE_NAME_PREFIX } from './pages';
+import { createDocument } from './pages';
 import { getManualRoute, routeLine } from './routing';
 import type {
     CellRef,
@@ -101,6 +102,8 @@ interface FileNode extends FileTextStyle {
     y: number;
     width: number;
     height: number;
+    /** The user set the size of this text, which wraps in its width. The size of other texts follows their text. */
+    fixedSize?: true;
     /** Column widths from left to right, when the node has several columns. */
     columns?: number[];
     /** Row heights from top to bottom, when the node has several rows. */
@@ -187,6 +190,9 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
             width: round(node.width),
             height: round(node.height),
         });
+
+        if (node.fixedSize)
+            fileNode.fixedSize = true;
 
         if (hasGrid(node)) {
             if (node.columnLines.length > 0)
@@ -323,33 +329,33 @@ export function parseDocument(text: string): DiagramDocument {
     try {
         file = JSON.parse(text);
     } catch {
-        throw new Error('JSON 형식이 올바르지 않은 파일입니다.');
+        throw new Error(getMessages().fileFormat.invalidJson);
     }
 
     if (!isRecord(file) || file.format !== FILE_FORMAT)
-        throw new Error('Twin Turbo Diagrams 파일이 아닙니다.');
+        throw new Error(getMessages().fileFormat.notDiagram);
 
     if (typeof file.version !== 'number' || file.version > FILE_VERSION)
-        throw new Error('이 버전의 앱에서 열 수 없는 파일입니다. 앱을 업데이트해 주세요.');
+        throw new Error(getMessages().fileFormat.newerVersion);
 
     // Before version 4, a file held one canvas, with its paper settings under `page`.
     if (file.version < 4)
         return createDocument(readDiagram(file, file.page));
 
     if (!Array.isArray(file.pages) || file.pages.length === 0)
-        throw new Error('페이지가 없는 파일입니다.');
+        throw new Error(getMessages().fileFormat.noPages);
 
     const ids = new Set<string>();
 
     return {
         pages: file.pages.map((value: unknown, index) => {
             if (!isRecord(value))
-                throw new Error('페이지 정보가 올바르지 않습니다.');
+                throw new Error(getMessages().fileFormat.invalidPage);
 
             const id = typeof value.id === 'string' && value.id !== '' && !ids.has(value.id) ? value.id : createId();
             const name = typeof value.name === 'string' && value.name.trim() !== ''
                 ? value.name
-                : `${PAGE_NAME_PREFIX} ${index + 1}`;
+                : getMessages().pages.defaultName(index + 1);
             ids.add(id);
             return { id, name, diagram: readDiagram(value, value.paper) };
         }),
@@ -364,7 +370,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
 
     const readNode = (value: unknown, parentId: string | null): void => {
         if (!isRecord(value) || typeof value.id !== 'string')
-            throw new Error('상자 정보가 올바르지 않습니다.');
+            throw new Error(getMessages().fileFormat.invalidNode);
 
         const isTitledBox = value.type === 'titled-box';
         const type = value.type === 'text' ? 'text' : 'box';
@@ -384,6 +390,9 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             detail: readText(value.detail),
             link: typeof value.link === 'string' ? value.link : '',
         };
+
+        if (type === 'text' && value.fixedSize === true)
+            node.fixedSize = true;
 
         if (isPair(value.cell))
             node.parentCell = { row: value.cell[0], column: value.cell[1] };
@@ -416,7 +425,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
 
     for (const value of Array.isArray(file.lines) ? file.lines : []) {
         if (!isRecord(value) || typeof value.id !== 'string')
-            throw new Error('선 정보가 올바르지 않습니다.');
+            throw new Error(getMessages().fileFormat.invalidLine);
 
         const points = Array.isArray(value.points) ? value.points.filter(isPointPair) : [];
         const first = points[0] ?? [0, 0];
@@ -520,20 +529,20 @@ function readGrid(node: DiagramNode, value: Record<string, unknown>): void {
     const rowLines = toLines(value.rows, node.height);
 
     if (columnLines === null || rowLines === null)
-        throw new Error(`상자 ${node.id}의 칸 크기가 올바르지 않습니다.`);
+        throw new Error(getMessages().fileFormat.invalidGridSize(node.id));
 
     node.columnLines = columnLines;
     node.rowLines = rowLines;
     node.cells = (value.cells as unknown[]).map((cell) => {
         if (!isRecord(cell))
-            throw new Error(`상자 ${node.id}의 칸 정보가 올바르지 않습니다.`);
+            throw new Error(getMessages().fileFormat.invalidCell(node.id));
 
         // A dashed outline on the node itself dashes every cell.
         return readCell({ dashed: value.dashed, ...cell }, DEFAULT_NODE_FILLS[node.type], node.type);
     });
 
     if (!isValidGrid(node))
-        throw new Error(`상자 ${node.id}의 칸이 격자를 빈틈없이 겹치지 않게 채우지 않습니다.`);
+        throw new Error(getMessages().fileFormat.gridNotFilled(node.id));
 }
 
 function readCell(value: Record<string, unknown>, defaultFill: string, type: NodeType): GridCell {

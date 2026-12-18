@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import type { ExportTarget } from '../../../shared/desktopApi';
+import { resolveLanguage, type LanguageSetting } from '../../../shared/language';
+import { getMessages, setLanguage } from '../i18n/messages';
 import { searchBoxes, type BoxSearchResult } from '../model/boxSearch';
 import {
     DEFAULT_LINE_LENGTH,
     DEFAULT_NODE_SIZES,
-    DEFAULT_NODE_TEXTS,
     DEFAULT_TITLED_BOX_SIZE,
     GRID_SIZE,
     MAX_ZOOM,
@@ -21,6 +22,7 @@ import {
     createNode,
     createTitledBox,
     findTopmostNodeAt,
+    getDefaultNodeText,
     getTopLevelIds,
     insertFragment,
     measureDiagram,
@@ -63,7 +65,7 @@ import {
 import { getNextFontSize, hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
 import { createDocument, createPage, getNewPageName, isEmptyDiagram } from '../model/pages';
 import { describeSelection } from '../model/selectionReference';
-import { measureTextNode } from '../model/textMeasure';
+import { fitTextNode, measureTextNode } from '../model/textMeasure';
 import type {
     LineEnd,
     LineSide,
@@ -203,6 +205,8 @@ export interface EditorState {
     fileNotice: FileNotice | null;
     /** Path just copied, which the top bar tells for a moment. A new object for every copy restarts the notice. */
     pathCopyNotice: { path: string } | null;
+    /** Language of the editor's own text, which the user sets for every window of the app. */
+    language: LanguageSetting;
     /** Style of new arrows, which the user sets from a line. */
     lineStyle: LineStyle;
     /** Line style that the user copied to paste onto other lines. It lasts until the window closes. */
@@ -267,6 +271,17 @@ export const useEditorStore = create<EditorState>(() => ({
 
 const getState = useEditorStore.getState;
 const setState = useEditorStore.setState;
+
+// The editor's text follows the language preference from the first drawing on.
+applyLanguage(getState().language);
+useEditorStore.subscribe((state, previous) => {
+    if (state.language !== previous.language)
+        applyLanguage(state.language);
+});
+
+function applyLanguage(setting: LanguageSetting): void {
+    setLanguage(resolveLanguage(setting, navigator.languages));
+}
 
 /** Step at which each selected node joined the selection. Nodes that joined in one step share it. */
 let selectionSteps = new Map<string, number>();
@@ -592,7 +607,7 @@ export function duplicatePage(pageId: string): void {
     if (index < 0)
         return;
 
-    const page = createPage(`${pages[index].name} 사본`, pages[index].diagram);
+    const page = createPage(getMessages().pages.copyName(pages[index].name), pages[index].diagram);
     commitPages([...pages.slice(0, index + 1), page, ...pages.slice(index + 1)], page.id);
 }
 
@@ -986,7 +1001,7 @@ function showBoxSearchResult({ pageId, nodeId }: BoxSearchResult): void {
 export function insertNode(item: NodeItem, center: Point, parentId: string | null): string {
     const { diagram } = getState();
     const size = item === 'text'
-        ? measureTextNode(createSingleCell('text', DEFAULT_NODE_TEXTS.text)[0])
+        ? measureTextNode(createSingleCell('text', getDefaultNodeText('text'))[0])
         : item === 'titled-box' ? DEFAULT_TITLED_BOX_SIZE : DEFAULT_NODE_SIZES[item];
     let position = snapPointToGrid({ x: center.x - size.width / 2, y: center.y - size.height / 2 });
 
@@ -1098,10 +1113,11 @@ export function commitNodeText(nodeId: string, cellRef: CellRef, runs: TextRun[]
     const cell = node.cells[index];
     const edited = withTextRuns(cell, runs);
     const cells = node.cells.map((candidate, candidateIndex) => (candidateIndex === index ? edited : candidate));
-    const patch: Partial<DiagramNode> = node.type === 'text' ? { cells, ...measureTextNode(edited) } : { cells };
+    const changed = { ...node, cells };
+    const fitted = node.type === 'text' ? fitTextNode(node, changed) : changed;
 
-    // Longer text widens a text node, which its container must still hold.
-    const next = growParentsOf(updateNode(diagram, nodeId, patch), [nodeId], diagram);
+    // Longer text makes a text node larger, which its container must still hold.
+    const next = growParentsOf(updateNode(diagram, nodeId, fitted), [nodeId], diagram);
 
     if (isPending) {
         updateGesture(next);
@@ -1366,15 +1382,27 @@ function changeSelectedCells(diagram: Diagram, selection: Selection, patch: Cell
     const next = updateCells(diagram, selection.nodeIds, patch, range);
     const fitted = {
         ...next,
-        nodes: next.nodes.map((node) => {
+        nodes: next.nodes.map((node, index) => {
             return node.type === 'text' && selection.nodeIds.includes(node.id)
-                ? { ...node, ...measureTextNode(node.cells[0]) }
+                ? fitTextNode(diagram.nodes[index], node)
                 : node;
         }),
     };
 
     // Containers of text nodes may need to grow.
     return growParentsOf(fitted, selection.nodeIds, diagram);
+}
+
+/** Gives a text node the size of its text again, which it then follows. */
+export function fitTextSize(nodeId: string): void {
+    const { diagram } = getState();
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+    if (node === undefined || node.type !== 'text')
+        return;
+
+    const next = updateNode(diagram, nodeId, { ...measureTextNode(node.cells[0]), fixedSize: undefined });
+    commitDiagram(growParentsOf(next, [nodeId], diagram));
 }
 
 function updateSelectedCells(patch: CellPatch): void {
@@ -1568,6 +1596,11 @@ export function pasteLineStyle(): void {
 }
 
 // Preferences
+
+/** Sets the language of the editor's text in every window of the app. */
+export function setLanguagePreference(language: LanguageSetting): void {
+    applyPreferences({ language });
+}
 
 /** Makes the style of a line the style of new arrows. A line without end markers is no arrow and is ignored. */
 export function setDefaultLineStyle(style: LineStyle): void {
@@ -1840,7 +1873,7 @@ export async function openLinkTarget(target: string): Promise<void> {
         if (page !== undefined || hasTarget(diagram))
             focusNode(targetId);
         else
-            await window.desktopApi.showError('연결된 상자를 찾을 수 없습니다. 삭제되었을 수 있습니다.');
+            await window.desktopApi.showError(getMessages().document.linkTargetMissing);
 
         return;
     }
@@ -1848,5 +1881,5 @@ export async function openLinkTarget(target: string): Promise<void> {
     const error = await window.desktopApi.openLink(link, filePath ?? suggestedPath);
 
     if (error !== null)
-        await window.desktopApi.showError(`링크를 열 수 없습니다.\n${error}`);
+        await window.desktopApi.showError(`${getMessages().common.cannotOpenLink}\n${error}`);
 }

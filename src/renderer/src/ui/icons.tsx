@@ -102,6 +102,10 @@ export const TargetIcon = (props: IconProps) => (
     <Icon {...props}><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" /></Icon>
 );
 
+export const CheckIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M5 12.5l4.5 4.5L19 7.5" /></Icon>
+);
+
 export const ChevronRightIcon = (props: IconProps) => (
     <Icon {...props}><path d="M9 6l6 6-6 6" /></Icon>
 );

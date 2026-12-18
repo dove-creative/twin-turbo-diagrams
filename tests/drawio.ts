@@ -4,23 +4,26 @@ import ttcSample from '../samples/ttc.ttd?raw';
 import type {
     DesktopApi, ExportFormat, ExportRequest, FolderEntry, OpenedFile, OpenFileSource, TextFileResult,
 } from '../src/shared/desktopApi';
+import { resolveLanguage } from '../src/shared/language';
 import { App } from '../src/renderer/src/App';
 import { Canvas } from '../src/renderer/src/canvas/Canvas';
 import { getResizeHandles } from '../src/renderer/src/canvas/canvasGeometry';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
+import { getLanguage, getMessages, setLanguage } from '../src/renderer/src/i18n/messages';
 import { DEFAULT_NODE_FONT_SIZES, FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
 import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
 import {
     alignOrigin, buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment,
     measureDiagram, moveItems, ORIGIN_MARGIN, removeItems, updateNode,
 } from '../src/renderer/src/model/diagram';
+import type { DrawioChange } from '../src/renderer/src/model/drawio/cells';
 import { exportDrawio } from '../src/renderer/src/model/drawio/exportDrawio';
 import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
 import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio/xml';
 import { parseDocument, serializeDocument } from '../src/renderer/src/model/fileFormat';
 import { createDocument, createPage } from '../src/renderer/src/model/pages';
-import { growContainers } from '../src/renderer/src/model/containment';
-import { getCenter } from '../src/renderer/src/model/geometry';
+import { CONTAINER_MARGIN, growContainers } from '../src/renderer/src/model/containment';
+import { containsRect, getCenter, inflateRect } from '../src/renderer/src/model/geometry';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
 import {
     DEFAULT_TEXT_COLOR, getNextFontSize, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
@@ -42,7 +45,7 @@ import type {
 } from '../src/renderer/src/model/types';
 import {
     addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
-    deleteSelection, hasUndoneOriginAlignment, insertPaletteItem, setDefaultLineStyle, toggleGrid,
+    deleteSelection, fitTextSize, hasUndoneOriginAlignment, insertPaletteItem, setDefaultLineStyle, toggleGrid,
     duplicatePage, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
     movePage, openHelp, openNodeLink, pastePage, redo, renamePage, selectCells, setMemoHeight, setPropertyPanelWidth,
     setFontSize, setLineSpacing, setBottomPanelHeight, setFileExplorerWidth, setNodeFill, getViewportCenter,
@@ -50,7 +53,7 @@ import {
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
     updateGesture, useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
     pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells, openBoxSearch,
-    closeBoxSearch, setBoxSearchQuery, startEditing, stepBoxSearch, type Selection,
+    closeBoxSearch, setBoxSearchQuery, startEditing, stepBoxSearch, setLanguagePreference, type Selection,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -78,6 +81,9 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../src/renderer/src/styles.css';
 
+// The tests look for the Korean labels of the editor, whatever the language of the system that runs them.
+setLanguage('ko');
+
 const tests = new Map<string, () => Promise<void>>();
 const IMPORT = { mergeTouching: true, recoverTtc: false };
 const TTC_IMPORT = { mergeTouching: true, recoverTtc: true };
@@ -85,6 +91,11 @@ const TTC_IMPORT = { mergeTouching: true, recoverTtc: true };
 function check(ok: unknown, message: string): asserts ok {
     if (!ok)
         throw new Error(message);
+}
+
+/** Korean texts of the changes that an import reports, for the tests that look for words in them. */
+function getChangeTexts(changes: Map<DrawioChange, number>): string[] {
+    return [...changes.keys()].map((change) => getMessages('ko').drawioChanges[change]);
 }
 
 /** A document of one page with a fixed id, so that its saved text stays the same. */
@@ -254,8 +265,8 @@ tests.set('draw.io connection points on a side become fixed sides', async () => 
     const { diagram, changes } = importDrawio(model, IMPORT);
     const sides = diagram.lines.map((line) => `${line.start.side ?? '-'}/${line.end.side ?? '-'}`);
     check(sides.join(' ') === 'bottom/left top/- -/- -/-', 'sides ' + sides.join(' '));
-    check(changes.get('변 위의 연결점을 그 칸이 차지한 변의 가운데로 옮깁니다.') === 1, 'moved point');
-    check(changes.get('변 위에 있지 않은 연결점을 자동 연결로 바꿉니다.') === 1, 'corner point');
+    check(changes.get('centeredConnections') === 1, 'moved point');
+    check(changes.get('offSideConnections') === 1, 'corner point');
 });
 
 /** A box of stacked rows, 20 high, like a TTC card with several name rows. */
@@ -515,7 +526,7 @@ tests.set('draw.io waypoints on right angles stay as a shaped route', async () =
     const [kept, diagonal] = diagram.lines;
     check(formatRoute(kept.manualRoute ?? []) === '60,40 60,100 360,100 360,200', 'kept route');
     check(diagonal.manualRoute === undefined, 'diagonal route');
-    check(changes.get('곡선 또는 수동 경로를 편집기의 자동 경로로 변환합니다.') === 1, 'reported diagonal');
+    check(changes.get('manualRoutes') === 1, 'reported diagonal');
 });
 
 tests.set('Page-free TTD samples, fitted size, origin and complete model round trip', async () => {
@@ -544,7 +555,7 @@ tests.set('Page selection, Rack and TTC defaults, optional TTC restoration, labe
     check(diagram.paper?.width === 1500 && diagram.paper.height === 2300, 'TTC size');
     const flat = importDrawio(model, { mergeTouching: false, recoverTtc: false }).diagram;
     check(flat.nodes.length === 136 && flat.nodes.every((node) => node.parentId === null), 'flat cells');
-    check(diagram.nodes.length === 96 && changes.get('붙어 있는 상자를 한 상자의 칸으로 합칩니다.') === 40, 'merged');
+    check(diagram.nodes.length === 96 && changes.get('mergedBoxes') === 40, 'merged');
     const names = (node: DiagramNode) => node.cells.map((cell) => cell.text).filter(Boolean).join(' / ');
     check(diagram.nodes.filter((node) => names(node) === 'ICold Weapon / Bow').length === 2, 'attached cards');
     const allCells = diagram.nodes.flatMap((node) => node.cells);
@@ -645,11 +656,11 @@ tests.set('Out-of-order groups, layers, HTML, internal links and nested free end
     const [childLabel] = child.cells;
     check(child.x === 70 && child.y === 105 && childLabel.bold && childLabel.underline, 'relative position and flags');
     check(childLabel.text === '<ok>\n한글' && child.summary === '설명', 'label and tooltip');
-    check(child.link === '#hidden' && [...changes.keys()].some((message) => message.includes('링크')), 'broken link');
+    check(child.link === '#hidden' && changes.has('missingLinkTarget'), 'broken link');
     const line = diagram.lines[0];
     check(line.start.nodeId === child.id && line.endMarker === 'hollow-diamond', 'half-attached edge');
     check(line.end.nodeId === null && line.end.x === -30 && line.end.y === 55, 'nested free end');
-    check(![...changes.keys()].some((message) => message.includes('레이어를 한 캔버스')), 'hidden layer merged');
+    check(!changes.has('mergedLayers'), 'hidden layer merged');
 });
 
 tests.set('Low draw.io headers move content below the title row, and visible layers are merged', async () => {
@@ -687,8 +698,8 @@ tests.set('Low draw.io headers move content below the title row, and visible lay
     check(node('row').y === 86, 'nested shifts add up');
     check(diagram.lines[0].end.x === 150 && diagram.lines[0].end.y === 104, 'free end moves with content');
     check(node('tall').height === 100 && node('body').y === 40, 'high header keeps content');
-    check([...changes.keys()].some((message) => message.includes('레이어를 한 캔버스')), 'visible layers');
-    check(changes.get('낮은 제목 영역을 30px로 늘리고 내부 도형을 그만큼 내립니다.') === 2, 'low header report');
+    check(changes.has('mergedLayers'), 'visible layers');
+    check(changes.get('lowHeaders') === 2, 'low header report');
 });
 
 tests.set('TTC restoration nests boxes drawn inside another body', async () => {
@@ -712,8 +723,8 @@ tests.set('TTC restoration nests boxes drawn inside another body', async () => {
     check(node('leaf')?.parentId === 'inner' && node('leaf')?.y === 80, 'leaf in place');
     check(node('side')?.parentId === 'outer' && node('side')?.y === 40, 'sibling of the inner box');
     check(diagram.lines[0].start.nodeId === 'inner', 'line remapped to the merged box');
-    check(changes.get('붙어 있는 상자를 한 상자의 칸으로 합칩니다.') === 2, 'merge report');
-    check(changes.get('TTC 카드의 본문에 그린 도형을 카드에 넣습니다.') === 2, 'restore report');
+    check(changes.get('mergedBoxes') === 2, 'merge report');
+    check(changes.get('ttcCardBodies') === 2, 'restore report');
     await roundTrip(diagram);
 });
 
@@ -1007,7 +1018,150 @@ tests.set('Dragging a handle of one of several selected boxes resizes them all b
     check(handles(a, pair, 0.5) === '', 'too small to share ' + handles(a, pair, 0.5));
     check(handles(a, { nodeIds: ['a'], lineIds: [] }, 0.5).split(',').length === 8, 'alone, every handle');
     check(handles(a, { nodeIds: ['a'], lineIds: ['l'] }, 2) === '', 'one box and a line');
-    check(handles({ ...a, type: 'text' }, pair, 2) === '', 'texts have none');
+    check(handles({ ...a, type: 'text' }, pair, 2) === '', 'texts selected with others have none');
+
+    // A text shows them when it is selected alone, as far as they leave it room to grab.
+    const alone = { nodeIds: ['a'], lineIds: [] };
+    check(handles({ ...a, type: 'text' }, alone, 2).split(',').length === 8, 'text alone, every handle');
+    check(handles({ ...a, type: 'text' }, alone, 1) === 'nw,ne,e,se,sw,w', 'low text');
+    check(handles({ ...a, type: 'text' }, alone, 0.5) === '', 'text too small');
+    check(handles({ ...a, type: 'text' }, { ...alone, lineIds: ['l'] }, 2) === '', 'one text and a line');
+});
+
+tests.set('A resized text wraps in its width, and its height holds the lines', async () => {
+    const plain = { symmetric: false, proportional: false };
+    const cells = [createCell(0, 0, 'Resize this text')].map((cell): GridCell => ({ ...cell, align: 'left' }));
+    const natural = measureTextNode(cells[0]);
+    const created = { ...createNode('text', { x: 100, y: 100 }, null), id: 't', cells, ...natural };
+    const right = 100 + natural.width;
+    const toDiagram = (node: DiagramNode): Diagram => ({ nodes: [node], lines: [] });
+    const drag = (node: DiagramNode, handle: string, x: number, y: number, mode: ResizeMode = plain) => {
+        return resizeBox(toDiagram(node), 't', handle, { x, y }, mode).nodes[0];
+    };
+    const format = ({ x, y, width, height }: DiagramNode) => `${x},${y} ${width}x${height}`;
+    check(natural.height === 28 && natural.width > 100 && natural.width < 140, 'natural size ' + format(created));
+
+    // One edge moves, and the height follows the lines as they wrap and join again.
+    const wide = drag(created, 'e', 300, 0);
+    check(format(wide) === '100,100 200x28' && wide.fixedSize, 'wider ' + format(wide));
+    const narrow = drag(wide, 'e', 180, 0);
+    check(format(narrow) === '100,100 80x48', 'two lines ' + format(narrow));
+    check(format(drag(narrow, 'e', 300, 0)) === '100,100 200x28', 'one line again');
+    check(format(drag(wide, 'w', 220, 0)) === '220,100 80x48', 'left edge');
+    check(drag(created, 'e', right, 0).fixedSize === undefined, 'a drag that changes nothing');
+
+    // The height stops at the lines, and the edge across from the dragged one stays.
+    check(format(drag(wide, 's', 0, 160)) === '100,100 200x60', 'higher');
+    check(format(drag(wide, 's', 0, 100)) === '100,100 200x28', 'bottom edge stops');
+    check(format(drag(wide, 'n', 0, 190)) === '100,100 200x28', 'top edge stops');
+    check(format(drag(wide, 'ne', 180, 120)) === '100,80 80x48', 'corner ' + format(drag(wide, 'ne', 180, 120)));
+    const centered = drag(wide, 'e', 280, 0, { symmetric: true, proportional: false });
+    check(format(centered) === '120,100 160x28', 'both edges ' + format(centered));
+
+    // Room that the user left below the lines stays, and so does a text of draw.io that is lower than its line.
+    const high = drag(wide, 's', 0, 200);
+    check(format(drag(high, 'e', 180, 0)) === '100,100 80x100', 'room for two lines');
+    check(format(drag({ ...wide, height: 20 }, 'e', 250, 0)) === '100,100 150x20', 'low text');
+    check(format(drag({ ...wide, height: 20 }, 'e', 180, 0)) === '100,100 80x48', 'low text with more lines');
+
+    // The canvas wraps the text into as many lines as the height counts.
+    const image = drawDiagram(toDiagram(narrow))!;
+    const lines = [...readSvg(image.toSvg()).querySelectorAll('text')].map((text) => text.textContent!.trim());
+    check(lines.length === 2 && lines.join(' ') === 'Resize this text', 'drawn lines ' + lines.join('|'));
+
+    // Changes of the text and its styles keep the width, and a container grows with the text.
+    const container = { ...box('p', 0, 0), width: 400, height: 160 };
+    const child = { ...narrow, parentId: 'p' };
+    loadDocument(toDocument({ nodes: [container, child], lines: [] }), null);
+    const get = (id: string) => useEditorStore.getState().diagram.nodes.find((node) => node.id === id)!;
+    setSelection({ nodeIds: ['t'], lineIds: [] });
+    commitNodeText('t', { row: 0, column: 0 }, [piece('Resize this text that now has many more words')]);
+    check(get('t').width === 80 && get('t').height > 88, 'longer text ' + format(get('t')));
+    check(get('p').height === get('t').y + get('t').height + CONTAINER_MARGIN, 'container ' + format(get('p')));
+    commitNodeText('t', { row: 0, column: 0 }, [piece('Short')]);
+    check(format(get('t')) === '100,100 80x28', 'shorter text ' + format(get('t')));
+    setFontSize(28);
+    check(get('t').width === 80 && get('t').height === 48, 'larger font ' + format(get('t')));
+    setFontSize(14);
+    check(format(get('t')) === '100,100 80x28', 'font size back');
+
+    // The text takes its own size again, and follows its text from then on.
+    fitTextSize('t');
+    const own = measureTextNode(get('t').cells[0]);
+    check(get('t').width === own.width && !get('t').fixedSize, 'fitted ' + format(get('t')));
+    commitNodeText('t', { row: 0, column: 0 }, [piece('Resize this text')]);
+    check(get('t').width === natural.width && get('t').height === 28, 'follows its text');
+    undo();
+    undo();
+    check(get('t').width === 80 && get('t').fixedSize, 'undo');
+
+    // Files keep the set size, even where it breaks a word.
+    const broken = { ...drag(created, 'e', 130, 0), summary: 'memo' };
+    const diagram: Diagram = { nodes: [broken, { ...created, id: 'u', y: 400 }], lines: [] };
+    const saved = serializeDiagram(diagram);
+    check(saved.split('"fixedSize": true').length === 2, 'only the resized text records it');
+    const [read, other] = parseDiagram(saved).nodes;
+    check(read.fixedSize && format(read) === format(broken) && other.fixedSize === undefined, 'TTD');
+    await roundTrip(diagram);
+});
+
+tests.set('Dragging a handle of a text resizes it, and its editor wraps in the same width', async () => {
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; top: 0; left: 0; width: 900px; height: 700px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    const created = createNode('text', { x: 100, y: 100 }, null);
+    const cells = [{ ...created.cells[0], text: 'Resize this text' }];
+    const natural = measureTextNode(cells[0]);
+    loadDocument(toDocument({ nodes: [{ ...created, id: 't', cells, ...natural }], lines: [] }), null);
+    setViewport({ x: 0, y: 0, zoom: 1 });
+    setSelection({ nodeIds: ['t'], lineIds: [] });
+    root.render(createElement('div', null, createElement(Canvas), createElement(PropertyPanel)));
+    await settle();
+    const get = () => useEditorStore.getState().diagram.nodes[0];
+    const send = (type: string, x: number, y: number) => {
+        container.querySelector('.canvas')!.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y,
+        }));
+    };
+    const getFitButton = () => [...container.querySelectorAll<HTMLButtonElement>('.property-panel .button')]
+        .find((button) => button.textContent === '글자에 맞추기')!;
+
+    try {
+        check(container.querySelectorAll('rect.overlay-handle').length === 8, 'handles');
+        check(getFitButton().disabled, 'nothing to fit');
+        const right = 100 + natural.width;
+        send('pointerdown', right, 114);
+        send('pointermove', right - 20, 114);
+        send('pointermove', 181, 114);
+        send('pointerup', 181, 114);
+        await settle();
+        check(get().width === 80 && get().height === 48 && get().fixedSize, `${get().width}x${get().height}`);
+        check(get().x === 100 && get().y === 100, 'place');
+
+        startEditing('t');
+        await settle();
+        const { width } = container.querySelector('.text-editor')!.getBoundingClientRect();
+        const { height } = container.querySelector('.text-editor-content')!.getBoundingClientRect();
+        check(width === 80 && height === 40, `editor ${width} wide, lines ${height} high`);
+        check(container.querySelector('rect.overlay-handle') === null, 'no handles around the editor');
+        useEditorStore.setState({ editingNodeId: null, editingCell: null });
+        await settle();
+
+        // One drag is one step to undo, and the button gives the text its own size back.
+        getFitButton().click();
+        await settle();
+        check(get().width === natural.width && get().height === 28 && getFitButton().disabled, 'fitted');
+        undo();
+        check(get().width === 80, 'undo the fit');
+        undo();
+        check(get().width === natural.width && get().fixedSize === undefined, 'undo the drag');
+    } finally {
+        root.unmount();
+        container.remove();
+        useEditorStore.setState({ editingNodeId: null, editingCell: null });
+    }
 });
 
 tests.set('Merged cells join their text and split back into single cells', async () => {
@@ -1822,7 +1976,7 @@ tests.set('Touching draw.io boxes merge into one box, and its name rows stack', 
     check(!node('right') && side.width === 140 && side.columnLines.join() === '60', 'side by side');
     check(side.summary === '**L**\n왼쪽\n\n**R**\n오른쪽' && side.link === '#base', 'memo and remapped link');
     check(node('apart') !== undefined && node('linked-b') !== undefined, 'gaps and linked boxes stay apart');
-    check(changes.get('붙어 있는 상자를 한 상자의 칸으로 합칩니다.') === 2, 'merge report');
+    check(changes.get('mergedBoxes') === 2, 'merge report');
     await roundTrip(diagram);
 
     const separate = importDrawio(await read(xml), { mergeTouching: false, recoverTtc: false }).diagram;
@@ -1860,8 +2014,8 @@ tests.set('UML classes and tables come in as cells', async () => {
     check(table.cells[0].fill === '#dae8fc' && table.cells[1].fill === '#ffffff' && table.cells[4].dashed, 'fills');
     const [line] = diagram.lines;
     check(line.start.nodeId === 'class' && line.end.nodeId === 'table', 'lines to rows and cells');
-    check(changes.has('UML 클래스의 구획을 칸으로 가져옵니다.') && changes.has('표를 칸으로 가져옵니다.'), 'reports');
-    check(![...changes.keys()].some((message) => message.includes('숨겨진')), 'covered table cells are no layer');
+    check(changes.has('classCompartments') && changes.has('tables'), 'reports');
+    check(!changes.has('hiddenLayers'), 'covered table cells are no layer');
     await roundTrip(diagram);
 });
 
@@ -1998,8 +2152,8 @@ tests.set('draw.io labels keep partial styles, italic and alignment', async () =
     check(formatRuns(label) === 'i:Bold[bi]| rest/[i]|line[iu]' && label.align === 'right', formatRuns(label));
     const [whole] = diagram.nodes[1].cells;
     check(formatRuns(whole) === 'bi:Whole' && whole.align === 'left', formatRuns(whole));
-    check(![...changes.keys()].some((message) => message.includes('서식') || message.includes('정렬')),
-        [...changes.keys()].join(', '));
+    check(!getChangeTexts(changes).some((message) => message.includes('서식') || message.includes('정렬')),
+        getChangeTexts(changes).join(', '));
 });
 
 tests.set('Text styles apply to whole cells, merged cells keep pieces, and text nodes fit styled text', async () => {
@@ -2113,8 +2267,8 @@ tests.set('draw.io font colors and vertical alignment import', async () => {
     check(colored.align === 'center', 'a draw.io text without an alignment stays centered');
     const [plain] = diagram.nodes[1].cells;
     check(formatRuns(plain) === ':Plain' && plain.verticalAlign === 'top' && plain.lineSpacing === 100, 'default');
-    check(![...changes.keys()].some((message) => message.includes('색') || message.includes('정렬')),
-        [...changes.keys()].join(', '));
+    check(!getChangeTexts(changes).some((message) => message.includes('색') || message.includes('정렬')),
+        getChangeTexts(changes).join(', '));
 });
 
 tests.set('Text colors, vertical alignment and line spacing apply to the selection', async () => {
@@ -2165,7 +2319,7 @@ tests.set('Font sizes save, import from draw.io and scale text', async () => {
         + vertex('d', 'rounded=0;whiteSpace=wrap;html=1;', 0, 40, 80, 20, 'value="Plain"'));
     const { diagram: imported, changes } = importDrawio(await read(xml), IMPORT);
     check(imported.nodes[0].cells[0].fontSize === 11 && imported.nodes[1].cells[0].fontSize === 12, 'draw.io sizes');
-    check(![...changes.keys()].some((message) => message.includes('글자')), [...changes.keys()].join(', '));
+    check(!getChangeTexts(changes).some((message) => message.includes('글자')), getChangeTexts(changes).join(', '));
     const model = await roundTrip({ nodes: [big], lines: [] });
     const style = model.querySelector('[id="a"] mxCell')?.getAttribute('style');
     check(style?.includes('fontSize=24;'), String(style));
@@ -2180,8 +2334,8 @@ tests.set('Font sizes save, import from draw.io and scale text', async () => {
     const [heading, inline, mixed] = sized.nodes.map((node) => node.cells[0]);
     check(heading.fontSize === 18 && heading.bold && inline.fontSize === 16 && mixed.fontSize === 15,
         `${heading.fontSize} ${heading.bold} ${inline.fontSize} ${mixed.fontSize}`);
-    check([...sizeChanges.keys()].filter((message) => message.includes('크기')).length === 1,
-        [...sizeChanges.keys()].join(', '));
+    check(getChangeTexts(sizeChanges).filter((message) => message.includes('크기')).length === 1,
+        getChangeTexts(sizeChanges).join(', '));
 
     // A text grows until it breaks no word, and Korean text may break anywhere.
     const narrow = page(vertex('w', 'text;html=1;fontSize=20;', 0, 0, 40, 30, 'value="Infrastructure"')
@@ -2189,7 +2343,7 @@ tests.set('Font sizes save, import from draw.io and scale text', async () => {
     const { diagram: fitted, changes: fitChanges } = importDrawio(await read(narrow), IMPORT);
     check(fitted.nodes[0].width === measureWidestWord(fitted.nodes[0].cells[0]) && fitted.nodes[0].width > 120
         && fitted.nodes[1].width === 40, `widths ${fitted.nodes[0].width}, ${fitted.nodes[1].width}`);
-    check([...fitChanges.keys()].some((message) => message.includes('폭')), [...fitChanges.keys()].join(', '));
+    check(getChangeTexts(fitChanges).some((message) => message.includes('폭')), getChangeTexts(fitChanges).join(', '));
 
     // Lines grow with the text: 20 pixels for 14-pixel text, 40 for 28-pixel text, plus the padding.
     const small = measureTextNode({ ...createCell(0, 0, 'Two\nlines'), fontSize: 14 });
@@ -2372,6 +2526,88 @@ tests.set('A right click on a cell opens a menu that adds cells around it', asyn
         const rect = menu()!.getBoundingClientRect();
         const isInside = rect.right <= window.innerWidth && rect.bottom <= window.innerHeight && rect.top > 0;
         check(isInside, 'inside the window');
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('Boxes dropped together into a smaller cell keep their arrangement, and the cell grows', async () => {
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; top: 0; left: 0; width: 900px; height: 700px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(Canvas));
+    await settle();
+
+    const get = useEditorStore.getState;
+    const node = (id: string) => get().diagram.nodes.find((item) => item.id === id)!;
+    const formatPlace = (id: string) => `${node(id).x},${node(id).y}`;
+    const drag = async (nodeIds: string[], lineIds: string[], from: Point, to: Point) => {
+        setViewport({ x: 0, y: 0, zoom: 1 });
+        setSelection({ nodeIds, lineIds });
+        await settle();
+        const canvas = container.querySelector('.canvas')!;
+        const send = (type: string, point: Point) => canvas.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 1, clientX: point.x, clientY: point.y,
+        }));
+        send('pointerdown', from);
+        send('pointermove', { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 });
+        send('pointermove', to);
+        send('pointerup', to);
+        await settle();
+    };
+    const checkInside = (parentId: string, ids: string[], label: string) => {
+        const area = inflateRect(node(parentId), -CONTAINER_MARGIN);
+
+        for (const child of ids.map(node)) {
+            const isInside = containsRect(area, child);
+            check(child.parentId === parentId && isInside, `${label}: ${child.id} inside ${parentId}`);
+        }
+    };
+
+    try {
+        // A row three times as wide as the titled box, dropped by its first box and by its last one.
+        for (const [grabbed, x] of [['a', 160], ['c', 460]] as const) {
+            const title = { ...createTitledBox({ x: 100, y: 400 }, null), id: 't' };
+            const start = { nodeId: null, x: 170, y: 160 };
+            const free = { ...createLine(start, { ...start, x: 450 }, 'none'), id: 'f' };
+            const row = [box('a', 100, 100), box('b', 250, 100), box('c', 400, 110)];
+            loadDocument(toDocument({ nodes: [title, ...row], lines: [free] }), null);
+            const body = getCellRect(node('t'), node('t').cells[1]);
+            const target = { x: body.x + body.width / 2, y: body.y + body.height / 2 };
+            await drag(['a', 'b', 'c'], ['f'], { x, y: 125 }, target);
+
+            const label = 'row by ' + grabbed;
+            const { x: left, y: top } = node('a');
+            check(formatPlace('b') === `${left + 150},${top}`, `${label}: b at ${formatPlace('b')}`);
+            check(formatPlace('c') === `${left + 300},${top + 10}`, `${label}: c at ${formatPlace('c')}`);
+            check(get().diagram.lines[0].start.x === left + 70, `${label}: the free line came along`);
+            checkInside('t', ['a', 'b', 'c'], label);
+            check(['a', 'b', 'c'].every((id) => node(id).parentCell?.row === 1), `${label}: below the title`);
+            check(node('t').rowLines[0] === title.rowLines[0], `${label}: the title row keeps its height`);
+            undo();
+            check(formatPlace('b') === '250,100' && node('b').parentId === null, `${label}: one step to undo`);
+        }
+
+        // A column taller than the titled box, dropped by its last box, stays below the title as well.
+        const titled = { ...createTitledBox({ x: 400, y: 400 }, null), id: 't' };
+        const column = [box('a', 100, 100), box('b', 100, 160), box('c', 100, 220)];
+        loadDocument(toDocument({ nodes: [titled, ...column], lines: [] }), null);
+        const body = getCellRect(node('t'), node('t').cells[1]);
+        await drag(['a', 'b', 'c'], [], { x: 160, y: 240 }, { x: body.x + 60, y: body.y + body.height / 2 });
+        check(node('b').y - node('a').y === 60 && node('c').y - node('b').y === 60, 'column spacing');
+        check(node('a').x === node('b').x && node('b').x === node('c').x, 'column alignment');
+        check(node('a').parentCell?.row === 1, 'column below the title');
+        checkInside('t', ['a', 'b', 'c'], 'column');
+
+        // Boxes that fit over the cells still go into the cell under each of them.
+        const cells = { ...grid('g', 300, 300, 1, 2), width: 400, height: 100, columnLines: [200], rowLines: [] };
+        loadDocument(toDocument({ nodes: [cells, box('a', 100, 100), box('b', 300, 100)], lines: [] }), null);
+        await drag(['a', 'b'], [], { x: 160, y: 120 }, { x: 400, y: 350 });
+        check(node('a').parentCell?.column === 0 && node('b').parentCell?.column === 1, 'one box in each cell');
+        check(node('g').width === 400 && node('g').height === 100, 'no growth for boxes that fit');
     } finally {
         root.unmount();
         container.remove();
@@ -3056,7 +3292,7 @@ tests.set('A narrow window folds the menus into one button with submenus', async
         check(menuButton.getAttribute('aria-label') === '메뉴', 'named');
         menuButton.click();
         await settle();
-        const folded = '파일,불러오기,내보내기,경로 복사,폴더 열기,도움말';
+        const folded = '파일,불러오기,내보내기,경로 복사,폴더 열기,언어,도움말';
         check(labels('.menu') === folded, 'entries ' + labels('.menu'));
         check(entry('경로 복사').disabled && entry('폴더 열기').disabled, 'disabled without a file');
 
@@ -3081,6 +3317,66 @@ tests.set('A narrow window folds the menus into one button with submenus', async
         check(copied.join() === 'C:/work/plan.ttd', 'copied ' + copied.join());
         check(container.querySelector('.menu') === null, 'menu closed');
     } finally {
+        root.unmount();
+        container.remove();
+        restoreWidth();
+    }
+});
+
+tests.set('The language menu switches the editor between Korean and English', async () => {
+    check(resolveLanguage('system', ['ko-KR', 'en-US']) === 'ko', 'Korean system');
+    check(resolveLanguage('system', ['fr-FR', 'ja-JP']) === 'en', 'English for other languages');
+    check(resolveLanguage('system', ['fr-FR', 'ko']) === 'ko', 'first supported language');
+    check(resolveLanguage('en', ['ko-KR']) === 'en', 'chosen language');
+
+    // The editor follows the system at first. The tests read Korean, so the system counts as Korean here.
+    setLanguagePreference('system');
+    setLanguage('ko');
+    const restoreWidth = stubWindowWidth(true);
+    window.desktopApi = { getRecentFiles: async () => [] } as Partial<DesktopApi> as Window['desktopApi'];
+    loadDocument(toDocument(createEmptyDiagram()), null);
+    const get = useEditorStore.getState;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = (time = 20) => new Promise((resolve) => setTimeout(resolve, time));
+    root.render(createElement(TopBar));
+    await settle();
+
+    const menuButton = () => container.querySelector<HTMLButtonElement>('.menu-bar button')!;
+    const entry = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.menu-item')]
+        .find((item) => item.firstElementChild?.textContent === label)!;
+    const openLanguageMenu = async (label: string) => {
+        menuButton().click();
+        await settle();
+        entry(label).click();
+        await settle();
+    };
+
+    try {
+        await openLanguageMenu('언어');
+        check(entry('시스템 설정 따르기').getAttribute('aria-checked') === 'true', 'the system at first');
+        check(entry('English').getAttribute('aria-checked') === 'false', 'English not chosen');
+        entry('English').click();
+        await settle();
+        check(get().language === 'en' && loadPreferences().language === 'en', 'kept for the next start');
+        check(getLanguage() === 'en' && menuButton().getAttribute('aria-label') === 'Menu', 'menu in English');
+
+        addPage();
+        check(get().pages[1].name === 'Page 2', 'new page ' + get().pages[1].name);
+        insertPaletteItem('titled-box', { x: 0, y: 0 });
+        check(getNodeName(get().diagram.nodes[0]) === 'Title', 'new title ' + getNodeName(get().diagram.nodes[0]));
+
+        await openLanguageMenu('Language');
+        check(entry('English').getAttribute('aria-checked') === 'true', 'English marked');
+        entry('한국어').click();
+        await settle();
+        check(getLanguage() === 'ko' && menuButton().getAttribute('aria-label') === '메뉴', 'back to Korean');
+        addPage();
+        check(get().pages[2].name === '페이지 3', 'Korean page ' + get().pages[2].name);
+    } finally {
+        setLanguagePreference('system');
+        setLanguage('ko');
         root.unmount();
         container.remove();
         restoreWidth();
@@ -3341,6 +3637,7 @@ tests.set('The bottom panel spans the canvas with the file explorer beside the m
             fileListeners.add(listener);
             return () => fileListeners.delete(listener);
         },
+        setLanguage: () => {},
     } as Partial<DesktopApi> as Window['desktopApi'];
     useEditorStore.setState({ isShapePanelOpen: false, isPropertyPanelOpen: true, isBottomPanelOpen: false });
     setBottomPanelHeight(BOTTOM_PANEL_HEIGHT.default, true);

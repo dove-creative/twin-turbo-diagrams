@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { LINE_MARKER_LABELS, TITLE_HEIGHT } from '../src/renderer/src/model/constants';
+import { getMessages } from '../src/renderer/src/i18n/messages';
+import { TITLE_HEIGHT } from '../src/renderer/src/model/constants';
 import { buildChildrenMap, buildNodeMap } from '../src/renderer/src/model/diagram';
 import { parseDocument } from '../src/renderer/src/model/fileFormat';
 import { getBottom, getCenter, getRight } from '../src/renderer/src/model/geometry';
@@ -17,6 +18,9 @@ const HELP = [
 ].join('\n');
 
 const INDENT = '    ';
+
+/** Names of line end markers. The sample writes Korean, whatever the language of the system. */
+const MARKER_NAMES = getMessages('ko').lineMarkers;
 
 /** Reads a sample. Each sample has one page, and a page is read on its own like a separate diagram. */
 function readSample(name: 'class' | 'ttc'): { file: string; diagram: Diagram } {
@@ -54,7 +58,7 @@ function showStructure(): void {
             continue;
 
         const symbol = endMarker === 'none' ? '─' : '→';
-        const marker = endMarker === 'none' ? '' : ` (${LINE_MARKER_LABELS[endMarker]})`;
+        const marker = endMarker === 'none' ? '' : ` (${MARKER_NAMES[endMarker]})`;
         console.log(`${paths.get(start.nodeId)} ${symbol} ${paths.get(end.nodeId)}${marker}`);
     }
 }

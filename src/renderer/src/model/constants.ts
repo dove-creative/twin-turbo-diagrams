@@ -1,3 +1,4 @@
+import type { Messages } from '../i18n/messages';
 import type { LineMarker, LineSide, NodeType } from './types';
 
 export const GRID_SIZE = 10;
@@ -21,23 +22,10 @@ export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: numbe
 /** A titled box is a box with a title row above its body row. */
 export const DEFAULT_TITLED_BOX_SIZE = { width: 200, height: 120 };
 
-/** Text of a new node. A box starts empty; a text node has no outline, so it needs text to be seen. */
-export const DEFAULT_NODE_TEXTS: Record<NodeType, string> = {
-    box: '',
-    text: '텍스트',
-};
-
 /** Text size of a new node, in pixels. */
 export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
     box: 12,
     text: FONT_SIZE,
-};
-
-export const DEFAULT_TITLE_TEXT = '제목';
-
-export const NODE_TYPE_LABELS: Record<NodeType, string> = {
-    box: '상자',
-    text: '텍스트',
 };
 
 /** Background of a new node. A text node has no background. */
@@ -48,28 +36,34 @@ export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
 
 export const TRANSPARENT_FILL = 'none';
 
-export const FILL_SWATCHES: { color: string; label: string }[] = [
-    { color: '#ffffff', label: '흰색' },
-    { color: '#f5f5f5', label: '회색' },
-    { color: '#dae8fc', label: '파랑' },
-    { color: '#d5e8d4', label: '초록' },
-    { color: '#fff2cc', label: '노랑' },
-    { color: '#ffe6cc', label: '주황' },
-    { color: '#f8cecc', label: '빨강' },
-    { color: '#e1d5e7', label: '보라' },
+/** Color of a swatch, with the name that the editor's text gives it. */
+export interface ColorSwatch {
+    color: string;
+    name: keyof Messages['colors'];
+}
+
+export const FILL_SWATCHES: ColorSwatch[] = [
+    { color: '#ffffff', name: 'white' },
+    { color: '#f5f5f5', name: 'gray' },
+    { color: '#dae8fc', name: 'blue' },
+    { color: '#d5e8d4', name: 'green' },
+    { color: '#fff2cc', name: 'yellow' },
+    { color: '#ffe6cc', name: 'orange' },
+    { color: '#f8cecc', name: 'red' },
+    { color: '#e1d5e7', name: 'purple' },
 ];
 
 /** Text colors that read well on the background swatches. The first is the default ink. */
-export const TEXT_COLOR_SWATCHES: { color: string; label: string }[] = [
-    { color: '#111111', label: '검정' },
-    { color: '#6b7280', label: '회색' },
-    { color: '#dc2626', label: '빨강' },
-    { color: '#ea580c', label: '주황' },
-    { color: '#ca8a04', label: '노랑' },
-    { color: '#16a34a', label: '초록' },
-    { color: '#2563eb', label: '파랑' },
-    { color: '#4338ca', label: '남색' },
-    { color: '#9333ea', label: '보라' },
+export const TEXT_COLOR_SWATCHES: ColorSwatch[] = [
+    { color: '#111111', name: 'black' },
+    { color: '#6b7280', name: 'gray' },
+    { color: '#dc2626', name: 'red' },
+    { color: '#ea580c', name: 'orange' },
+    { color: '#ca8a04', name: 'yellow' },
+    { color: '#16a34a', name: 'green' },
+    { color: '#2563eb', name: 'blue' },
+    { color: '#4338ca', name: 'indigo' },
+    { color: '#9333ea', name: 'purple' },
 ];
 
 export const LINE_MARKERS: readonly LineMarker[] = [
@@ -82,17 +76,6 @@ export const LINE_MARKERS: readonly LineMarker[] = [
     'circle',
     'hollow-circle',
 ];
-
-export const LINE_MARKER_LABELS: Record<LineMarker, string> = {
-    none: '없음',
-    arrow: '열린 화살표',
-    triangle: '채운 삼각형',
-    'hollow-triangle': '빈 삼각형',
-    diamond: '채운 마름모',
-    'hollow-diamond': '빈 마름모',
-    circle: '채운 원',
-    'hollow-circle': '빈 원',
-};
 
 export const LINE_SIDES: readonly LineSide[] = ['top', 'right', 'bottom', 'left'];
 

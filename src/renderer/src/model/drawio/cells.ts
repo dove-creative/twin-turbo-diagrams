@@ -1,3 +1,4 @@
+import { getMessages, type Messages } from '../../i18n/messages';
 import { TITLE_HEIGHT } from '../constants';
 import { normalizeColor, readHtmlFontSize, readHtmlRuns } from '../htmlText';
 import {
@@ -27,7 +28,11 @@ export interface Cell {
     label: string;
 }
 
-export type Report = (message: string) => void;
+/** What an import replaced or left out, which the import dialog lists in the editor's language. */
+export type DrawioChange = keyof Messages['drawioChanges'];
+
+/** Counts a change of the import. */
+export type Report = (change: DrawioChange) => void;
 
 /** Normalize both plain cells and cells wrapped by an object carrying custom properties. */
 export function readCells(model: Element) {
@@ -35,14 +40,14 @@ export function readCells(model: Element) {
     const root = model.querySelector(':scope > root');
 
     if (!root)
-        throw new Error('페이지의 셀 목록을 찾을 수 없습니다.');
+        throw new Error(getMessages().drawio.noCells);
 
     for (const data of root.children) {
         const cell = data.tagName === 'mxCell' ? data : data.querySelector(':scope > mxCell');
         const id = data.getAttribute('id') ?? cell?.getAttribute('id');
 
         if (!cell || !id || cells.has(id))
-            throw new Error('도형 ID가 없거나 중복됩니다.');
+            throw new Error(getMessages().drawio.invalidCellIds);
 
         const parent = cell.getAttribute('parent');
         const kind = cell.getAttribute('vertex') === '1' ? 'vertex'
@@ -62,7 +67,7 @@ export function readCells(model: Element) {
     const roots = Array.from(cells.values()).filter((cell) => cell.kind === 'root');
 
     if (roots.length !== 1)
-        throw new Error('페이지의 루트 셀이 올바르지 않습니다.');
+        throw new Error(getMessages().drawio.invalidRoot);
 
     return { cells, root: roots[0] };
 }
@@ -76,7 +81,7 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
             continue;
 
         if (item.parent === null || !cells.has(item.parent))
-            throw new Error('도형의 부모 셀을 찾을 수 없습니다.');
+            throw new Error(getMessages().drawio.noParent);
 
         const siblings = children.get(item.parent) ?? [];
         siblings.push(item);
@@ -94,7 +99,7 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
             if (hidden || cell.cell.getAttribute('visible') === '0') {
                 // A table hides the cells that a merged cell covers.
                 if (!hidden && parent.style.shape !== 'tableRow')
-                    report('숨겨진 레이어 또는 도형과 그 내용을 생략합니다.');
+                    report('hiddenLayers');
 
                 visit(cell, base, true);
                 continue;
@@ -102,7 +107,7 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
 
             if (cell.kind === 'edge') {
                 if (cell.label || children.has(cell.id))
-                    report('선에 붙은 글자나 하위 도형을 생략합니다.');
+                    report('lineLabels');
 
                 edges.push({ cell, position: base });
                 visit(cell, base, true);
@@ -133,7 +138,7 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
     visit(root, origin, false);
 
     if (count !== cells.size)
-        throw new Error('상자의 포함관계가 순환합니다.');
+        throw new Error(getMessages().drawio.containmentCycle);
 
     return { vertices, edges };
 }
@@ -196,7 +201,7 @@ export function readLabel({ label, style, data }: Cell, report: Report): Label {
         const embedded = content.querySelectorAll('script,style,iframe,object,svg,img');
 
         if (embedded.length)
-            report('글자에 포함된 이미지나 HTML 개체를 생략합니다.');
+            report('embeddedObjects');
 
         for (const item of embedded)
             item.remove();
@@ -205,7 +210,7 @@ export function readLabel({ label, style, data }: Cell, report: Report): Label {
         const sizes = readHtmlFontSize(content, fontSize);
 
         if (sizes.sizeCount > 1)
-            report('글자 일부의 크기를 도형에서 가장 많은 글자의 크기로 맞춥니다.');
+            report('mixedFontSizes');
 
         fontSize = sizes.size;
     }
