@@ -112,30 +112,53 @@ const LINE_HIT_DISTANCE = 5;
 const GRID_LINE_HIT_DISTANCE = 4;
 const MIN_LINE_LENGTH = 6;
 
+/** Where an item is before a move: the container that it belongs to, and every box around it. */
+interface Origin {
+    parentId: string | null;
+    containerIds: Set<string>;
+}
+
+/** Where a moved node goes if it is dropped now. */
+interface Drop {
+    parentId: string | null;
+    /** Whether the node goes into a cell anew, instead of moving within the container that it stays in. */
+    isSettling: boolean;
+}
+
 /**
- * Container that each moved node gets when it is dropped on the target. Without Ctrl, a contained node stays in its
- * container unless it is dropped on a container inside that container.
+ * Drops moved nodes on the target. Nodes outside the target enter it only when the held item enters it from outside
+ * too, so nodes on both sides of a box's border stay on their sides while the held item stays on its own.
+ *
+ * Without Ctrl, a contained node stays in its container unless it is dropped on a container inside that container.
+ * Ctrl frees contained nodes, so that they can leave their containers or move to another cell.
  */
-function getDropParentIds(
+function getDrops(
     diagram: Diagram,
-    baseParentIds: (string | null)[],
+    origins: Origin[],
+    held: Origin,
     targetId: string | null,
     isDetaching: boolean,
-): (string | null)[] {
+): Drop[] {
     const targetAncestorIds = targetId === null ? new Set<string>() : getAncestorIds(diagram, targetId);
-    return baseParentIds.map((parentId) => {
-        const isInsideParent = parentId === null || targetId === parentId || targetAncestorIds.has(parentId);
-        return isDetaching || isInsideParent ? targetId : parentId;
+    const isInsideTarget = ({ containerIds }: Origin): boolean => targetId === null || containerIds.has(targetId);
+    const canEnterTarget = ({ parentId }: Origin): boolean => {
+        return isDetaching || parentId === null || targetAncestorIds.has(parentId);
+    };
+    const isHeldEntering = !isInsideTarget(held) && canEnterTarget(held);
+
+    return origins.map((origin) => {
+        const isSettling = isInsideTarget(origin) ? isDetaching : isHeldEntering && canEnterTarget(origin);
+        return { parentId: isSettling ? targetId : origin.parentId, isSettling };
     });
 }
 
-/** Items that a move drags, the diagram before the move, and the container of each moved node in it. */
+/** Items that a move drags, the diagram before the move, and where each moved node is in it. */
 interface MoveSource {
     diagram: Diagram;
     nodeIds: string[];
     lineIds: string[];
     movingIds: Set<string>;
-    parentIds: (string | null)[];
+    origins: Origin[];
 }
 
 function createMoveSource(diagram: Diagram, nodeIds: string[], lineIds: string[]): MoveSource {
@@ -145,7 +168,32 @@ function createMoveSource(diagram: Diagram, nodeIds: string[], lineIds: string[]
         nodeIds,
         lineIds,
         movingIds: collectWithDescendants(diagram, nodeIds),
-        parentIds: nodeIds.map((id) => nodeMap.get(id)?.parentId ?? null),
+        origins: nodeIds.map((id) => ({
+            parentId: nodeMap.get(id)?.parentId ?? null,
+            containerIds: getAncestorIds(diagram, id),
+        })),
+    };
+}
+
+/**
+ * Origin of the item that the pointer holds: the moved node that is or contains the clicked node. A line belongs to
+ * no container, so the boxes under the pointer count as the boxes around it.
+ */
+function getHeldOrigin(source: MoveSource, clickedNodeId: string | null, point: Point): Origin {
+    if (clickedNodeId !== null) {
+        const clickedIds = getAncestorIds(source.diagram, clickedNodeId).add(clickedNodeId);
+        return source.origins[source.nodeIds.findIndex((id) => clickedIds.has(id))];
+    }
+
+    const container = findTopmostNodeAt(source.diagram, point, {
+        excludedIds: source.movingIds,
+        containersOnly: true,
+    });
+    return {
+        parentId: null,
+        containerIds: container === null
+            ? new Set()
+            : getAncestorIds(source.diagram, container.id).add(container.id),
     };
 }
 
@@ -172,13 +220,10 @@ type Gesture =
         clickedNodeId: string | null;
         clickedLineId: string | null;
         wasSelected: boolean;
-        /** Container that each moved node gets if it is dropped now. */
-        dropParentIds: (string | null)[];
-        /**
-         * Ctrl frees contained nodes, so that they can leave their containers or move to another cell.
-         * A Ctrl click without a drag opens a link instead.
-         */
-        isDetaching: boolean;
+        /** Origin of the item that the pointer holds, which decides whether nodes enter the target. */
+        held: Origin;
+        /** Where each moved node goes, which is empty until the first move. */
+        drops: Drop[];
     }
     /** `boxIds` are all the selected boxes, which change size with the dragged one. */
     | { kind: 'resize'; nodeId: string; boxIds: string[]; handle: ResizeHandle; baseDiagram: Diagram }
@@ -485,8 +530,8 @@ export function Canvas() {
             clickedNodeId: clicked.nodeId,
             clickedLineId: clicked.lineId,
             wasSelected: clicked.wasSelected,
-            dropParentIds: original.parentIds,
-            isDetaching: false,
+            held: getHeldOrigin(original, clicked.nodeId, world),
+            drops: [],
         });
     };
 
@@ -654,7 +699,6 @@ export function Canvas() {
                     return;
 
                 gesture.hasMoved = true;
-                gesture.isDetaching = event.ctrlKey || event.metaKey;
 
                 // Alt moves a copy and leaves the items in place. Letting go of Alt moves the items again.
                 const isCopying = event.altKey;
@@ -709,26 +753,21 @@ export function Canvas() {
                 const dropTarget = source.nodeIds.length === 0
                     ? null
                     : findTopmostNodeAt(next, target, { excludedIds, containersOnly: true });
-                gesture.dropParentIds = getDropParentIds(
+                const drops = getDrops(
                     source.diagram,
-                    source.parentIds,
+                    source.origins,
+                    gesture.held,
                     dropTarget?.id ?? null,
-                    gesture.isDetaching,
+                    event.ctrlKey || event.metaKey,
                 );
+                gesture.drops = drops;
 
-                // A node that keeps its container pushes the container's edges and divider out as it moves.
-                if (!gesture.isDetaching) {
-                    const keptParentIds = source.parentIds.filter((parentId, index) => {
-                        return parentId === gesture.dropParentIds[index];
-                    });
-                    next = growContainers(next, keptParentIds, source.diagram);
-                }
-
+                // A node that stays in its container pushes the container's edges and divider out as it moves.
+                const keptParentIds = drops.filter((drop) => !drop.isSettling).map((drop) => drop.parentId);
+                next = growContainers(next, keptParentIds, source.diagram);
                 updateGesture(next);
 
-                const changesParent = gesture.dropParentIds.some((parentId, index) => {
-                    return parentId !== source.parentIds[index];
-                });
+                const changesParent = drops.some((drop, index) => drop.parentId !== source.origins[index].parentId);
                 setOverlay({ ...EMPTY_OVERLAY, highlightId: changesParent ? dropTarget?.id ?? null : null });
                 break;
             }
@@ -873,15 +912,13 @@ export function Canvas() {
                 if (source.nodeIds.length > 0) {
                     let next = state.diagram;
 
-                    for (const parentId of new Set(gesture.dropParentIds)) {
-                        const ids = source.nodeIds.filter((_, index) => gesture.dropParentIds[index] === parentId);
+                    for (const parentId of new Set(gesture.drops.map((drop) => drop.parentId))) {
+                        const ids = source.nodeIds.filter((_, index) => gesture.drops[index].parentId === parentId);
                         next = reparentNodes(next, ids, parentId);
                     }
 
                     // Nodes that enter a container, or that were freed with Ctrl, settle together inside its cells.
-                    const settlingIds = source.nodeIds.filter((_, index) => {
-                        return gesture.isDetaching || gesture.dropParentIds[index] !== source.parentIds[index];
-                    });
+                    const settlingIds = source.nodeIds.filter((_, index) => gesture.drops[index].isSettling);
                     next = updateNodes(next, settlingIds, { parentCell: undefined });
                     const point = toWorld(event.clientX, event.clientY);
                     updateGesture(settleDroppedNodes(next, settlingIds, source.lineIds, point));
