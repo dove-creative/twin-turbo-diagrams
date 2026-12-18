@@ -1,7 +1,7 @@
 # scheduler 0.28.0
 
-- 라이선스: MIT
-- 출처: https://react.dev/
+- License: MIT
+- Source: https://react.dev/
 
 ```text
 MIT License

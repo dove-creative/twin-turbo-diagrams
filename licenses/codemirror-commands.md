@@ -1,7 +1,7 @@
 # @codemirror/commands 6.11.2
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/commands
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/commands
 
 ```text
 MIT License

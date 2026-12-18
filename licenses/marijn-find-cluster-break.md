@@ -1,7 +1,7 @@
 # @marijn/find-cluster-break 1.0.4
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/marijn/find-cluster-break
+- License: MIT
+- Source: https://code.haverbeke.berlin/marijn/find-cluster-break
 
 ```text
 MIT License

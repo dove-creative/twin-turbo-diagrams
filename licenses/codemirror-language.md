@@ -1,7 +1,7 @@
 # @codemirror/language 6.13.1
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/language
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/language
 
 ```text
 MIT License

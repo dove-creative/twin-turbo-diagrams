@@ -1,7 +1,7 @@
 # crelt 1.0.7
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/marijn/crelt
+- License: MIT
+- Source: https://code.haverbeke.berlin/marijn/crelt
 
 ```text
 Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>

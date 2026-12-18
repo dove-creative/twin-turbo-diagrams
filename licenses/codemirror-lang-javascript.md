@@ -1,7 +1,7 @@
 # @codemirror/lang-javascript 6.2.5
 
-- 라이선스: MIT
-- 출처: https://github.com/codemirror/lang-javascript
+- License: MIT
+- Source: https://github.com/codemirror/lang-javascript
 
 ```text
 MIT License

@@ -1,7 +1,7 @@
 # @codemirror/state 6.7.6
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/state
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/state
 
 ```text
 MIT License

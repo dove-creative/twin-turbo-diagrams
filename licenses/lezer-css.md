@@ -1,7 +1,7 @@
 # @lezer/css 1.3.9
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/lezer/css
+- License: MIT
+- Source: https://code.haverbeke.berlin/lezer/css
 
 ```text
 MIT License

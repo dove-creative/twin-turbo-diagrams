@@ -1,7 +1,7 @@
 # @codemirror/autocomplete 6.20.4
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/autocomplete
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/autocomplete
 
 ```text
 MIT License

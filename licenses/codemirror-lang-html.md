@@ -1,7 +1,7 @@
 # @codemirror/lang-html 6.4.12
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/lang-html
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/lang-html
 
 ```text
 MIT License

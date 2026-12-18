@@ -1,7 +1,7 @@
 # @lezer/html 1.3.14
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/lezer/html
+- License: MIT
+- Source: https://code.haverbeke.berlin/lezer/html
 
 ```text
 MIT License

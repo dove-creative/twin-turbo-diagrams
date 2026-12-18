@@ -1,7 +1,7 @@
 # @lezer/common 1.5.7
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/lezer/common
+- License: MIT
+- Source: https://code.haverbeke.berlin/lezer/common
 
 ```text
 MIT License

@@ -1,7 +1,7 @@
 # w3c-keyname 2.2.8
 
-- 라이선스: MIT
-- 출처: https://github.com/marijnh/w3c-keyname#readme
+- License: MIT
+- Source: https://github.com/marijnh/w3c-keyname#readme
 
 ```text
 Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others

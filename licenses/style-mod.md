@@ -1,7 +1,7 @@
 # style-mod 4.1.5
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/marijn/style-mod
+- License: MIT
+- Source: https://code.haverbeke.berlin/marijn/style-mod
 
 ```text
 Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others

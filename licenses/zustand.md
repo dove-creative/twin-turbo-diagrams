@@ -1,7 +1,7 @@
 # zustand 5.1.0
 
-- 라이선스: MIT
-- 출처: https://github.com/pmndrs/zustand
+- License: MIT
+- Source: https://github.com/pmndrs/zustand
 
 ```text
 MIT License

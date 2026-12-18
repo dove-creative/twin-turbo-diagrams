@@ -1,7 +1,7 @@
 # @codemirror/view 6.44.3
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/view
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/view
 
 ```text
 MIT License

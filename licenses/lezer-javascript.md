@@ -1,7 +1,7 @@
 # @lezer/javascript 1.5.8
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/lezer/javascript
+- License: MIT
+- Source: https://code.haverbeke.berlin/lezer/javascript
 
 ```text
 MIT License

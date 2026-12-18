@@ -5,7 +5,7 @@
   "pages": [
     {
       "id": "class",
-      "name": "클래스 다이어그램",
+      "name": "Class Diagram",
       "nodes": [
         {
           "id": "member",

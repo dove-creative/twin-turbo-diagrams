@@ -1,8 +1,10 @@
-# 서드파티 라이선스
+# Third-Party Licenses
 
-Twin Turbo Diagrams는 아래 오픈소스 패키지를 포함해 배포한다. 각 패키지는 자신의 라이선스를 따르며, 패키지 이름을 누르면 그 라이선스 전문을 볼 수 있다.
+[한국어](README.ko.md)
 
-| 패키지 | 버전 | 라이선스 |
+Twin Turbo Diagrams is distributed with the open source packages below. Each package follows its own license, and the name of a package links to the full text of its license.
+
+| Package | Version | License |
 | --- | --- | --- |
 | [@codemirror/autocomplete](codemirror-autocomplete.md) | 6.20.4 | MIT |
 | [@codemirror/commands](codemirror-commands.md) | 6.11.2 | MIT |
@@ -30,4 +32,4 @@ Twin Turbo Diagrams는 아래 오픈소스 패키지를 포함해 배포한다. 
 | [w3c-keyname](w3c-keyname.md) | 2.2.8 | MIT |
 | [zustand](zustand.md) | 5.1.0 | MIT |
 
-Electron과 Chromium의 라이선스는 설치 폴더의 LICENSE.electron.txt와 LICENSES.chromium.html에 있다.
+The licenses of Electron and Chromium are in LICENSE.electron.txt and LICENSES.chromium.html in the installation folder.

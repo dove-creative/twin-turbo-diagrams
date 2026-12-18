@@ -1,84 +1,86 @@
-# 도서 대출 다이어그램 예제
+# Library Loan Diagram Samples
 
-두 예제는 회원이 책 한 권을 빌리는 도서 대출을 다룬다. 클래스 다이어그램은 대출에 연결되는 객체를, TTC 예제는 같은 대상을 Rack 구획과 Twin Turbo Composition (TTC) 규칙으로 나누어 대출이 처리되는 순서와 의존 방향을 보여준다.
+[한국어](README.ko.md)
 
-## 편집기에서 열기
+Both samples cover a library loan, in which a member borrows one book. The class diagram shows the objects connected to a loan, and the TTC sample divides the same subject by Rack sections and the rules of Twin Turbo Composition (TTC) to show the order in which a loan is handled and the direction of dependencies.
 
-[편집기를 설치](../README.md)한 뒤 탐색기에서 아래 파일 중 하나를 두 번 클릭한다. 실행 중인 편집기에서는 `Ctrl+O`로 파일을 선택한다. 편집기는 연 파일을 고칠 때마다 자동으로 저장하므로, 원본을 유지하려면 고치기 전에 `Ctrl+Shift+S`로 사본을 저장하고 사본에서 작업한다.
+## Opening in the Editor
 
-### 클래스 다이어그램
+After [installing the editor](../README.md), double-click one of the files below in File Explorer. In a running editor, choose the file with `Ctrl+O`. The editor saves an opened file automatically with every change, so to keep the original, save a copy with `Ctrl+Shift+S` before editing and work on the copy.
 
-[class.ttd](class.ttd)에서 초록색 `Loan`부터 두 실선을 따라가면 대출 한 건에 연결된 회원과 소장본을 찾을 수 있다.
+### Class Diagram
 
-<img src="../docs/images/class.png" alt="Member와 BookCopy를 연결하는 Loan, LibraryItem을 상속하는 BookCopy 클래스" width="900">
+In [class.ttd](class.ttd), follow the two solid lines from the green `Loan` to find the member and the book copy connected to one loan.
 
-- 각 클래스는 위에서부터 이름, 속성, 연산 순으로 읽는다. `-`는 비공개, `+`는 공개를 뜻한다.
-- 대출 한 건에는 회원 한 명과 소장본 한 권이 연결된다. 회원과 소장본에는 각각 대출 이력이 없거나 여러 건 있을 수 있다. 선 양 끝의 `1`과 `0..*`가 이 다중성을 나타낸다.
-- 빈 삼각형이 가리키는 `LibraryItem`은 `BookCopy`의 부모 클래스이다.
+<img src="../docs/images/class.png" alt="Classes with Loan connecting Member and BookCopy, and BookCopy inheriting LibraryItem" width="900">
 
-클래스를 옮기면 다른 클래스와의 연결선은 자동으로 조정된다. 속성과 연산을 나누는 가로선과 다중성 텍스트는 독립된 요소이므로 함께 선택해 옮긴다.
+- Read each class from the top: name, attributes, then operations. `-` means private and `+` means public.
+- One loan is connected to one member and one book copy. A member and a book copy may each have no loan history or many loans. The `1` and `0..*` at both ends of a line show this multiplicity.
+- `LibraryItem`, which the hollow triangle points to, is the parent class of `BookCopy`.
+
+When a class moves, its connecting lines to other classes adjust automatically. The horizontal lines that divide attributes from operations and the multiplicity texts are separate elements, so select them together to move them.
 
 ### Twin Turbo Composition
 
-[ttc.ttd](ttc.ttd)는 가로선으로 두 Rack 구획을 나눈다. 위쪽 Loan Desk는 대출을 처리하는 하위 구획이고, 아래쪽 Library Core는 회원과 자료를 정의한 상위 구획이다. Loan Desk의 Unit은 Library Core의 Unit을 사용할 수 있지만, 반대 방향으로는 사용하지 않는다.
+[ttc.ttd](ttc.ttd) divides two Rack sections with a horizontal line. Loan Desk at the top is the lower section that handles loans, and Library Core at the bottom is the upper section that defines members and items. The Units of Loan Desk may use the Units of Library Core, but not the other way around.
 
-<img src="../docs/images/preview.png" alt="가로선 위 Loan Desk 구획의 LoanRequest, Checkout, Loan과 가로선 아래 Library Core 구획의 Member, LibraryItem, BookCopy, LoanPolicy, ItemStatus, IRenewable" width="900">
+<img src="../docs/images/ttc.png" alt="LoanRequest, Checkout and Loan in the Loan Desk section above the horizontal line, and Member, LibraryItem, BookCopy, LoanPolicy, ItemStatus and IRenewable in the Library Core section below it" width="900">
 
-예제는 [TTC 컨벤션](../guidelines/blackthunder-conventions/conventions/03.2.%20Twin%20Turbo%20Composition%20%28TTC%29.md)의 표현을 다음 위치에서 보여준다.
+The sample shows the notations of the [TTC convention](https://github.com/dove-creative/blackthunder-conventions/blob/main/conventions/03.2.%20Twin%20Turbo%20Composition%20%28TTC%29.md) in the following places.
 
-| 표현 | 예제의 위치 |
+| Notation | Place in the sample |
 | --- | --- |
-| Unit과 Component | `LoanRequest`의 왼쪽에 속성 `Member`, `BookCopy`가, 오른쪽에 동작 `Checkout`이 있다. |
-| 이름으로 가리키기 | `LoanRequest`의 `Member`, `BookCopy`는 화살표 없이 Library Core의 같은 이름을 가진 Unit을 가리킨다. |
-| 구체화 | 아래 방향 화살표가 `Checkout` 동작을 `Checkout` Unit으로, `Status` 속성을 `ItemStatus` Unit으로 구체화한다. |
-| 선후·의존관계 | `Checkout` Unit 안에서 `Check Member`, `Check Book Copy`, `Create Loan`이 오른쪽 화살표로 이어진다. |
-| 화살표로 잇는 상속 | `LibraryItem`에서 `BookCopy`로 향하는 오른쪽 화살표는 `BookCopy`가 `LibraryItem`을 상속한다는 뜻이다. |
-| 붙여 배치하는 상속 | `Loan` 상자의 제목 칸 위에 쌓은 `IRenewable` 이름 칸은 `Loan`이 `IRenewable`을 구현한다는 뜻이다. |
-| 점선으로 다시 표시하기 | `Loan` 상자의 점선 `IRenewable` 칸은 Library Core에 정의한 `IRenewable`을 다시 표시한 것이다. |
-| 굵은 이름과 밑줄 | 캡슐화된 객체인 `LoanRequest`, `Loan`, `Member` 등은 이름을 굵게 표시하고, 정적 규칙인 `LoanPolicy`에는 밑줄을 긋는다. |
-| 본문에 직접 나열한 값 | `ItemStatus` 본문에 `Available`, `On Loan`, `Reserved`, `Lost`를 직접 적는다. |
+| Units and Components | `LoanRequest` has the attributes `Member` and `BookCopy` on its left and the action `Checkout` on its right. |
+| Pointing by name | `Member` and `BookCopy` of `LoanRequest` point to the Units of the same names in Library Core without arrows. |
+| Refinement | Downward arrows refine the `Checkout` action into the `Checkout` Unit and the `Status` attribute into the `ItemStatus` Unit. |
+| Order and dependency | Inside the `Checkout` Unit, `Check Member`, `Check Book Copy` and `Create Loan` are joined by rightward arrows. |
+| Inheritance by arrow | The rightward arrow from `LibraryItem` to `BookCopy` means that `BookCopy` inherits `LibraryItem`. |
+| Inheritance by stacking | The `IRenewable` name row stacked on the title row of the `Loan` box means that `Loan` implements `IRenewable`. |
+| Showing again with a dashed line | The dashed `IRenewable` row of the `Loan` box shows again the `IRenewable` defined in Library Core. |
+| Bold names and underlines | Encapsulated objects such as `LoanRequest`, `Loan` and `Member` have bold names, and the static rules of `LoanPolicy` are underlined. |
+| Values listed in the body | The body of `ItemStatus` lists `Available`, `On Loan`, `Reserved` and `Lost` directly. |
 
-- `Ctrl`을 누른 채 `Checkout`이나 `Status`를 클릭하면 내부 링크를 따라 구체화한 Unit으로 이동한다.
-- 각 Unit과 Component를 선택하면 속성 패널에서 메모를 읽을 수 있다. 예를 들어 `Check Member`의 메모는 `LoanPolicy`의 `Max Loans`를 사용한다고 설명한다.
-- 제목 칸의 색은 구획을 구분하기 쉽게 칠한 것으로, 컨벤션의 의미는 없다. 점선 `IRenewable` 칸은 원래 구획인 Library Core의 색을 따른다.
+- Click `Checkout` or `Status` with `Ctrl` held to follow the internal link to the Unit that refines it.
+- Select a Unit or Component to read its memo in the Properties panel. For example, the memo of `Check Member` says that it uses `Max Loans` of `LoanPolicy`.
+- The colors of the title rows only make the sections easier to tell apart, and carry no meaning in the convention. The dashed `IRenewable` row takes the color of Library Core, the section it comes from.
 
-## 콘솔에서 읽기
+## Reading in the Console
 
-Node.js 22.12 이상과 npm이 필요하다. 저장소 루트에서 `npm ci`로 의존성을 설치한 뒤 다음 명령으로 대화형 프롬프트를 연다.
+Node.js 22.12 or later and npm are required. Install the dependencies with `npm ci` at the root of the repository, then open the interactive prompt with the following command.
 
 ```powershell
 npm run sample
 ```
 
-| 명령 | 동작 |
+| Command | What it does |
 | --- | --- |
-| `class` | 클래스의 속성, 연산과 클래스 간 연결을 출력한다. |
-| `ttc` | Rack 구획별 Unit의 속성, 동작, 값과 구체화, 선후·의존관계, 상속을 출력한다. |
-| `help` | 명령 목록을 표시한다. |
-| `exit` | `sample>` 프롬프트를 종료한다. |
+| `class` | Prints the attributes and operations of the classes and the connections between classes. |
+| `ttc` | Prints the attributes, actions and values of the Units in each Rack section, with refinement, order and dependency, and inheritance. |
+| `help` | Shows the list of commands. |
+| `exit` | Leaves the `sample>` prompt. |
 
-한 번만 실행하려면 저장소 루트에서 명령을 인자로 전달한다.
+To run a command only once, pass it as an argument at the root of the repository.
 
 ```powershell
 npm run sample -- class
 npm run sample -- ttc
 ```
 
-## 출력
+## Output
 
-콘솔 예제는 편집기와 같은 코드로 두 파일을 읽는다. 빌드 결과는 `dist/`에 생성되며, 콘솔 명령은 예제 파일을 수정하거나 별도 결과 파일을 만들지 않는다.
+The console sample reads both files with the same code as the editor. The build output goes to `dist/`, and the console commands neither change the sample files nor make separate output files.
 
-`class` 명령은 상자의 포함관계를 들여쓰기로, 상자 사이의 연결을 선 모양과 함께 출력한다. 독립된 가로선이나 다중성 텍스트의 위치는 편집기에서 확인한다.
+The `class` command prints the containment of boxes as indentation, and the connections between boxes with the shape of their lines. Check the positions of separate horizontal lines and multiplicity texts in the editor.
 
-`ttc` 명령은 에이전트가 파일을 해석하는 방식을 보여준다. 파일에는 모양과 위치만 기록되므로 다음 기준으로 의미를 읽는다.
+The `ttc` command shows how an agent interprets the file. The file records only shapes and positions, so the meaning is read by the following rules.
 
-- **Rack 구획:** 상자 밖의 수평선으로 구획을 나누고, 각 구획의 맨 위 텍스트를 구획 이름으로 쓴다.
-- **속성과 동작:** 제목 상자의 내용 칸이 두 열이면 왼쪽 열(`cell`의 열이 0)에 든 Component는 속성, 오른쪽 열은 동작이다. 내용 칸이 한 열이면 Component를 구성으로 나열하고, 내용 칸에 직접 쓴 글자는 값으로 나열한다.
-- **관계:** 최상위 Unit으로 향하는 아래 방향 화살표는 구체화, 같은 Unit 안의 오른쪽 화살표는 선후·의존관계, 최상위 Unit 사이의 오른쪽 화살표는 상속이다.
-- **이름 칸과 붙여 배치:** 상자 위쪽에서부터 이어지는 한 칸짜리 낮은 행(30px 이하)이 이름 칸이다. 마지막 이름 칸이 Unit의 이름이고, 그 위의 이름 칸은 상속의 기반이다. 간격 없이 바로 위에 붙은 별도의 Unit도 상속의 기반으로 읽는다.
-- **점선:** 점선 이름 칸은 같은 이름의 정의를 다시 표시한 것이다.
+- **Rack sections:** Horizontal lines outside boxes divide the sections, and the topmost text of each section is its name.
+- **Attributes and actions:** When the content cell of a titled box has two columns, the Components in the left column (column 0 of `cell`) are attributes and those in the right column are actions. When the content cell has one column, its Components are listed as its composition, and text written directly in the content cell is listed as values.
+- **Relationships:** A downward arrow to a top-level Unit is refinement, a rightward arrow within one Unit is order and dependency, and a rightward arrow between top-level Units is inheritance.
+- **Name rows and stacking:** The low single-cell rows (30px or less) running down from the top of a box are name rows. The last name row is the name of the Unit, and the name rows above it are bases for inheritance. A separate Unit attached directly above without a gap is also read as a base for inheritance.
+- **Dashed lines:** A dashed name row shows again the definition of the same name.
 
-출력의 `/`는 상자 경로를 나타낸다. 예를 들어 `LoanRequest / Checkout ↓ Checkout`은 `LoanRequest` 안의 `Checkout` 동작을 별도의 `Checkout` Unit으로 구체화했다는 뜻이다.
+A `/` in the output marks a box path. For example, `LoanRequest / Checkout ↓ Checkout` means that the `Checkout` action inside `LoanRequest` was refined into a separate `Checkout` Unit.
 
 ```text
 [1] Loan Desk (사용하는 구획: Library Core)

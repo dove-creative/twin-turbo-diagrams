@@ -1,7 +1,7 @@
 # @codemirror/streamparser 6.0.0
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/streamparser
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/streamparser
 
 ```text
 MIT License

@@ -1,7 +1,7 @@
 # @lezer/highlight 1.2.5
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/lezer/highlight
+- License: MIT
+- Source: https://code.haverbeke.berlin/lezer/highlight
 
 ```text
 MIT License

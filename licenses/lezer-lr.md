@@ -1,7 +1,7 @@
 # @lezer/lr 1.4.13
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/lezer/lr
+- License: MIT
+- Source: https://code.haverbeke.berlin/lezer/lr
 
 ```text
 MIT License

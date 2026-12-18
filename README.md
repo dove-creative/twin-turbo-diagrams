@@ -1,60 +1,64 @@
 # Twin Turbo Diagrams
 
-Twin Turbo Diagrams는 UML 클래스 다이어그램, Rack, Twin Turbo Composition (TTC)을 그리고 사람과 에이전트가 함께 읽을 수 있는 JSON 파일로 저장하는 데스크톱 편집기이다.
+[한국어](README.ko.md)
 
-편집기는 상자의 포함관계와 위치, 선이 잇는 대상과 끝 모양을 기록한다. 아래 그림에서 가로선은 대출을 처리하는 Loan Desk 구획과 그 구획이 사용하는 Library Core 구획을 나누고, `LoanRequest` 안의 `Checkout`은 아래쪽의 같은 이름을 가진 상자와 화살표로 이어진다. 에이전트는 이 배치와 Rack, TTC 규칙을 함께 읽어 의존 방향과 대출 동작이 어떤 단계로 나뉘는지 파악할 수 있다.
+Twin Turbo Diagrams is a desktop editor for drawing UML class diagrams, Rack and Twin Turbo Composition (TTC), and saving them as JSON files that people and agents can read together.
 
-`.ttd`의 내용과 관계는 모두 파일에 적혀 있다. 포함관계는 중첩으로, 연결은 상자 id로, Rack 구획과 TTC의 붙여 배치는 좌표로 읽는다. 따라서 에이전트는 파일을 읽거나 고친 뒤 내용과 관계를 확인하려고 이미지로 렌더링하거나 편집기를 띄우지 않고, [파일 형식](docs/파일%20형식.md)에 맞는지만 확인한다. 글자 잘림이나 겹침처럼 보이는 모습을 확인해 달라는 요청을 받았을 때만 렌더링한다.
+The editor records the containment and position of boxes, and what each line connects and how its ends are drawn. In the picture below, `Loan` is joined by lines to `Member` and `BookCopy`, the `1` and `0..*` beside the line ends give their multiplicities, and the hollow triangle shows that `BookCopy` inherits `LibraryItem`. Reading the cells of each class and the ends of the lines, an agent can tell the attributes and operations of each class and how the classes are related.
 
-<img src="docs/images/preview.png" alt="가로선으로 나눈 Loan Desk와 Library Core 구획, LoanRequest의 Checkout 동작을 세 단계로 구체화한 TTC 편집 화면" width="900">
+Everything about the content and relationships of a `.ttd` is written in the file. Containment is read from nesting, connections from box ids, and Rack sections and TTC stacking from coordinates. So after reading or changing a file, an agent does not render it to an image or open the editor to check its content and relationships; it only checks that the file follows the [File Format](docs/File%20Format.md). It renders only when asked to check how the diagram looks, such as cut-off or overlapping text.
 
-## 주요 기능
+<img src="docs/images/class.png" alt="Class diagram editing screen in which Loan connects Member and BookCopy, and BookCopy inherits LibraryItem" width="900">
 
-- **배치와 포함관계** — 왼쪽 도형 패널에서 상자, 제목 상자, 선과 그 아래의 텍스트를 끌어 놓는다. 도형 패널은 처음에 접힌 상태로 시작하며 위쪽 막대의 버튼이나 `[`로 연다. 도형 패널을 열고 닫아도 다이어그램은 화면의 같은 자리에 있고, 패널이 캔버스 왼쪽을 덮는다. 안에 든 상자는 자기가 놓인 칸에 속하고, 옮기면 그 칸과 부모 상자가 한 칸 여백을 유지하도록 늘어난다. 상자를 여러 개 고르면 상자마다 조절점이 보이고, 그중 하나를 끌면 고른 상자의 같은 변이 모두 같은 양만큼 움직인다. 상자의 위치와 간격은 맞추지 않으므로, 위아래로 놓인 상자의 높이를 간격보다 크게 늘리면 서로 겹친다. 텍스트의 크기는 바뀌지 않고, 화면에서 작게 보이는 상자는 끌어 옮길 자리가 남도록 조절점을 일부만 보이거나 숨긴다.
-- **칸** — 칸을 마우스 오른쪽 버튼으로 눌러 위, 아래, 왼쪽, 오른쪽에 칸을 추가하거나, 속성 패널의 칸 메뉴에서 끝에 열이나 행을 추가한다. 칸이 여럿인 상자에서는 위와 아래에 행이, 왼쪽과 오른쪽에 열이 통째로 들어간다. 상자의 외곽선은 그대로 두고 칸을 나누며, 새 칸은 고른 몫을 받고 다른 칸은 비율대로 줄어든다. 칸 크기가 정수로 나누어떨어지지 않으면 상자가 몇 픽셀 늘어나고, 제목 칸과 이름 칸은 높이를 유지한다. 경계선을 끌어 칸 크기를 바꾼다. 이웃 칸이 가장 작은 크기나 안에 든 상자에 닿은 뒤에도 더 끌면, 경계선 너머의 행이나 열이 안에 든 상자와 함께 통째로 밀려나고 상자가 그쪽으로 커진다. 선택한 상자에서 칸을 누르거나 `Shift`를 누른 채 눌러 여러 칸을 고른 뒤 속성 패널에서 합치거나 나누거나 지운다. 행이나 열 전체를 고르고 `Delete`를 누르면 그 행이나 열을 지우고, 일부 칸만 고르면 글자만 지운다. 행이나 열을 지우면 그 칸 안의 상자도 안에 든 것과 이어진 선까지 함께 지워진다. 제목 상자는 제목 칸 아래에 내용 칸이 있는 상자이며 일반 상자와 같은 방식으로 칸을 더한다. 제목 칸 위에 이름 칸을 하나 더 쌓으면 TTC의 붙여 배치처럼 기반 대상 아래에 이어진 한 객체를 나타낸다.
-- **상자 합치기** — 같은 칸 안에서 위아래로 맞닿은 너비가 같은 두 상자나, 좌우로 맞닿은 높이가 같은 두 상자를 고르고 속성 패널의 '상자 합치기'를 누르면 칸이 나뉜 한 상자가 된다. 위 상자의 행 아래에 아래 상자의 행이, 왼쪽 상자의 열 오른쪽에 오른쪽 상자의 열이 붙고, 맞닿은 변을 따라서는 두 상자의 경계선이 모두 남는다. 안에 든 상자, 선 끝과 링크는 합친 상자로 옮겨지고, 두 상자를 잇던 선은 지워진다. 메모는 한쪽에만 있으면 그 메모를, 둘 다 있으면 먼저 고른 상자의 메모를 남긴다. 범위 선택이나 `Ctrl+A`처럼 두 상자를 함께 골랐고 둘 다 메모가 있으면 남길 메모를 고르는 창이 뜬다. 합친 상자는 메모를 남긴 상자의 id를 쓴다.
-- **칸 분리하기** — 상자의 행이나 열 전체를 고르고 속성 패널의 '칸 분리하기'를 누르면 고른 칸이 같은 자리의 새 상자로 떨어져 나온다. 상자 합치기의 반대 동작이어서, 떼어 낸 상자는 원래 상자와 맞닿아 있고 다시 '상자 합치기'로 합칠 수 있다. 가운데의 행이나 열을 떼어 내면 그 뒤의 행이나 열도 따로 상자가 된다. 원래 상자의 id, 메모와 링크는 남은 부분 중 앞쪽이 이어받고, 새 상자는 메모 없이 선택된 상태로 생긴다. 안에 든 상자와 선 끝은 원래 칸을 따라간다. 떼어 낸 상자에서 쓰지 않는 경계선은 지워진다.
-- **연결과 맞춤** — 상자 가장자리의 연결점을 끌어 화살표를 잇는다. 선 끝은 상자의 칸에 붙는다. 상자에 마우스를 올리면 외곽에 놓인 칸마다 그 칸이 차지한 변 구간의 가운데에 draw.io와 같은 × 연결점이 나타나므로, 이름 칸을 쌓은 상자에서는 아래쪽 이름 칸에서도 화살표를 이을 수 있다. 연결점에 이은 선 끝은 상자를 옮겨도 그 점에 고정되고, 상자 안쪽에 놓은 끝은 놓은 곳의 바깥 칸에 붙어 위치에 따라 변을 바꾼다. 안쪽 칸에 놓으면 가장 가까운 바깥 칸에 붙는다. 행이나 열을 넣거나 지우고 칸을 합치거나 나눠도 선 끝은 자기 칸을 따라간다. 선을 선택하면 선분마다 가운데에 핸들이 나타나고, 핸들을 끌어 선분을 격자 단위로 옮긴다. 옮긴 선분은 상자를 옮겨도 제자리에 있고, 속성 패널의 '자동 경로로 되돌리기'로 자동 경로로 돌아간다. 상자의 위치와 크기는 10픽셀 격자에 맞춰지고, 연결선은 직각으로 꺾인다.
-- **선과 상자 서식** — 선 양 끝의 모양과 크기, 선의 색을 정한다. 색은 글자 색과 같은 견본에서 고르거나 '다른 색'에서 직접 고르며, 끝 모양도 선과 같은 색으로 그린다. 여러 선이 한 경로에 겹치거나 엇갈리면 어느 상자에서 나온 선인지 알아보기 어렵다. 이때 한 상자에서 갈라져 나온 선들을 같은 색으로, 다른 상자의 선을 다른 색으로 칠하면 겹친 구간에서도 선을 따라가며 구분할 수 있다. 크기는 목록에서 고르거나, 숫자를 눌러 10에서 500 사이의 정수 백분율을 입력하고 `Enter`를 누른다. 범위를 벗어난 값은 가까운 끝값이 된다. 속성 패널의 '스타일 복사'(`Ctrl+Shift+C`)는 고른 선의 끝 모양, 크기, 점선과 색을 기억하고, '스타일 붙여넣기'(`Ctrl+Shift+V`)는 그 스타일을 고른 선에 입힌다. 복사한 스타일은 창을 닫을 때까지 남아 같은 창의 다른 페이지와 문서에도 붙여 넣을 수 있다. 상자와 선을 함께 고르면, 예를 들어 `Ctrl+A`로 모두 고르면, 속성 패널 아래쪽에 화살표 설정이 나타난다. 이 설정과 스타일 붙여넣기는 끝 모양이 있는 화살표에만 적용되고, 구획을 나누는 선처럼 끝 모양이 없는 선은 그대로 둔다. 선을 고르고 속성 패널의 '기본 스타일로 설정'을 누르면 새로 그리는 화살표가 그 선의 끝 모양, 크기, 점선과 색을 따르고, 선 도구로 그리는 선은 크기만 따른다. 기본 스타일은 문서가 아니라 앱에 저장되어 다시 실행해도 유지된다. 속성 패널의 글자 스타일에서 칸의 글자를 굵게, 기울임, 밑줄과 색으로 꾸미고, 가로(왼쪽·가운데·오른쪽)와 세로(위·중간·아래)로 정렬하고 글자 크기와 행간을 정한다. 글자 크기는 목록에서 고르거나 양옆의 −·+ 버튼으로 한 단계씩 바꾼다. 글자를 고치는 중에 일부 글자를 끌어 고르면 그 글자에만 스타일과 색을 적용한다. 칸을 넘치는 글자는 줄 사이를 좁혀 최대한 보여 준다. 텍스트는 왼쪽 정렬로 시작한다. 칸 스타일과 배경에서 칸마다 점선 테두리와 배경색을 따로 정한다. 점선 칸과 실선 칸이 맞닿은 경계선은 실선으로 그린다.
-- **페이지** — 한 문서에 여러 페이지를 두고 화면 왼쪽 아래의 탭으로 오간다. 탭을 두 번 누르거나 탭에서 `F2`를 눌러 이름을 바꾸고, 마우스 오른쪽 버튼 메뉴에서 복제, 삭제, 순서 바꾸기를 한다. 페이지 추가와 삭제도 실행 취소할 수 있다.
-- **상자 찾기** — `Ctrl+F`를 누르면 캔버스 오른쪽 위에 찾기 창이 뜬다. 칸에 입력한 글자가 있거나 id가 그 글자로 시작하는 상자와 텍스트를 모든 페이지에서 찾고, 대소문자와 줄바꿈은 구분하지 않는다. 메모는 찾지 않는다. 입력하는 동안 현재 페이지부터 첫 결과로 바로 가며, 찾은 상자를 화면 가운데에 두고 선택한다. `Enter`와 `Shift+Enter`, 창의 화살표 버튼으로 다음과 이전 결과로 간다. 결과는 페이지 순서를, 한 페이지 안에서는 위에서 아래로, 왼쪽에서 오른쪽으로의 순서를 따르고, 마지막 결과 다음에는 처음으로 돌아간다. `Esc`로 창을 닫으면 찾은 상자가 선택된 채 남고, 다시 `Ctrl+F`를 누르면 지난 검색어가 선택된 채 열린다.
-- **메모와 링크** — 오른쪽 속성 패널에서 마크다운 메모를 작성하고 웹 주소, 파일 또는 같은 다이어그램의 다른 상자를 연결한다. 메모는 상자가 무엇인지 짧게 적는 개요와 자세히 설명하는 상세로 나뉘며, 속성 패널에는 개요가 위에, 상세가 아래에 놓인다. 상자에 마우스를 올리면 개요가, 개요가 없으면 상세가 말풍선으로 보인다. 링크 항목은 접힌 상태로 시작하며, 링크가 있으면 접힌 제목 옆에 보인다. 메모는 옵시디언의 실시간 미리보기처럼 쓰는 동안 마크다운 서식을 입혀 보여 준다. `##`, `**` 같은 기호는 커서가 있는 곳에서만 보이고, 메모 밖으로 나가면 모두 숨는다. 제목, 굵게, 기울임, 취소선, 인라인 코드, 글머리표, 체크리스트, 인용과 링크에 서식을 입히고, 표와 코드 블록은 고정폭 글꼴로 원문 그대로 보여 준다. 체크박스를 누르면 원문의 `[ ]`와 `[x]`가 바뀐다. 서식이 입혀진 링크는 누르면 열리고, 기호가 보이는 링크는 `Ctrl`을 누른 채 누르면 열린다. 링크는 상자의 링크처럼 웹 주소, 파일, `#상자id`를 연다. HTML은 글자 그대로 보이고, 이미지는 그 주소로 가는 링크로 보인다. 메모에서 `Esc`를 누르면 편집을 마친다. 개요 칸은 글자에 맞춰 늘어나고, 상세 칸은 아래쪽 테두리를 끌면 높이가 바뀌며 두 번 누르면 다시 글자에 맞춰 늘어난다. 속성 패널은 왼쪽 가장자리를 끌어 넓히며, 두 번 누르면 기본 너비로 돌아간다. 개요와 상세에는 아래 내용을 적는다.
-    - **개요:** 상자가 무엇인지 한 문장으로만 설명한다. 상자 이름은 칸에 이미 보이므로 되풀이하지 않는다.
-    - **상세:** 사용법, 타입, 매개변수와 반환값, 생애주기처럼 자세한 내용을 해당하는 것만 적는다.
-- **아래 패널과 파일 탐색기** — 위쪽 막대 오른쪽의 아래 패널 버튼이나 `'`를 누르면 캔버스 아래쪽에 패널이 뜬다. 왼쪽의 파일 탐색기는 열린 파일이 있는 폴더를 보여 주고, 오른쪽에서는 선택한 상자의 메모를 넓게 보고 고친다. 개요가 왼쪽 3분의 1을, 상세가 나머지를 차지하며 칸 이름은 따로 적지 않는다. 아래 패널이 열려 있는 동안 속성 패널에는 메모 칸이 보이지 않는다. 파일 탐색기에서 폴더를 누르면 펼치거나 접고, `.ttd`나 `.drawio` 파일을 두 번 누르면 편집기에서 열며, 다른 파일은 Windows에 연결된 프로그램으로 연다. 실행 파일은 열지 않고, 이름이 `.`으로 시작하는 항목은 보이지 않는다. 열린 파일은 파란 글씨로 보이고, 위쪽의 화살표 버튼을 누르면 상위 폴더를, 과녁 모양 버튼을 누르면 다시 열린 파일이 있는 폴더를 보여 준다. 다이어그램이 아닌 파일을 한 번 누르거나 방향키로 고르면 메모 자리에 그 파일의 내용이 읽기 전용으로 보인다. 마크다운은 메모처럼 서식을 입혀 보여 주고 표는 표로 그리며, 그 밖의 텍스트는 고정폭 글꼴로 원문 그대로 보여 준다. 다른 프로그램이 파일을 바꾸면 바로 다시 읽어 오며, 텍스트가 아니거나 2MB보다 큰 파일은 내용을 보여 주지 않는다. 캔버스에서 다른 도형을 고르거나 '메모 보기'를 누르면 메모로 돌아가고, 그 자리의 '파일 보기'를 누르면 마지막에 고른 파일로 다시 돌아간다. 창으로 돌아오거나 새로 고침 버튼을 누르면 목록을 다시 읽는다. 파일 탐색기와 메모 사이의 선을 끌어 탐색기 너비를, 패널의 위쪽 가장자리를 끌어 높이를 바꾸며, 두 곳 모두 두 번 누르면 기본 크기로 돌아간다. 아래 패널은 캔버스 높이의 3분의 1을 남기고, 확대·축소, 화면 맞춤과 새 도형은 패널 위쪽의 보이는 영역을 기준으로 한다. `[`, `]`, `'`를 누르면 도형 패널, 속성 패널, 아래 패널을 보이거나 숨긴다. 열어 둔 패널과 패널 크기, 상세 칸 높이는 앱에 저장되어 다음에 실행할 때 마지막 배치 그대로 열린다.
-- **파일 저장** — `.ttd` 파일에 포함관계를 중첩된 상자로, 위치를 절대 좌표로 기록한다. 연결선에는 양 끝의 상자 ID와 칸, 화면에 그린 경로가 남는다. 파일을 열면 페이지마다 그림이 원점에서 가로세로 40픽셀 떨어진 곳에서 시작하도록 옮겨서 좌표를 정리한다. 이 이동은 일반 편집처럼 저장되고, 바로 실행 취소하면 연 파일의 좌표로 돌아가며 화면 아래에 알림과 '다시 맞추기' 버튼이 나타난다. draw.io에서 가져온 용지 설정이 있는 페이지는 옮기지 않는다.
-- **draw.io 호환** — '열기'에서 `.drawio`를 고르거나 창에 끌어다 놓아 모든 페이지를 새 문서로 가져오거나, 문서를 draw.io에서 편집할 수 있는 사본으로 내보낸다.
-- **불러오기** — 다른 `.ttd`나 `.drawio` 파일에서 고른 페이지들을 지금 문서의 새 페이지로 추가하거나, 한 페이지를 현재 페이지에 붙여 넣는다.
-- **이미지 내보내기** — '내보내기'를 누르고 저장 창의 파일 형식에서 PNG, PDF, SVG를 골라 현재 페이지나 모든 페이지를 저장한다. 글자는 화면과 같은 자리에서 줄을 바꾼다.
-- **경로 복사와 폴더 열기** — 위쪽 막대의 '경로 복사'를 누르거나 아무것도 고르지 않은 상태에서 `Ctrl+C`를 누르면 열린 파일의 전체 경로를 클립보드에 복사한다. 에이전트에게 파일을 알려 줄 때 쓸 수 있다. '폴더 열기'를 누르면 파일 탐색기에서 그 파일이 있는 폴더를 열고 파일을 선택한다. 파일이 지워졌으면 폴더만 연다. 두 버튼은 아직 저장하지 않은 문서에서는 누를 수 없고, `Ctrl+C`도 경로를 복사하지 않는다.
-- **좁은 창의 메뉴** — 창이 좁아 위쪽 막대의 메뉴가 도구 버튼과 겹칠 크기가 되면 '파일'부터 '도움말'까지의 메뉴가 가로선 세 개로 된 메뉴 버튼 하나로 접힌다. 버튼을 누르면 같은 항목이 세로로 나오고, '파일'과 '도움말'은 오른쪽에 하위 메뉴로 열린다.
-- **에이전트에게 선택 항목 알리기** — 상자나 선을 하나 이상 고르고 `Ctrl+C`를 누르면, 편집기 안에서 붙여 넣을 사본과 함께 선택 항목을 적은 텍스트가 클립보드에 들어간다. 텍스트의 처음과 끝 행은 `-` 30개로 된 구분선이라 채팅 메시지의 다른 내용과 구분된다. 에이전트 창에 붙여 넣으면 파일 경로, 페이지 이름과 id, 상자마다 이름, id와 부모 상자 이름, 선마다 id와 양 끝 상자 이름이 전달된다. 상자와 선의 id는 페이지 안에서만 서로 다르므로 에이전트는 이 페이지 안에서 id로 객체를 찾는다. 칸을 고른 상태면 고른 칸의 `[행, 열]`과 글자도 적는다. 저장하지 않은 문서는 파일 대신 먼저 저장해야 한다는 안내가 들어간다. 편집기 안의 `Ctrl+V`는 그대로 도형을 붙여 넣고, `Ctrl+X`는 지운 객체를 가리키게 되므로 클립보드의 텍스트를 바꾸지 않는다.
+## Features
+
+- **Layout and containment** — Drag boxes, titled boxes, lines and texts from the Shapes panel on the left. The Shapes panel starts folded and opens with its button in the top bar or `[`. Opening or closing the Shapes panel leaves the diagram in the same place on screen, and the panel covers the left of the canvas. A box inside another belongs to the cell it lies in, and moving it grows that cell and the parent box so that they keep a margin of one grid step. When several boxes are dragged into another box together, boxes that land in the same cell keep their arrangement, and a cell that is too small grows to hold them all. With several boxes selected, each shows its handles, and dragging one of them moves the same side of every selected box by the same amount. The positions and gaps of the boxes are not adjusted, so boxes stacked above each other overlap when their heights grow past the gap between them. Texts selected with them keep their size, and a box that looks small on screen shows only some of its handles, or none, so that there is room left to drag it.
+- **Text size** — The size of a text follows its text. Select a single text and drag a handle to set its size yourself, and from then on its lines wrap to that width. Changing the text or its style keeps the width, and the height follows the number of lines. A height set taller than the text grows only when the text overflows it. It cannot be made shorter than the text. 'Fit to Text' in the Properties panel makes the size follow the text again. Like a box, a text that looks small on screen shows only some of its handles, or none.
+- **Cells** — Right-click a cell to add a cell above, below, left or right of it, or add a column or row at the end from Cells in the Properties panel. In a box with several cells, a whole row goes above or below, and a whole column left or right. The outline of the box stays and its cells are divided: the new cell gets an equal share and the others shrink in proportion. When the cell sizes do not divide into whole numbers, the box grows by a few pixels, and title and name rows keep their height. Drag a border to resize cells. Dragging further once a neighboring cell reaches its smallest size or a box inside it pushes the whole rows or columns beyond the border along with the boxes inside, and the box grows that way. In the selected box, click a cell, or `Shift`-click to select several, then merge, split or delete them in the Properties panel. Select a whole row or column and press `Delete` to delete that row or column; with only some cells selected, `Delete` clears their text. Deleting a row or column also deletes the boxes in its cells, with what is inside them and the lines attached to them. A titled box is a box with a content cell under a title row, and its cells are added in the same way as for any box. Stacking one more name row on top of the title row shows a single object continued under its base, like TTC stacking.
+- **Merging boxes** — Select two boxes in the same cell that touch above and below with the same width, or side by side with the same height, and press 'Merge Boxes' in the Properties panel to make them one box divided into cells. The rows of the lower box go under the rows of the upper box, and the columns of the right box go to the right of the columns of the left box, and the borders of both boxes along the side they share all stay. The boxes inside, line ends and links move to the merged box, and lines between the two boxes are deleted. When only one box has a memo, that memo stays; when both do, the memo of the box selected first stays. When the two boxes were selected together, as by a selection rectangle or `Ctrl+A`, and both have memos, a dialog asks which memo to keep. The merged box takes the id of the box whose memo stays.
+- **Detaching cells** — Select a whole row or column of a box and press 'Detach Cells' in the Properties panel to make the selected cells a new box in the same place. It is the reverse of merging boxes: the detached box touches the original box, and 'Merge Boxes' joins them again. Detaching a row or column in the middle makes the rows or columns after it a box of their own too. The id, memo and link of the original box go to the first of the parts that remain, and the new box is created selected and without a memo. Boxes inside and line ends follow their original cells. Borders that the detached box does not use are removed.
+- **Connections and snapping** — Drag a connection point on the edge of a box to draw an arrow. Line ends attach to the cells of a box. When the mouse is over a box, every cell on its outside shows a × connection point, as in draw.io, in the middle of the stretch of the side that it takes up, so in a box with stacked name rows an arrow can start from a lower name row too. A line end attached to a connection point stays on that point when the box moves, and an end dropped inside a box attaches to the outer cell where it was dropped and changes side as it moves. An end dropped on an inner cell attaches to the nearest outer cell. Line ends follow their cells when rows or columns are added or deleted and when cells are merged or split. A selected line shows a handle in the middle of each segment; drag a handle to move the segment by grid steps. A moved segment stays in place when boxes move, and 'Use Automatic Route' in the Properties panel takes the line back to its automatic route. The positions and sizes of boxes snap to a 10-pixel grid, and connecting lines bend at right angles.
+- **Line and box formatting** — Set the markers and marker size at both ends of a line, and the color of the line. Choose the color from the same swatches as the text color or pick any color with 'Other color'; end markers are drawn in the color of the line. When several lines overlap or cross on one route, it is hard to tell which box a line comes from. Coloring the lines that branch from one box in one color and the lines of other boxes in other colors lets you follow each line through the stretch where they overlap. Choose a marker size from the list, or click the number, type a whole percentage from 10 to 500 and press `Enter`. A value out of range becomes the nearer limit. 'Copy Style' (`Ctrl+Shift+C`) in the Properties panel remembers the end markers, marker size, dash and color of the selected line, and 'Paste Style' (`Ctrl+Shift+V`) gives that style to the selected lines. The copied style stays until the window closes, so it can be pasted onto other pages and documents in the same window. When boxes and lines are selected together, for example everything with `Ctrl+A`, arrow settings appear at the bottom of the Properties panel. These settings and Paste Style apply only to arrows with end markers, and leave lines without end markers, such as lines that divide sections, as they are. Select a line and press 'Set as Default Style' in the Properties panel, and new arrows take the end markers, marker size, dash and color of that line, while lines drawn with the line tool take only its marker size. The default style is saved in the app, not in the document, so it stays after a restart. Under Text style in the Properties panel, make the text of cells bold, italic, underlined or colored, align it horizontally (left, center, right) and vertically (top, middle, bottom), and set its font size and line spacing. Choose the font size from the list or change it a step at a time with the − and + buttons beside it. While editing text, select part of it by dragging to apply a style or color to that part only. Text that overflows its cell is shown as fully as possible by narrowing the space between lines. Texts start left-aligned. Under Cell style and Background, set a dashed border and a background color for each cell. A border between a dashed cell and a solid one is drawn solid.
+- **Pages** — Keep several pages in one document and move between them with the tabs at the bottom left. Double-click a tab or press `F2` on it to rename it, and duplicate, delete or reorder pages from its right-click menu. Adding and deleting pages can be undone too.
+- **Finding boxes** — `Ctrl+F` opens a search box at the top right of the canvas. It finds boxes and texts on every page whose cells hold the typed text or whose id starts with it, ignoring case and line breaks. Memos are not searched. While you type, it goes straight to the first result from the current page, centers the found box on screen and selects it. `Enter`, `Shift+Enter` and the arrow buttons of the box go to the next and previous results. Results follow the order of the pages, and within a page go from top to bottom and left to right; after the last result the search starts over from the first. Closing the box with `Esc` leaves the found box selected, and pressing `Ctrl+F` again opens the box with the last query selected.
+- **Memos and links** — Write Markdown memos in the Properties panel on the right, and link a box to a web address, a file or another box in the same diagram. A memo has a summary that says briefly what the box is and a detail that explains it at length; in the Properties panel the summary is above the detail. Hovering over a box shows its summary in a tooltip, or its detail when there is no summary. The link section starts folded, and shows the link beside its folded title when there is one. Like Obsidian's live preview, a memo shows its Markdown formatting as you write. Marks such as `##` and `**` show only where the cursor is, and all of them hide when you leave the memo. Headings, bold, italic, strikethrough, inline code, bullets, checklists, quotes and links are formatted, and tables and code blocks are shown as written in a monospaced font. Clicking a checkbox switches `[ ]` and `[x]` in the text. A formatted link opens with a click, and a link whose marks show opens with `Ctrl`-click. Like the link of a box, a link opens a web address, a file or `#boxid`. HTML shows as plain text, and an image shows as a link to its address. `Esc` in a memo ends editing. The summary grows with its text, and dragging the bottom edge of the detail sets its height, while a double-click lets it grow with its text again. Drag the left edge of the Properties panel to widen it, and double-click it to go back to the default width. Write the following in the summary and the detail.
+    - **Summary:** Say what the box is in one sentence only. The name of the box already shows in its cell, so do not repeat it.
+    - **Detail:** Write only the details that apply, such as usage, types, parameters and return values, or lifecycle.
+- **Bottom panel and file explorer** — The bottom panel button at the right of the top bar or `'` opens a panel at the bottom of the canvas. The file explorer on its left shows the folder of the open file, and its right side shows the memo of the selected box at full width for editing. The summary takes the left third and the detail the rest, without the name of the cell. While the bottom panel is open, the Properties panel does not show the memo. In the file explorer, click a folder to expand or collapse it, and double-click a `.ttd` or `.drawio` file to open it in the editor; other files open in the program that Windows associates with them. Executable files are not opened, and items whose names start with `.` are hidden. The open file shows in blue; the arrow button at the top shows the parent folder, and the target button shows the folder of the open file again. Click a file that is not a diagram, or select it with the arrow keys, to show its content read-only in place of the memo. Markdown is formatted like a memo, with tables drawn as tables, and other text is shown as written in a monospaced font. The file is read again as soon as another program changes it, and the content of files that are not text or are larger than 2 MB is not shown. Selecting another shape on the canvas or pressing 'Show Memo' goes back to the memo, and 'Show File' in its place goes back to the last chosen file. The list is read again when you come back to the window or press the refresh button. Drag the line between the file explorer and the memo to set the width of the explorer, and the top edge of the panel to set its height; double-clicking either goes back to the default size. The bottom panel leaves a third of the canvas height, and zooming, fitting to the screen and new shapes use the visible area above the panel. `[`, `]` and `'` show or hide the Shapes panel, the Properties panel and the bottom panel. Which panels are open, their sizes and the height of the detail are saved in the app, so the next start opens with the last layout.
+- **Saving files** — A `.ttd` file records containment as nested boxes and positions as absolute coordinates. A connecting line keeps the box ids and cells at both its ends and the route drawn on screen. Opening a file tidies its coordinates by moving the drawing of each page to start 40 pixels right of and below the origin. This move is saved like any edit; undoing it right away goes back to the coordinates of the opened file, and a notice with an 'Align Again' button appears at the bottom of the screen. Pages with paper settings imported from draw.io are not moved.
+- **draw.io compatibility** — Choose a `.drawio` file in Open, or drop it onto the window, to bring all its pages in as a new document, or export a document as a copy that can be edited in draw.io.
+- **Import** — Add the chosen pages of another `.ttd` or `.drawio` file to the current document as new pages, or paste one page onto the current page.
+- **Image export** — Press Export and choose PNG, PDF or SVG as the file type in the save dialog to save the current page or all pages. Text wraps at the same places as on screen.
+- **Copy Path and Open Folder** — Press 'Copy Path' in the top bar, or `Ctrl+C` with nothing selected, to copy the full path of the open file to the clipboard. Use it to point an agent to the file. 'Open Folder' opens the folder of the file in File Explorer with the file selected. When the file has been deleted, it opens only the folder. Both buttons are disabled for a document that has not been saved yet, and `Ctrl+C` does not copy a path either.
+- **Menus in a narrow window** — When the window is so narrow that the menus of the top bar would overlap the tool buttons, the menus from File to Help fold into a single menu button with three horizontal lines. The button lists the same entries vertically, and File, Language and Help open as submenus to the right.
+- **Language** — The editor can be used in Korean and English. At first it follows the display language of Windows, and shows English when that is not Korean. Choose 'Use System Language', '한국어' or 'English' under Language in the top bar, and the menus, panels, help, dialogs and the Recent Files of the taskbar Jump List switch to that language at once in every open window. The chosen language is saved in the app. Text written in diagrams does not change; new page names, the default text of new texts and titled boxes, draw.io import reports and the selection text for agents follow the language of the moment. The installer is available in Korean only.
+- **Telling an agent about the selection** — Select one or more boxes or lines and press `Ctrl+C`, and text that describes the selection goes to the clipboard along with the copy for pasting in the editor. The first and last lines of the text are separators of 30 `-` characters, so it stands apart from the rest of a chat message. Pasted into an agent's chat, it gives the file path, the page name and id, the name, id and parent box name of each box, and the id and end box names of each line. Box and line ids are unique only within a page, so the agent looks objects up by id within that page. With cells selected, it also lists the `[row, column]` and text of the selected cells. For a document that has not been saved, it says to save the document first in place of the file. `Ctrl+V` in the editor pastes the shapes as usual, and `Ctrl+X` does not change the text on the clipboard, because the text would point to deleted objects.
 
   ```text
   ------------------------------
-  Twin Turbo Diagrams 선택 항목
-  파일: C:\work\Spatial System - TTC.ttd
-  페이지: TTC (id: ttc)
+  Twin Turbo Diagrams selection
+  File: C:\work\class.ttd
+  Page: Class Diagram (id: class)
 
-  상자 2개
-  - Collider Objects (id: 1234567890, 부모: Rapier Collision Agency)
-  - ICollider Object<P> (id: 0f1e2d3c4b)
+  2 boxes
+  - Member (id: member)
+  - Loan (id: loan)
 
-  선 1개
-  - id 3387d92449: Collider Objects → ICollider Object<P>
+  1 line
+  - id member-history: Member → Loan
   ------------------------------
   ```
-- **자동 저장과 파일 감시** — 한 번 저장한 파일은 고칠 때마다 1초 뒤 자동으로 저장된다. 에이전트 같은 다른 프로그램이 파일을 바꾸면 화면에 바로 다시 읽어 오고, 편집기에 저장하지 않은 변경 사항이 있으면 어느 쪽을 남길지 묻는다. 같은 파일을 두 창에서 열면 한 창에서 저장한 변경이 다른 창에도 나타난다. 바뀐 파일이 화면의 내용과 같으면 묻지 않고 저장된 것으로 본다.
+- **Auto save and file watching** — Once a file has been saved, every change saves it again automatically after one second. When another program such as an agent changes the file, the editor reads it again right away, and when the editor has unsaved changes it asks which to keep. When the same file is open in two windows, changes saved in one show in the other. When the changed file matches what is on screen, the editor treats it as saved without asking.
 
-## 요구 사항과 설치
+## Requirements and Installation
 
-Windows x64에서 `TwinTurboDiagrams-Setup.exe`를 실행하면 현재 사용자 계정에 편집기가 설치된다. 시작 메뉴에서 'Twin Turbo Diagrams'를 선택하거나 탐색기에서 `.ttd` 파일을 두 번 클릭해 편집기를 연다. Windows에서 연결 프로그램을 묻는 경우 Twin Turbo Diagrams를 선택한다.
+On Windows x64, run `TwinTurboDiagrams-Setup.exe` to install the editor for the current user account. Open the editor by choosing 'Twin Turbo Diagrams' in the Start menu or by double-clicking a `.ttd` file in File Explorer. If Windows asks which program to use, choose Twin Turbo Diagrams.
 
-기존에 작업 표시줄에 고정한 아이콘이 이전 실행 파일을 가리키면 고정을 해제하고 시작 메뉴의 'Twin Turbo Diagrams'를 다시 고정한다. 앱을 제거하려면 Windows 설정의 '앱' → '설치된 앱'에서 Twin Turbo Diagrams를 찾는다.
+If an icon pinned to the taskbar before points to an old executable, unpin it and pin 'Twin Turbo Diagrams' from the Start menu again. To uninstall the app, find Twin Turbo Diagrams under 'Apps' → 'Installed apps' in Windows Settings.
 
-### 소스에서 실행
+### Running from Source
 
-Node.js 22.12 이상과 npm이 필요하다. 저장소 루트에서 다음 명령을 실행한다.
+Node.js 22.12 or later and npm are required. Run the following commands at the root of the repository.
 
 ```powershell
 git submodule update --init --recursive
@@ -62,152 +66,150 @@ npm ci
 npm run dev
 ```
 
-첫 명령은 Rack과 TTC 규칙이 담긴 컨벤션 서브모듈을 준비한다. `npm run dev`는 개발 모드로 편집기를 연다. 빌드한 앱을 실행하려면 `npm run build` 후 `npm start`를 실행한다.
+The first command prepares the conventions submodule that holds the Rack and TTC rules. `npm run dev` opens the editor in development mode. To run the built app, run `npm run build` and then `npm start`.
 
-### Windows 설치 파일 만들기
+### Building the Windows Installer
 
 ```powershell
 npm run package
 ```
 
-배포할 설치 파일은 저장소 루트에 `TwinTurboDiagrams-Setup.exe`로 생성된다. 빌드 중간 결과물은 `dist/`에 남는다. 설치 파일 안의 파일을 모두 검사해서 손상된 파일이 있으면 저장소 루트로 복사하지 않고 실패한다. 이때는 명령을 다시 실행한다. 코드 서명 없이 빌드한 파일은 처음 실행할 때 Windows SmartScreen 경고가 표시될 수 있다.
+The installer to distribute is created as `TwinTurboDiagrams-Setup.exe` at the root of the repository. Intermediate build output stays in `dist/`. Every file in the installer is checked, and if any is damaged the build fails without copying the installer to the root of the repository. In that case, run the command again. An installer built without code signing may show a Windows SmartScreen warning when it first runs.
 
-## 빠른 시작
+## Quick Start
 
-1. 편집기에서 `Ctrl+O`를 누르고 [도서 대출 TTC 예제](samples/ttc.ttd)를 연다. 탐색기에서 파일을 편집기 창에 끌어다 놓아도 열린다.
-2. `LoanRequest` 오른쪽의 `Checkout`을 선택해 속성 패널에서 메모를 읽는다.
-3. `Ctrl`을 누른 채 같은 상자를 클릭한다. 아래쪽 `Checkout`이 선택되고 화면 중앙으로 이동한다.
-4. `Ctrl+Shift+S`로 사본을 저장한 뒤 `Create Loan`을 선택해 메모를 고친다. 열린 파일은 고칠 때마다 자동으로 저장되므로, 사본을 먼저 저장해야 예제 파일이 그대로 남는다.
+1. In the editor, press `Ctrl+O` and open the [library loan class diagram](samples/class.ttd). Dropping the file from File Explorer onto the editor window opens it too.
+2. Select the green `Loan` and read its memo in the Properties panel.
+3. Press `Ctrl+F` and type `isbn`. The attributes of `BookCopy` are selected and move to the center of the screen.
+4. Save a copy with `Ctrl+Shift+S`, then select `Member` and edit its memo. An open file is saved automatically with every change, so save a copy first to keep the sample file as it is.
 
-[클래스 다이어그램](samples/class.ttd)을 열면 마지막 단계에서 만든 대출 기록이 회원과 소장본을 어떻게 연결하는지 볼 수 있다.
+Open the [TTC sample](samples/ttc.ttd) to see the same loan divided into Rack sections, with the steps that a loan goes through and the direction of dependencies.
 
-### 페이지
+### Pages
 
-문서는 페이지를 하나 이상 가진다. 페이지마다 캔버스가 따로 있고, 화면 왼쪽 아래의 탭에 페이지 이름이 표시된다.
+A document has one or more pages. Each page has its own canvas, and the tabs at the bottom left of the screen show the page names.
 
-| 조작 | 방법 |
+| Action | How |
 | --- | --- |
-| 페이지 바꾸기 | 탭 누르기, `Ctrl+PageUp` / `Ctrl+PageDown` |
-| 페이지 추가 | 탭 오른쪽의 `+`. 현재 페이지 바로 뒤에 빈 페이지가 생긴다. |
-| 이름 바꾸기 | 탭을 두 번 누르거나 탭에서 `F2`를 누르고 이름을 입력한 뒤 `Enter`. `Esc`를 누르면 취소한다. |
-| 복제, 삭제, 순서 바꾸기 | 탭을 마우스 오른쪽 버튼으로 누른 메뉴. 페이지가 하나뿐이면 삭제할 수 없다. |
+| Switch pages | Click a tab, `Ctrl+PageUp` / `Ctrl+PageDown` |
+| Add a page | `+` to the right of the tabs. An empty page is created right after the current page. |
+| Rename | Double-click a tab or press `F2` on it, type the name and press `Enter`. `Esc` cancels. |
+| Duplicate, delete, reorder | The right-click menu of a tab. The only page cannot be deleted. |
 
-페이지 추가, 복제, 삭제, 이름 바꾸기와 순서 바꾸기는 실행 취소할 수 있고, 실행 취소하면 그 변경이 있었던 페이지가 표시된다. 페이지를 바꾸는 것만으로는 실행 취소 기록이 생기지 않는다. 각 페이지의 확대 비율과 화면 위치는 앱을 실행하는 동안 페이지별로 유지된다. 내부 링크는 같은 페이지의 상자를 먼저 찾고, 없으면 그 상자가 있는 다른 페이지로 이동한다.
+Adding, duplicating, deleting, renaming and reordering pages can be undone, and undoing shows the page where the change happened. Only switching pages does not create an undo step. The zoom and scroll position of each page are kept per page while the app runs. An internal link looks for the box on the same page first, and otherwise goes to the other page that has the box.
 
-### draw.io 파일 가져오기
+### Importing draw.io Files
 
-1. 파일 메뉴에서 '열기...'를 누르거나 `Ctrl+O`를 누르고 압축 또는 비압축 `.drawio` 파일을 선택한다. 열기 창에서 `.ttd`와 `.drawio`가 함께 표시된다. 파일을 편집기 창에 끌어다 놓아도 된다.
-2. 변환 방식을 '도형을 그대로 가져오기'와 'TTC 포함관계 복원' 중에서 고른다. 기본은 TTC 포함관계 복원이다. 도형을 그대로 가져오면 도형을 하나씩 상자로 가져오고 명시된 포함관계만 읽는다.
-3. 페이지와 상자, 선의 수, 변환하거나 생략할 항목을 확인하고 '열기'를 누른다. 기존 문서의 변경 사항을 처리한 뒤 draw.io 파일의 모든 페이지가 같은 순서와 이름으로 새 문서에 열린다. 선 끝 모양은 draw.io에서 그려진 길이에 맞는 크기로 가져온다. draw.io 크기 12는 65%, 크기를 정하지 않은 선은 35%가 된다.
-4. `Ctrl+S`로 `.ttd` 파일을 저장한다. 원본 `.drawio`는 자동 저장이나 파일 감시 대상이 되지 않는다.
+1. Press 'Open...' in the File menu or `Ctrl+O` and choose a compressed or uncompressed `.drawio` file. The open dialog shows `.ttd` and `.drawio` files together. Dropping the file onto the editor window works too.
+2. Choose the conversion: 'Import shapes as they are' or 'Restore TTC containment'. Restoring TTC containment is the default. Importing shapes as they are brings in each shape as a box and reads only the containment that the file states.
+3. Check the number of pages, boxes and lines and the items to be converted or left out, then press 'Open'. After the changes of the current document are dealt with, all pages of the draw.io file open in a new document with the same order and names. Line end markers come in at the size that matches the length drawn in draw.io: a draw.io size of 12 becomes 65%, and a line without a size becomes 35%.
+4. Save the `.ttd` file with `Ctrl+S`. The original `.drawio` is neither saved automatically nor watched.
 
-### 다른 파일 불러오기
+### Importing Other Files
 
-위쪽 막대의 '불러오기'를 누르면 '열기'와 같이 `.ttd`와 `.drawio`를 함께 보여 주는 파일 선택 창이 열린다. 고른 파일에서 페이지를 하나 이상 골라 지금 문서로 가져오며, 고른 파일은 열리지 않고 지금 문서의 저장 경로도 그대로이다.
+Press 'Import' in the top bar to open a file dialog that shows `.ttd` and `.drawio` files together, as Open does. One or more pages of the chosen file come into the current document; the chosen file is not opened, and the save path of the current document stays the same.
 
-1. 파일을 고른 뒤 페이지 목록에서 가져올 페이지를 체크한다. 처음에는 모든 페이지가 체크되어 있고, '모두 선택'과 '모두 해제'로 한 번에 바꿀 수 있다. `.drawio` 파일은 열기와 같은 변환 설정을 쓴다.
-2. 현재 페이지가 비어 있으면 첫 페이지가 그 자리를 이름과 함께 차지하고, 나머지는 그 뒤에 새 페이지로 생긴다. 그렇지 않으면 '새 페이지로 추가'와 '현재 페이지에 붙여넣기' 중 하나를 고른다. 붙여넣기는 페이지를 하나만 골랐을 때 쓸 수 있다.
-3. '불러오기'를 누른다. 새 페이지는 현재 페이지 바로 뒤에 원본의 순서와 이름으로 생기고, 그중 첫 페이지가 표시된다. 붙여 넣은 도형은 화면 가운데의 격자 위에 놓이고 선택된 상태가 되며, 원본 안의 상자를 가리키던 내부 링크는 붙여 넣은 상자를 가리킨다.
+1. After choosing a file, check the pages to bring in from the list of pages. All pages start checked, and 'Select All' and 'Deselect All' change them at once. A `.drawio` file uses the same conversion settings as Open.
+2. When the current page is empty, the first page takes its place along with its name, and the rest come after it as new pages. Otherwise, choose 'Add as new pages' or 'Paste into the current page'. Pasting is available when only one page is chosen.
+3. Press 'Import'. New pages are created right after the current page with the order and names of the source, and the first of them is shown. Pasted shapes are placed on the grid in the middle of the screen and selected, and internal links that pointed to boxes in the source point to the pasted boxes.
 
-불러오기는 한 번의 실행 취소로 되돌릴 수 있다.
+An import can be undone in one step.
 
-TTC 포함관계 복원은 먼저 변 하나를 통째로 맞댄 두 상자, 즉 폭과 가로 위치가 같고 위아래로 붙은 상자나 높이와 세로 위치가 같고 좌우로 붙은 상자는 한 상자로 합친다. 각 상자는 합친 상자의 칸이 되고, 안에 든 도형과 이어진 선도 합친 상자로 옮긴다. 따로 그린 제목과 본문은 제목 칸과 내용 칸이 되고, 기반 카드 바로 아래에 붙인 카드는 이름 칸이 위아래로 쌓인 한 상자가 된다. 메모가 여럿이면 상자 이름별로 나누어 한 메모로 합친다. 두 상자를 잇는 선이 있으면 합치지 않는다.
+Restoring TTC containment first merges two boxes that share a whole side, that is, boxes of the same width and horizontal position joined above and below, or boxes of the same height and vertical position joined side by side, into one box. Each box becomes a cell of the merged box, and the shapes inside and the lines attached to it move to the merged box. A separately drawn title and body become a title row and a content cell, and a card attached right under a base card becomes one box with stacked name rows. Several memos are merged into one memo divided by box name. Two boxes joined by a line are not merged.
 
-그다음 맨 위에 높이 30픽셀 이하의 이름 칸이 있는 카드마다, 본문 칸 안에 완전히 들어간 도형을 그 칸의 자식으로 묶는다. 이미 draw.io에서 포함관계가 있는 도형과 레이어가 다른 도형은 묶지 않는다. 본문 안에 그린 카드는 먼저 자기 본문의 도형을 묶은 뒤 바깥 카드의 자식이 된다. 도형의 위치와 크기는 바꾸지 않는다.
+Then, for each card with a name row 30 pixels high or less at its top, the shapes lying wholly within its body cell become children of that cell. Shapes that already have containment in draw.io and shapes on another layer are left out. A card drawn inside a body first takes in the shapes of its own body, then becomes a child of the outer card. The positions and sizes of shapes do not change.
 
-UML 클래스는 제목 칸 아래에 구분선으로 나뉜 구획마다 칸을 하나씩 만들고, 구획의 필드 줄을 그 칸의 글자로 넣는다. 표는 행과 열을 그대로 칸으로 가져오고, 합친 칸도 유지한다. 그 밖에 제목 영역이 있는 draw.io 컨테이너는 제목 상자로 가져온다. 제목 영역이 30픽셀보다 낮으면 상자를 늘리고 내부 도형을 그만큼 내린다. 타원과 아이콘은 사각형으로 바꾼다. 경유점이 수평·수직으로만 이어지는 선은 그 경로를 유지하고, 그 밖의 선의 경로는 편집기가 다시 계산한다. 숨겨진 레이어, 선에 붙은 글자, 자기 자신을 잇는 선은 생략한다. 선 끝은 연결점이 있는 칸에 붙인다. 붙어 있는 상자를 칸으로 합친 경우에는 원래 상자였던 칸에 붙인다. 변 위의 연결점에 이은 선 끝은 그 변에 고정하며, 그 칸이 차지한 변 구간의 가운데가 아니면 가운데로 옮긴다. 글자의 굵게, 기울임, 밑줄, 색과 가로·세로 정렬은 일부 글자에만 적용된 것까지 유지한다. 글자 크기는 도형마다 가져온다. 크기를 정하지 않은 도형은 draw.io의 기본 크기인 12픽셀로 가져오고, 글자가 제목 태그나 크기를 정한 태그 안에 있으면 그 크기로 가져온다. 글자 일부에만 다른 크기가 있으면 도형에서 가장 많은 글자의 크기로 맞춘다. 편집기의 글꼴이 draw.io의 글꼴보다 넓어 단어가 잘리는 텍스트는 폭을 늘린다. 도형 효과는 기본값으로 바꾼다. draw.io에는 행간 설정이 없어 내보낸 사본에 행간을 따로 기록해 두고, 다시 가져올 때 되살린다.
+A UML class gets a cell for each compartment divided by lines under its title row, with the field lines of the compartment as the text of that cell. A table brings its rows and columns in as cells as they are, merged cells included. Other draw.io containers with a title area come in as titled boxes. When a title area is lower than 30 pixels, the box grows and the shapes inside move down by as much. Ellipses and icons become rectangles. A line whose waypoints run only horizontally and vertically keeps its route, and the editor works out the route of other lines again. Hidden layers, text attached to lines and lines that connect a shape to itself are left out. Line ends attach to the cell that holds their connection point. When touching boxes were merged into cells, they attach to the cell that was their original box. A line end attached to a connection point on a side stays on that side, and moves to the middle of the stretch of the side that the cell takes up when it is not there already. Bold, italic, underline, color and horizontal and vertical alignment of text are kept, including where they apply to only part of the text. Font sizes come in per shape. A shape without a font size comes in at 12 pixels, the default of draw.io, and text inside a heading tag or a tag that sets a size comes in at that size. When part of the text has a different size, the size of most of the text in the shape is used. A text whose words would be cut off because the editor's font is wider than draw.io's grows wider. Shape effects go back to their defaults. draw.io has no line spacing setting, so an exported copy records the line spacing separately, and importing it again restores it.
 
-### 이미지로 내보내기
+### Exporting Images
 
-위쪽 막대의 '내보내기'를 누르면 저장 창이 열린다. 파일 형식 목록에서 'PNG 이미지', 'PDF 문서', 'SVG 이미지', 'draw.io 파일' 중 하나를 고르면 그 형식으로 저장한다. 저장 창은 마지막으로 내보낸 형식을 고른 상태로 열린다. 이미지를 고르고 문서에 페이지가 여럿이면 저장 창 다음에 '현재 페이지'와 '모든 페이지' 중 하나를 고른다. 모든 페이지를 고르면 PDF는 한 문서에 페이지마다 한 쪽씩 담고, PNG와 SVG는 고른 파일 이름 뒤에 ` - 페이지 이름`을 붙여 페이지마다 파일을 하나씩 만든다. 같은 이름의 파일은 묻지 않고 덮어쓴다. 상자와 선이 없는 페이지는 건너뛴다. 그림은 상자와 선을 감싸는 범위에 사방 20픽셀 여백을 두고 흰 배경에 그린다. 글자는 편집 화면과 같은 자리에서 줄을 바꾸고, 칸을 넘쳐 화면에서 잘린 글자는 이미지에서도 잘린다. 메모·링크 표시와 선택 표시는 그리지 않는다. 열려 있는 문서의 저장 경로와 자동 저장 상태는 그대로 유지된다.
+Press 'Export' in the top bar to open a save dialog. Choose 'PNG image', 'PDF document', 'SVG image' or 'draw.io file' from the list of file types to save in that format. The save dialog opens with the last exported format chosen. When an image is chosen and the document has several pages, choose 'Current page' or 'All pages' after the save dialog. With all pages, a PDF holds one page for each page in one document, while PNG and SVG make a file for each page named with ` - page name` after the chosen file name. Files with the same names are overwritten without asking. Pages without boxes and lines are skipped. The drawing is placed on a white background with a margin of 20 pixels on every side of the area that holds the boxes and lines. Text wraps at the same places as on the editing screen, and text cut off on screen because it overflows its cell is cut off in the image too. Memo and link marks and selection marks are not drawn. The save path and auto save state of the open document stay as they are.
 
-| 형식 | 저장 방식 |
+| Format | How it is saved |
 | --- | --- |
-| PNG | 100% 크기의 두 배 픽셀로 저장한다. 긴 변이 16,384픽셀을 넘으면 그 안에 들도록 줄인다. |
-| PDF | 쪽마다 그 페이지의 그림 크기로 저장하고, 글자는 선택하고 검색할 수 있다. 긴 변이 200인치를 넘으면 줄인다. |
-| SVG | 상자와 선은 도형으로, 글자는 텍스트로 담는다. Segoe UI와 맑은 고딕이 없는 환경에서는 글자 폭이 달라질 수 있다. |
+| PNG | Saved at twice the pixels of 100% size. When the longer side would pass 16,384 pixels, it is scaled down to fit. |
+| PDF | Each page is saved at the size of its drawing, and its text can be selected and searched. When the longer side passes 200 inches, it is scaled down. |
+| SVG | Boxes and lines are saved as shapes, and text as text. Text widths may differ on systems without Segoe UI and Malgun Gothic. |
 
-### draw.io 파일로 내보내기
+### Exporting draw.io Files
 
-내보내기 저장 창의 파일 형식에서 'draw.io 파일'을 고르면 문서의 모든 페이지를 같은 순서와 이름의 페이지로 담은 편집 가능한 `.drawio` 사본으로 저장한다. 열려 있는 문서의 저장 경로와 자동 저장 상태는 그대로 유지된다. 변에 고정한 선 끝은 draw.io에서도 같은 연결점에 고정된다. 제목 칸 아래에 내용 칸만 있는 상자는 draw.io의 swimlane으로, 그 밖에 칸이 있는 상자는 칸마다 사각형을 하나씩 넣은 컨테이너로 내보낸다. 다시 가져오면 두 형태 모두 칸으로 돌아온다.
+Choose 'draw.io file' as the file type in the export save dialog to save an editable `.drawio` copy that holds all pages of the document as pages with the same order and names. The save path and auto save state of the open document stay as they are. Line ends fixed to a side stay on the same connection points in draw.io. A box with only a content cell under its title row is exported as a draw.io swimlane, and any other box with cells as a container that holds a rectangle for each cell. Imported again, both come back as cells.
 
-**사본에는 메모, 내부 링크, 웹 주소와 파일 경로가 포함된다.** 공유하기 전에 이 정보를 확인한다. 파일 경로와 내부 링크는 다시 가져올 때 복원된다. 상대 경로는 새로 저장한 `.ttd`의 위치를 기준으로 열린다.
+**The copy includes memos, internal links, web addresses and file paths.** Check this information before sharing it. File paths and internal links are restored when the copy is imported again. Relative paths open from the location of the newly saved `.ttd`.
 
-`.ttd`에는 기본 용지 크기가 없다. 내보낼 때만 페이지마다 상자와 선의 경로에 사방 60픽셀 여백을 더해 용지 크기를 정한다. 빈 페이지는 A4 세로 크기로 내보낸다. draw.io에서 가져온 용지 설정이 있으면 그 설정을 유지하며, 용지 밖의 도형도 그대로 내보낸다.
+A `.ttd` has no default paper size. Only when exporting, the paper size of each page is set by adding a margin of 60 pixels on every side to its boxes and line routes. An empty page is exported at A4 portrait size. Paper settings imported from draw.io are kept, and shapes outside the paper are exported as they are.
 
-### 최근 파일 다시 열기
+### Reopening Recent Files
 
-파일 메뉴의 '최근 파일'에는 열거나 저장한 다이어그램이 최신순으로 최대 10개까지 표시된다. 같은 이름의 파일은 아래에 표시된 폴더 경로로 구분한다. 각 항목 오른쪽의 ×를 누르면 해당 항목만 지우고, '목록 비우기'를 누르면 전체 기록을 지운다. 원본 파일은 그대로 남는다.
+'Recent Files' in the File menu shows up to 10 diagrams that were opened or saved, newest first. Files with the same name are told apart by the folder path shown under them. Press × at the right of an item to remove only that item, or 'Clear List' to remove the whole history. The files themselves stay.
 
-설치한 앱에서는 작업 표시줄의 Twin Turbo Diagrams 아이콘을 마우스 오른쪽 버튼으로 클릭해 최근 파일을 새 창에서 열 수 있다. Windows에서 최근 항목 표시를 제한한 경우에도 편집기의 파일 메뉴를 사용할 수 있다.
+In the installed app, right-click the Twin Turbo Diagrams icon on the taskbar to open a recent file in a new window. When Windows is set to hide recent items, the File menu of the editor still works.
 
-최근 파일 경로는 Windows 사용자별로 `%APPDATA%\Twin Turbo Diagrams\recent-files.json`에 저장된다. 앱을 제거해도 이 목록과 사용자가 저장한 다이어그램은 남는다.
+The paths of recent files are saved per Windows user in `%APPDATA%\Twin Turbo Diagrams\recent-files.json`. Uninstalling the app leaves this list and the diagrams that the user saved.
 
-### 콘솔에서 예제 읽기
+### Reading the Samples in the Console
 
-의존성을 설치한 뒤 저장소 루트에서 `npm run sample`을 실행하면 `sample>` 프롬프트가 열린다. 한 번만 읽으려면 다음 명령 중 하나를 실행한다.
+After installing the dependencies, run `npm run sample` at the root of the repository to open a `sample>` prompt. To read a sample only once, run one of the following commands.
 
 ```powershell
 npm run sample -- class
 npm run sample -- ttc
 ```
 
-`class`는 상자의 포함관계와 연결을, `ttc`는 Rack 구획과 TTC 관계를 위치에서 읽어 출력한다. [예제 사용법](samples/README.md)에서 두 화면과 명령 목록, 예제가 보여주는 TTC 표현을 확인할 수 있다.
+`class` reads and prints the containment and connections of boxes, and `ttc` reads the Rack sections and TTC relationships from positions and prints them. [Using the samples](samples/README.md) shows both screens, the list of commands and the TTC notations that the sample shows.
 
-### 자주 쓰는 조작
+### Common Actions
 
-| 조작 | 방법 |
+| Action | How |
 | --- | --- |
-| 도형 추가 | `1` 또는 `B` 상자, `2` 제목 상자, `3` 선 |
-| 도구 | `V` 선택, `H` 화면 이동, `A` 화살표, `L` 선 |
-| 화면 이동과 확대 | 휠로 확대·축소, `Space`나 휠 버튼을 누른 채 끌어 이동, `Shift`+휠로 가로 이동, `Z` 또는 `Ctrl+Shift+H` 전체 보기 |
-| 상자 찾기 | `Ctrl+F`, `Enter` 다음 결과, `Shift+Enter` 이전 결과, `Esc` 닫기 |
-| 격자 보이기·숨기기 | `Ctrl+Shift+G`. 격자를 숨겨도 도형은 격자에 맞춰진다. |
-| 패널 보이기·숨기기 | `[` 도형 패널, `]` 속성 패널, `'` 아래 패널 |
-| 글자 고치기 | 상자나 칸을 두 번 누르기, `Enter`, `F2` |
-| 글자 스타일 | `Ctrl+B` 굵게, `Ctrl+I` 기울임, `Ctrl+U` 밑줄. 글자를 고치는 중에는 고른 글자에만 적용 |
-| 글자 크기 | `Ctrl+Shift+>` 한 단계 크게, `Ctrl+Shift+<` 한 단계 작게 |
-| 선 스타일 복사·붙여넣기 | `Ctrl+Shift+C` / `Ctrl+Shift+V`. 상자와 함께 고르면 화살표에만 붙여 넣는다. |
-| 텍스트 추가 | `T`를 누르면 마우스 위치에서 바로 입력, 빈 곳을 두 번 누르기 |
-| 칸 추가 | 칸을 마우스 오른쪽 버튼으로 누르고 위·아래·왼쪽·오른쪽 중에서 고르기. 추가한 칸이 선택되므로 `Enter`를 누르면 바로 글자를 적는다. |
-| 열·행 추가 | 속성 패널의 칸 메뉴에서 열 추가, 행 추가. 새 열은 옆 칸의 배경색을 따르고, 새 행은 배경이 투명하다. |
-| 칸 고르기 | 선택한 상자에서 칸 누르기, `Shift`를 누른 채 다른 칸 누르기 |
-| 부모 밖이나 다른 칸으로 옮기기 | `Ctrl`을 누른 채 끌기 |
-| 복사해서 옮기기 | `Alt`를 누른 채 끌기 |
-| 수평·수직으로 옮기기 | `Shift`를 누른 채 끌기. 더 많이 움직인 쪽 축으로만 옮긴다. |
-| 크기 바꾸기 | 조절점 끌기, `Alt`를 누르면 반대쪽 변도 함께, `Shift`를 누르면 칸 비율 유지. 상자를 여러 개 고르면 함께 바뀐다. |
-| 수평·수직 선 | 선을 그릴 때 `Shift` |
-| 링크 열기 | `Ctrl`을 누른 채 상자 누르기 |
-| 파일 열기 | `Ctrl+O`, `.ttd`나 `.drawio` 파일을 창에 끌어다 놓기. 여러 파일을 놓으면 그중 첫 파일을 연다. |
-| 페이지 바꾸기 | 탭 누르기, `Ctrl+PageUp` / `Ctrl+PageDown` |
-| 편집 | `Ctrl+Z` / `Ctrl+Y`, `Ctrl+C` / `Ctrl+V`, `Ctrl+D`, `Delete`, 방향키 |
-| 붙여넣기 | `Ctrl+V`. 마우스 커서 위치가 붙여 넣은 도형의 왼쪽 위가 된다. 커서가 상자 안에 있으면 그 칸에 넣고 칸이 도형에 맞춰 커진다. 커서를 옮기지 않고 다시 누르면 조금씩 비켜 붙여 넣는다. 커서가 캔버스 밖에 있으면 화면 가운데에 붙여 넣는다. |
-| 행·열 삭제 | 행이나 열 전체를 고르고 `Delete`. 그 칸 안의 상자와 이어진 선도 함께 지운다. |
-| 상자 합치기 | 맞닿은 두 상자를 고르고 속성 패널의 '상자 합치기' |
-| 칸 분리하기 | 행이나 열 전체를 고르고 속성 패널의 '칸 분리하기' |
-| 에이전트에게 선택 항목 알리기 | 고른 뒤 `Ctrl+C`, 에이전트 창에 붙여넣기 |
-| 열린 파일의 경로 복사 | 아무것도 고르지 않고 `Ctrl+C` |
+| Add shapes | `1` or `B` box, `2` titled box, `3` line |
+| Tools | `V` select, `H` pan, `A` arrow, `L` line |
+| Pan and zoom | Wheel to zoom, drag with `Space` or the wheel button held to pan, `Shift`+wheel to pan sideways, `Z` or `Ctrl+Shift+H` to fit everything |
+| Find boxes | `Ctrl+F`, `Enter` next result, `Shift+Enter` previous result, `Esc` close |
+| Show or hide the grid | `Ctrl+Shift+G`. Shapes still snap to the grid when it is hidden. |
+| Show or hide panels | `[` Shapes panel, `]` Properties panel, `'` bottom panel |
+| Edit text | Double-click a box or cell, `Enter`, `F2` |
+| Text style | `Ctrl+B` bold, `Ctrl+I` italic, `Ctrl+U` underline. While editing text, applies only to the selected text |
+| Font size | `Ctrl+Shift+>` one step larger, `Ctrl+Shift+<` one step smaller |
+| Copy and paste line style | `Ctrl+Shift+C` / `Ctrl+Shift+V`. Selected with boxes, it pastes onto arrows only. |
+| Add a text | `T` to type right away at the mouse, or double-click an empty spot |
+| Add a cell | Right-click a cell and choose above, below, left or right. The new cell is selected, so `Enter` lets you type in it right away. |
+| Add a column or row | Add Column or Add Row under Cells in the Properties panel. A new column takes the background color of the cell beside it, and a new row has a transparent background. |
+| Select cells | Click a cell in the selected box, `Shift`-click other cells |
+| Move out of the parent or into another cell | Drag with `Ctrl` held |
+| Move a copy | Drag with `Alt` held |
+| Move only horizontally or vertically | Drag with `Shift` held. Moves only along the axis you moved more. |
+| Resize | Drag a handle; with `Alt` the opposite side moves too, with `Shift` the cell proportions stay. Several selected boxes resize together. A text resizes only when it is selected alone, and 'Fit to Text' in the Properties panel undoes it. |
+| Horizontal or vertical line | `Shift` while drawing a line |
+| Open a link | Click a box with `Ctrl` held |
+| Open a file | `Ctrl+O`, or drop a `.ttd` or `.drawio` file onto the window. When several files are dropped, the first of them opens. |
+| Switch pages | Click a tab, `Ctrl+PageUp` / `Ctrl+PageDown` |
+| Edit | `Ctrl+Z` / `Ctrl+Y`, `Ctrl+C` / `Ctrl+V`, `Ctrl+D`, `Delete`, arrow keys |
+| Paste | `Ctrl+V`. The mouse cursor becomes the top left of the pasted shapes. With the cursor inside a box, they go into that cell, which grows to fit them. Pressing it again without moving the cursor pastes a little further off each time. With the cursor outside the canvas, they are pasted in the middle of the screen. |
+| Delete rows or columns | Select whole rows or columns and press `Delete`. The boxes in those cells and the lines attached to them are deleted too. |
+| Merge boxes | Select two touching boxes and press 'Merge Boxes' in the Properties panel |
+| Detach cells | Select whole rows or columns and press 'Detach Cells' in the Properties panel |
+| Tell an agent about the selection | `Ctrl+C` after selecting, then paste into the agent's chat |
+| Copy the path of the open file | `Ctrl+C` with nothing selected |
 
-앱의 도움말 → 사용법을 누르면 브라우저에서 이 문서가 열린다. 인터넷 연결 없이도 도움말 → 단축키를 누르면 앱 안에서 단축키를, `F1`을 누르면 간단한 사용법을 볼 수 있다. 단축키 창 맨 위의 검색 칸에 기능이나 키를 적으면 맞는 단축키만 남는다.
+Help → Usage in the app opens this document in the browser, or the [Korean document](README.ko.md) when the language of the editor is Korean. Without an internet connection, Help → Keyboard Shortcuts shows the shortcuts in the app, and `F1` shows a short usage guide. Typing an action or key in the search box at the top of the shortcuts window leaves only the matching shortcuts.
 
-## 문서
+## Documentation
 
-- [파일 형식](docs/파일%20형식.md) — 저장 파일의 구조와 다이어그램 표기를 읽는 방법
-- [Rack](https://github.com/dove-creative/blackthunder-conventions/blob/main/conventions/03.1.%20Rack.md) — 의존관계에 따라 구획을 나누는 기준
-- [Twin Turbo Composition (TTC)](https://github.com/dove-creative/blackthunder-conventions/blob/main/conventions/03.2.%20Twin%20Turbo%20Composition%20%28TTC%29.md) — Unit과 Component의 배치와 화살표의 의미
+- [File Format](docs/File%20Format.md) — The structure of saved files and how to read the diagram notation
 
-## 테스트
+## Testing
 
-저장소 루트에서 편집기와 콘솔 예제의 타입을 검사하고 Electron에서 draw.io 변환 및 문서 상태 테스트를 실행한다. 테스트에는 컨벤션 서브모듈의 Rack과 TTC 예제가 필요하다. `npm test`는 창을 띄우지 않고 실행된다.
+At the root of the repository, check the types of the editor and the console sample, and run the draw.io conversion and document state tests in Electron. The tests need the Rack and TTC samples in the conventions submodule. `npm test` runs without showing a window.
 
 ```powershell
 npm run typecheck
 npm test
 ```
 
-### 화면에 띄우지 않고 편집기 실행하기
+### Running the Editor without Showing It
 
-자동 테스트가 없는 동작을 스크립트로 편집기를 조작해 확인할 때는 창을 화면에 띄우지 않고 실행한다. 빌드한 앱을 실행하므로 먼저 `npm run build`를 실행한다. 연 파일은 자동으로 저장되므로 원본 대신 사본을 연다. npm은 저장소 루트에서 실행되므로 파일의 상대 경로도 저장소 루트를 기준으로 한다.
+When checking behavior that has no automated test by driving the editor from a script, run it without showing its window. It runs the built app, so run `npm run build` first. An opened file is saved automatically, so open a copy in place of the original. npm runs at the root of the repository, so relative file paths are relative to the root too.
 
 ```powershell
 npm run build
@@ -217,19 +219,19 @@ npm run build
 npm run start:hidden -- --remote-debugging-port=9333 $env:TEMP\check.ttd
 ```
 
-- 창은 모든 모니터 밖에 열리고, 포커스를 가져가지 않으며 작업 표시줄에도 나타나지 않는다.
-- 화면에 보이지 않아도 그리기와 타이머가 멈추지 않는다. 원격 디버깅 포트로 Chrome DevTools Protocol의 마우스·키보드 입력을 보내고 화면을 캡처할 수 있다. 편집기를 여럿 띄울 때는 실행마다 다른 포트와 `--user-data-dir`을 쓴다.
-- 최근 파일 목록 같은 설정은 `dist/tests/app-profile`에 따로 저장된다. 다른 폴더를 쓰려면 `--user-data-dir=<폴더>`를 함께 넘긴다.
-- 파일 대화 상자와 메시지 창은 숨기지 않으며, 답을 기다리는 동안 조작이 멈춘다. '폴더 열기'와 링크 열기도 파일 탐색기나 브라우저를 화면에 띄운다. 이런 창이 열리는 조작은 스크립트에서 대신 처리하거나 일반 실행으로 확인한다.
+- The window opens outside every monitor, does not take the focus and does not appear on the taskbar.
+- Drawing and timers keep running though the window is not visible. Mouse and keyboard input can be sent and the screen captured through the Chrome DevTools Protocol on the remote debugging port. When running several editors, use a different port and `--user-data-dir` for each run.
+- Settings such as the list of recent files are saved separately in `dist/tests/app-profile`. To use another folder, pass `--user-data-dir=<folder>` as well.
+- File dialogs and message boxes are not hidden, and the editor waits while they wait for an answer. 'Open Folder' and opening links also bring up File Explorer or the browser. Handle actions that open such windows in the script, or check them in a normal run.
 
-## 라이선스
+## License
 
-MIT 라이선스로 배포한다. 자세한 내용은 [LICENSE.md](LICENSE.md)를 참고한다.
+Distributed under the MIT License. See [LICENSE.md](LICENSE.md) for details.
 
-앱에 포함된 오픈소스 패키지의 라이선스 고지는 설치 파일에 함께 들어간다. 설치 폴더(`%LOCALAPPDATA%\Programs\twin-turbo-diagrams`)에서 다음 파일을 볼 수 있다.
+The license notices of the open source packages in the app go into the installer with it. The following files are in the installation folder (`%LOCALAPPDATA%\Programs\twin-turbo-diagrams`).
 
-- `LICENSE.txt` — 이 앱의 라이선스
-- `licenses` 폴더 — React, zustand, CodeMirror처럼 앱에 번들된 패키지의 목록과 패키지별 라이선스 전문. 저장소의 [licenses](licenses/README.md) 폴더와 같다.
-- `LICENSE.electron.txt`, `LICENSES.chromium.html` — Electron과 Chromium의 라이선스
+- `LICENSE.txt` — The license of this app
+- `licenses` folder — The list of packages bundled in the app, such as React, zustand and CodeMirror, and the full license text of each. It is the same as the [licenses](licenses/README.md) folder of the repository.
+- `LICENSE.electron.txt`, `LICENSES.chromium.html` — The licenses of Electron and Chromium
 
-`licenses` 폴더는 `npm run build`가 번들에 들어간 모듈에서 패키지를 모아 다시 만든다. 직접 고치지 않으며, 의존성을 바꾸면 빌드한 뒤 바뀐 폴더를 함께 커밋한다.
+The `licenses` folder is rebuilt by `npm run build` from the packages of the modules in the bundle. Do not edit it by hand; when the dependencies change, build and commit the changed folder along with them.

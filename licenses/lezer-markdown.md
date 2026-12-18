@@ -1,7 +1,7 @@
 # @lezer/markdown 1.8.3
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/lezer/markdown
+- License: MIT
+- Source: https://code.haverbeke.berlin/lezer/markdown
 
 ```text
 MIT License

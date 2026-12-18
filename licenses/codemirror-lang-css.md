@@ -1,7 +1,7 @@
 # @codemirror/lang-css 6.3.1
 
-- 라이선스: MIT
-- 출처: https://github.com/codemirror/lang-css
+- License: MIT
+- Source: https://github.com/codemirror/lang-css
 
 ```text
 MIT License

@@ -1,7 +1,7 @@
 # @codemirror/lang-markdown 6.5.3
 
-- 라이선스: MIT
-- 출처: https://code.haverbeke.berlin/codemirror/lang-markdown
+- License: MIT
+- Source: https://code.haverbeke.berlin/codemirror/lang-markdown
 
 ```text
 MIT License

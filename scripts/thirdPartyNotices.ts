@@ -3,10 +3,12 @@ import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
 // Keeps a folder of Markdown files with the licenses of the packages that a build bundles, because their licenses
-// ask that copies of the software keep their notices. The folder holds an index and one file per package with its
-// license text. The list comes from the modules of the build, so it follows the dependencies without upkeep.
+// ask that copies of the software keep their notices. The folder holds an index in English and in Korean, and one file
+// per package with its license text, which is in English. The list comes from the modules of the build, so it follows
+// the dependencies without upkeep.
 
 const INDEX_FILE_NAME = 'README.md';
+const KOREAN_INDEX_FILE_NAME = 'README.ko.md';
 const NODE_MODULES = '/node_modules/';
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying)(\.(md|txt))?$/i;
 
@@ -61,18 +63,18 @@ function getFence(text: string): string {
 
 function describePackage(folder: string): PackageNotice {
     const json = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as PackageJson;
-    const license = typeof json.license === 'object' ? json.license.type : json.license ?? '알 수 없음';
+    const license = typeof json.license === 'object' ? json.license.type : json.license ?? 'Unknown';
     const source = getSource(json);
     const licenseFile = readdirSync(folder).find((file) => LICENSE_FILE_PATTERN.test(file));
-    const lines = [`# ${json.name} ${json.version}`, '', `- 라이선스: ${license}`];
+    const lines = [`# ${json.name} ${json.version}`, '', `- License: ${license}`];
 
     if (source !== undefined)
-        lines.push(`- 출처: ${source}`);
+        lines.push(`- Source: ${source}`);
 
     lines.push('');
 
     if (licenseFile === undefined) {
-        lines.push(`패키지에 라이선스 파일이 없다. package.json은 라이선스를 ${license}(으)로 밝힌다.`);
+        lines.push(`The package has no license file. Its package.json gives the license as ${license}.`);
     } else {
         const licenseText = readFileSync(join(folder, licenseFile), 'utf8').replace(/\r\n/g, '\n').trim();
         const fence = getFence(licenseText);
@@ -88,21 +90,51 @@ function describePackage(folder: string): PackageNotice {
     };
 }
 
-function describeIndex(notices: PackageNotice[]): string {
+/** Texts of an index in one language. The rows of the table are the same in both. */
+interface IndexTexts {
+    title: string;
+    otherLanguage: string;
+    introduction: string;
+    columns: string;
+    runtime: string;
+}
+
+const INDEX_TEXTS: Record<string, IndexTexts> = {
+    [INDEX_FILE_NAME]: {
+        title: 'Third-Party Licenses',
+        otherLanguage: `[한국어](${KOREAN_INDEX_FILE_NAME})`,
+        introduction: 'Twin Turbo Diagrams is distributed with the open source packages below. Each package follows '
+            + 'its own license, and the name of a package links to the full text of its license.',
+        columns: '| Package | Version | License |',
+        runtime: 'The licenses of Electron and Chromium are in LICENSE.electron.txt and LICENSES.chromium.html in the '
+            + 'installation folder.',
+    },
+    [KOREAN_INDEX_FILE_NAME]: {
+        title: '서드파티 라이선스',
+        otherLanguage: `[English](${INDEX_FILE_NAME})`,
+        introduction: 'Twin Turbo Diagrams는 아래 오픈소스 패키지를 포함해 배포한다. '
+            + '각 패키지는 자신의 라이선스를 따르며, 패키지 이름을 누르면 그 라이선스 전문을 볼 수 있다.',
+        columns: '| 패키지 | 버전 | 라이선스 |',
+        runtime: 'Electron과 Chromium의 라이선스는 설치 폴더의 LICENSE.electron.txt와 '
+            + 'LICENSES.chromium.html에 있다.',
+    },
+};
+
+function describeIndex(notices: PackageNotice[], texts: IndexTexts): string {
     const rows = notices.map(({ name, fileName, version, license }) =>
         `| [${name}](${fileName}) | ${version} | ${license} |`);
     return [
-        '# 서드파티 라이선스',
+        `# ${texts.title}`,
         '',
-        'Twin Turbo Diagrams는 아래 오픈소스 패키지를 포함해 배포한다. '
-            + '각 패키지는 자신의 라이선스를 따르며, 패키지 이름을 누르면 그 라이선스 전문을 볼 수 있다.',
+        texts.otherLanguage,
         '',
-        '| 패키지 | 버전 | 라이선스 |',
+        texts.introduction,
+        '',
+        texts.columns,
         '| --- | --- | --- |',
         ...rows,
         '',
-        'Electron과 Chromium의 라이선스는 설치 폴더의 LICENSE.electron.txt와 '
-            + 'LICENSES.chromium.html에 있다.',
+        texts.runtime,
         '',
     ].join('\n');
 }
@@ -138,7 +170,10 @@ export function thirdPartyNotices(folder: string): Plugin {
 
             const notices = [...folders].map(describePackage).sort((a, b) => a.name.localeCompare(b.name));
             const files = new Map(notices.map((notice) => [notice.fileName, notice.text]));
-            files.set(INDEX_FILE_NAME, describeIndex(notices));
+
+            for (const [fileName, texts] of Object.entries(INDEX_TEXTS))
+                files.set(fileName, describeIndex(notices, texts));
+
             mkdirSync(folder, { recursive: true });
 
             // The folder belongs to this plugin, so a file of a package that the build no longer bundles goes.

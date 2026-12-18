@@ -1,7 +1,7 @@
 # react 19.3.1
 
-- 라이선스: MIT
-- 출처: https://react.dev/
+- License: MIT
+- Source: https://react.dev/
 
 ```text
 MIT License
