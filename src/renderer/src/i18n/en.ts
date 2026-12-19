@@ -578,6 +578,8 @@ export const en: Messages = {
                 + 'mouse, and `T` makes a text there to type in right away. `B` also adds a box.',
             'A box dropped inside another box goes into it. Several boxes dropped together keep their arrangement, and '
                 + 'a cell that is too small grows to hold them all.',
+            'When you drag boxes from inside and outside a box together, those outside go in only when the box held '
+                + 'with the mouse goes in from outside. They stay outside when the held box is already inside.',
             'A box inside another belongs to the cell it lies in. Moving it pushes the cell borders and the parent box '
                 + 'along, keeping a margin of one grid step.',
             'Hold `Ctrl` while moving a box to take it out of its parent or into another cell.',
