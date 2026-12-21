@@ -61,7 +61,8 @@ import {
 } from '../src/renderer/src/store/fileActions';
 import { reloadFromDisk, startFileSync } from '../src/renderer/src/store/fileSync';
 import {
-    BOTTOM_PANEL_HEIGHT, DEFAULT_LINE_STYLE, FILE_EXPLORER_WIDTH, loadPreferences, PROPERTY_PANEL_WIDTH,
+    BOTTOM_PANEL_HEIGHT, DEFAULT_LINE_STYLE, DEFAULT_PLAIN_LINE_STYLE, FILE_EXPLORER_WIDTH, loadPreferences,
+    PROPERTY_PANEL_WIDTH,
 } from '../src/renderer/src/store/preferences';
 import { getParentFolder, isInsideFolder } from '../src/renderer/src/ui/FileExplorer';
 import { BoxSearch } from '../src/renderer/src/ui/BoxSearch';
@@ -1269,12 +1270,13 @@ tests.set('draw.io marker sizes keep their drawn length both ways', async () => 
     check(style.includes('endSize=9;') && style.includes('startSize=9;'), `50% exports as draw.io size 9: ${style}`);
 });
 
-tests.set('New arrows take the default line style, and plain lines only its marker size', async () => {
+tests.set('New arrows take the default arrow style, and plain lines the default plain line style', async () => {
     const get = useEditorStore.getState;
     const free = (x: number) => ({ nodeId: null, x, y: 0 });
 
     try {
         setDefaultLineStyle(DEFAULT_LINE_STYLE);
+        setDefaultLineStyle(DEFAULT_PLAIN_LINE_STYLE);
         const arrow = createNewLine(free(0), free(100), 'arrow');
         check(arrow.endMarker === 'arrow' && arrow.markerSize === 100 && !arrow.dashed, 'starts as a plain arrow');
 
@@ -1289,15 +1291,32 @@ tests.set('New arrows take the default line style, and plain lines only its mark
         check(styled.markerSize === 50 && styled.dashed && styled.color === '#dc2626', 'arrow size, dash and color');
         const plain = createNewLine(free(0), free(100), 'line');
         check(plain.startMarker === 'none' && plain.endMarker === 'none', 'plain line has no markers');
-        check(plain.markerSize === 50 && !plain.dashed && plain.color === '#111111', 'plain line takes only the size');
+        check(plain.markerSize === 100 && !plain.dashed && plain.color === '#111111', 'arrow style leaves plain lines');
+
+        const plainStyle = {
+            startMarker: 'none', endMarker: 'none', markerSize: 150, dashed: true, color: '#2563eb',
+        } as const;
+        setDefaultLineStyle(plainStyle);
+        check(JSON.stringify(get().lineStyle) === JSON.stringify(style), 'a line without markers is no arrow style');
+        check(JSON.stringify(get().plainLineStyle) === JSON.stringify(plainStyle), 'it is the plain line style');
+        check(JSON.stringify(loadPreferences().plainLineStyle) === JSON.stringify(plainStyle), 'plain style kept');
+        const dashed = createNewLine(free(0), free(100), 'line');
+        check(dashed.startMarker === 'none' && dashed.endMarker === 'none', 'plain line still has no markers');
+        check(dashed.markerSize === 150 && dashed.dashed && dashed.color === '#2563eb', 'plain size, dash and color');
+        check(createNewLine(free(0), free(100), 'arrow').endMarker === 'triangle', 'arrows keep their style');
 
         loadDocument(createDocument(), null);
         useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
         insertPaletteItem('line', { x: 100, y: 100 });
-        check(get().diagram.lines[0]?.markerSize === 50, 'shape panel line takes the size');
+        const inserted = get().diagram.lines[0];
+        check(inserted?.dashed === true && inserted.color === '#2563eb', 'shape panel line takes the plain style');
 
-        setDefaultLineStyle({ ...style, startMarker: 'none', endMarker: 'none' });
-        check(get().lineStyle.endMarker === 'triangle', 'a line without markers is no arrow style');
+        // Preferences saved before plain lines had a style of their own give them the marker size of the arrow style.
+        const saved = JSON.parse(localStorage.getItem('twin-turbo-diagrams.preferences')!) as Record<string, unknown>;
+        delete saved.plainLineStyle;
+        localStorage.setItem('twin-turbo-diagrams.preferences', JSON.stringify(saved));
+        const upgraded = loadPreferences().plainLineStyle;
+        check(upgraded.markerSize === 50 && !upgraded.dashed && upgraded.endMarker === 'none', 'old preferences');
 
         const grid = get().isGridVisible;
         toggleGrid();
@@ -1306,6 +1325,7 @@ tests.set('New arrows take the default line style, and plain lines only its mark
         check(get().isGridVisible === grid, 'grid shown again');
     } finally {
         setDefaultLineStyle(DEFAULT_LINE_STYLE);
+        setDefaultLineStyle(DEFAULT_PLAIN_LINE_STYLE);
     }
 });
 

@@ -14,6 +14,9 @@ export const DEFAULT_LINE_STYLE: LineStyle = {
     color: DEFAULT_LINE_COLOR,
 };
 
+/** Style of a new plain line, one without end markers, until the user sets another. */
+export const DEFAULT_PLAIN_LINE_STYLE: LineStyle = { ...DEFAULT_LINE_STYLE, endMarker: 'none' };
+
 /** Width that the property panel may take, which the user sets by dragging its left edge. */
 export const PROPERTY_PANEL_WIDTH = { default: 300, min: 280, max: 720 };
 
@@ -29,8 +32,10 @@ export const FILE_EXPLORER_WIDTH = { default: 260, min: 160, max: 1600 };
 export interface Preferences {
     /** Language of the editor's own text. Every window of the app follows it. */
     language: LanguageSetting;
-    /** Style of new arrows. A new plain line takes only its marker size. */
+    /** Style of new arrows, which always has an end marker. */
     lineStyle: LineStyle;
+    /** Style of new plain lines, which has no end markers. */
+    plainLineStyle: LineStyle;
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
     isGridVisible: boolean;
     propertyPanelWidth: number;
@@ -49,6 +54,7 @@ const STORAGE_KEY = 'twin-turbo-diagrams.preferences';
 const DEFAULT_PREFERENCES: Preferences = {
     language: 'system',
     lineStyle: DEFAULT_LINE_STYLE,
+    plainLineStyle: DEFAULT_PLAIN_LINE_STYLE,
     isGridVisible: true,
     propertyPanelWidth: PROPERTY_PANEL_WIDTH.default,
     memoHeight: null,
@@ -78,10 +84,17 @@ export function loadPreferences(): Preferences {
         return typeof value === 'boolean' ? value : DEFAULT_PREFERENCES[name];
     };
     const { memoHeight } = saved;
+    const lineStyle = readLineStyle(saved.lineStyle, DEFAULT_LINE_STYLE);
 
     return {
         language: isLanguageSetting(saved.language) ? saved.language : DEFAULT_PREFERENCES.language,
-        lineStyle: readLineStyle(saved.lineStyle),
+        lineStyle,
+        // Plain lines once took only the marker size of the arrow style, which they keep until the user sets theirs.
+        plainLineStyle: {
+            ...readLineStyle(saved.plainLineStyle, { ...DEFAULT_PLAIN_LINE_STYLE, markerSize: lineStyle.markerSize }),
+            startMarker: 'none',
+            endMarker: 'none',
+        },
         isGridVisible: readFlag('isGridVisible'),
         propertyPanelWidth: readSize(saved.propertyPanelWidth, PROPERTY_PANEL_WIDTH) ?? PROPERTY_PANEL_WIDTH.default,
         memoHeight: memoHeight === null ? null : readSize(memoHeight, MEMO_HEIGHT),
@@ -96,12 +109,12 @@ export function loadPreferences(): Preferences {
 /** The preferences among the fields of `source`, such as the editor state, without the other fields. */
 export function pickPreferences(source: Preferences): Preferences {
     const {
-        language, lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
-        isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
+        language, lineStyle, plainLineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight,
+        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
     } = source;
     return {
-        language, lineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight, fileExplorerWidth,
-        isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
+        language, lineStyle, plainLineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight,
+        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
     };
 }
 
@@ -134,9 +147,10 @@ export function watchPreferences(listener: (preferences: Preferences) => void): 
     return () => window.removeEventListener('storage', handleStorage);
 }
 
-function readLineStyle(value: unknown): LineStyle {
+/** Saved line style, where a missing or damaged field takes its value from `fallback`. */
+function readLineStyle(value: unknown, fallback: LineStyle): LineStyle {
     if (!isRecord(value))
-        return DEFAULT_LINE_STYLE;
+        return fallback;
 
     const readMarker = (marker: unknown, fallback: LineMarker): LineMarker => {
         return LINE_MARKERS.includes(marker as LineMarker) ? marker as LineMarker : fallback;
@@ -144,16 +158,16 @@ function readLineStyle(value: unknown): LineStyle {
     const { markerSize } = value;
 
     return {
-        startMarker: readMarker(value.startMarker, DEFAULT_LINE_STYLE.startMarker),
-        endMarker: readMarker(value.endMarker, DEFAULT_LINE_STYLE.endMarker),
+        startMarker: readMarker(value.startMarker, fallback.startMarker),
+        endMarker: readMarker(value.endMarker, fallback.endMarker),
         markerSize: typeof markerSize === 'number' && Number.isFinite(markerSize) && markerSize > 0
             ? markerSize
-            : DEFAULT_LINE_STYLE.markerSize,
-        dashed: typeof value.dashed === 'boolean' ? value.dashed : DEFAULT_LINE_STYLE.dashed,
+            : fallback.markerSize,
+        dashed: typeof value.dashed === 'boolean' ? value.dashed : fallback.dashed,
         // Styles saved before lines had colors take the default color.
         color: typeof value.color === 'string' && /^#[0-9a-f]{6}$/.test(value.color)
             ? value.color
-            : DEFAULT_LINE_STYLE.color,
+            : fallback.color,
     };
 }
 

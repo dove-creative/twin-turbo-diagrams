@@ -207,8 +207,10 @@ export interface EditorState {
     pathCopyNotice: { path: string } | null;
     /** Language of the editor's own text, which the user sets for every window of the app. */
     language: LanguageSetting;
-    /** Style of new arrows, which the user sets from a line. */
+    /** Style of new arrows, which the user sets from a line with end markers. */
     lineStyle: LineStyle;
+    /** Style of new plain lines, which the user sets from a line without end markers. */
+    plainLineStyle: LineStyle;
     /** Line style that the user copied to paste onto other lines. It lasts until the window closes. */
     copiedLineStyle: LineStyle | null;
     /** Two boxes, selected together and both with memos, that wait for the user to pick the memo that stays. */
@@ -1536,11 +1538,10 @@ export function insertLine(center: Point): string {
     return line.id;
 }
 
-/** A new line in the default style. An arrow takes the whole style, and a plain line only its marker size. */
+/** A new line in the default style of its kind: the arrow style for an arrow, the plain line style for a line. */
 export function createNewLine(start: LineEnd, end: LineEnd, kind: 'arrow' | 'line'): DiagramLine {
-    const { lineStyle } = getState();
-    const line = createLine(start, end, 'none');
-    return kind === 'arrow' ? { ...line, ...lineStyle } : { ...line, markerSize: lineStyle.markerSize };
+    const { lineStyle, plainLineStyle } = getState();
+    return { ...createLine(start, end, 'none'), ...(kind === 'arrow' ? lineStyle : plainLineStyle) };
 }
 
 /** Whether a line has a marker at either end, which makes it an arrow rather than a plain line. */
@@ -1602,13 +1603,14 @@ export function setLanguagePreference(language: LanguageSetting): void {
     applyPreferences({ language });
 }
 
-/** Makes the style of a line the style of new arrows. A line without end markers is no arrow and is ignored. */
+/**
+ * Makes the style of a line the default style of its kind. A line with end markers sets the style of new arrows, and a
+ * line without them the style of new plain lines.
+ */
 export function setDefaultLineStyle(style: LineStyle): void {
-    if (!isArrow(style))
-        return;
-
     const { startMarker, endMarker, markerSize, dashed, color } = style;
-    applyPreferences({ lineStyle: { startMarker, endMarker, markerSize, dashed, color } });
+    const kept = { startMarker, endMarker, markerSize, dashed, color };
+    applyPreferences(isArrow(style) ? { lineStyle: kept } : { plainLineStyle: kept });
 }
 
 /** Shows or hides the canvas grid. Shapes keep snapping to it. */

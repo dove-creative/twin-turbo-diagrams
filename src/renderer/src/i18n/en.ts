@@ -427,11 +427,11 @@ export const en: Messages = {
         cellsHint: 'Click a cell of the selected box to select it, and Shift+click to select several. Drag the lines '
             + 'between cells to resize them. Select a whole row or column and press ‘Detach Cells’ to make those cells '
             + 'a new box in the same place.',
-        defaultStyleHint: 'New arrows take these end markers, marker size, dash and color. Lines drawn with the Line '
-            + 'tool take only the size.',
+        defaultStyleHint: 'New arrows take these end markers, marker size, dash and color.',
+        defaultPlainStyleHint: 'Lines drawn with the Line tool take this marker size, dash and color.',
         defaultStyleMixed: 'Select lines that share one style to make it the default style.',
-        defaultStyleNoMarker: 'Only a line with end markers can set the default style.',
-        defaultStyleCurrent: 'This is the default style. New arrows take this style.',
+        defaultStyleCurrent: 'This is the default arrow style. New arrows take this style.',
+        defaultPlainStyleCurrent: 'This is the default line style. Lines drawn with the Line tool take this style.',
         setDefaultStyle: 'Set as Default Style',
         styleStart: (marker) => `Start ${marker}`,
         styleEnd: (marker) => `End ${marker}`,
@@ -621,7 +621,8 @@ export const en: Messages = {
                 + 'the original box.',
             'Drag one of the dots that appear when the mouse is over a box to connect an arrow.',
             'Select a line and press ‘Set as Default Style’ in the Properties panel, and new arrows take its end '
-                + 'markers, marker size, dash and color.',
+                + 'markers, marker size, dash and color. Select a line without end markers instead, and lines drawn '
+                + 'with the Line tool take its marker size, dash and color.',
             'Choose the color of a line under ‘Line color’ in the Style section of the Properties panel. Its end '
                 + 'markers take the same color.',
             'Choose a marker size from the list, or click the number, type a whole number from 10 to 500 and press '

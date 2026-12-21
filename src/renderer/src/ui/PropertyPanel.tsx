@@ -391,22 +391,23 @@ function CellSection({ node, range }: { node: DiagramNode; range: CellRange | nu
 }
 
 /**
- * Makes the style of the selected lines the style of new arrows, as draw.io's 'Set as Default Style' does. Only lines
- * that share one style with an end marker can give it.
+ * Makes the style of the selected lines the default style of their kind, as draw.io's 'Set as Default Style' does. A
+ * style with an end marker goes to new arrows, and one without to new plain lines. Only lines that share one style can
+ * give it.
  */
 function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
     const messages = useMessages();
-    const lineStyle = useEditorStore((state) => state.lineStyle);
     const style = getCommonLineStyle(lines);
-    const isDefault = style !== null && hasLineStyle(style, lineStyle);
-    let hint = messages.propertyPanel.defaultStyleHint;
+    const isArrowStyle = style !== null && isArrow(style);
+    const defaultStyle = useEditorStore((state) => isArrowStyle ? state.lineStyle : state.plainLineStyle);
+    const isDefault = style !== null && hasLineStyle(style, defaultStyle);
+    const { propertyPanel } = messages;
+    let hint = isArrowStyle ? propertyPanel.defaultStyleHint : propertyPanel.defaultPlainStyleHint;
 
     if (style === null)
-        hint = messages.propertyPanel.defaultStyleMixed;
-    else if (!isArrow(style))
-        hint = messages.propertyPanel.defaultStyleNoMarker;
+        hint = propertyPanel.defaultStyleMixed;
     else if (isDefault)
-        hint = messages.propertyPanel.defaultStyleCurrent;
+        hint = isArrowStyle ? propertyPanel.defaultStyleCurrent : propertyPanel.defaultPlainStyleCurrent;
 
     return (
         <>
@@ -414,7 +415,7 @@ function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
                 <button
                     type="button"
                     className="button"
-                    disabled={style === null || !isArrow(style) || isDefault}
+                    disabled={style === null || isDefault}
                     onClick={() => style !== null && setDefaultLineStyle(style)}
                 >
                     {messages.propertyPanel.setDefaultStyle}
