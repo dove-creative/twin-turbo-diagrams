@@ -29,7 +29,9 @@ The file extension is `.ttd` and the encoding is UTF-8. For example, `class.ttd`
 | --- | --- | --- |
 | `about` | String | An English sentence that tells people and agents who open the file what it is, with the address of the repository that describes the editor and the format. The editor ignores this field when reading, and on every save writes it again as the same sentence as in the example in section 8. A file without this field reads the same. |
 | `format` | String | Always `"twin-turbo-diagrams"`. |
-| `version` | Number | The version of the file format. Currently `6`. |
+| `version` | Number | The version of the file format. Currently `7`. |
+| `summary` | String | The summary of the memo attached to the whole file: a few words on what the file shows. It is written and recorded the same way as the `summary` of a box in section 3. Omitted when empty. |
+| `detail` | String | The detail of the memo attached to the whole file, which explains the file at length. It is written and recorded the same way as `summary`. Omitted when empty. |
 | `pages` | Array of pages | The pages of the document, in the order of the editor's tabs. There is at least one page. |
 
 Each page is a separate canvas. The editor shows one page at a time and switches pages with the tabs at the bottom of the window.
@@ -251,6 +253,7 @@ The Rack and TTC conventions give meaning through the shapes of a drawing. The t
 | A bold name, an underlined name | `bold: true` and `underline: true` on a name row. For a box with one cell, they are in the fields of the box. A style applied to only part of a name is in `runs`. |
 | A horizontal line dividing sections | A line without `from` and `to` whose `points` are horizontal |
 | A memo attached to a box | `summary` for the short summary, `detail` for the longer explanation |
+| The memo of the whole file | `summary` and `detail` at the top level of the file. They apply to every page. |
 
 The editor snaps the position and size of boxes to a 10-pixel grid, so the gap between boxes placed against each other is exactly 0. Boxes with a gap other than 0 are not considered to be placed against each other.
 
@@ -267,7 +270,9 @@ Once a file has been saved, the editor saves it automatically one second after t
 
 ## 7. Earlier Versions
 
-Files of version 5 and earlier have `memo`, which holds a single memo, instead of `summary` and `detail`. When the editor opens such a file, it reads `memo` as the summary.
+Files of version 6 and earlier have no `summary` or `detail` at the top level, which hold the memo of the whole file. The editor reads the memo of such a file as empty. Earlier editors, which read files up to version 6, do not open version 7 files.
+
+Files of version 5 and earlier have `memo`, which holds a single memo, instead of the `summary` and `detail` of a box. When the editor opens such a file, it reads `memo` as the summary.
 
 Files of version 4 and earlier have no `fromCell` or `toCell`. When the editor opens such a file, it chooses a cell for each line end from the end coordinates in `points`, as described in section 4. In earlier versions, the connection point on a left or right side was at the middle of the first row, so an end fixed to a left or right side stays where it is. The connection point on the top or bottom side was at the horizontal middle of the box, so an end fixed to the top or bottom side attaches to the cell that takes up the horizontal middle of the box, and moves to the middle of that cell if its row has several columns.
 
@@ -279,7 +284,7 @@ Version 2 files have no cells, and record a titled box as a box whose `type` is 
 - If the vertical divider of the body area, `dividerX`, lies inside the box, the body row is split into two cells at that position, and the title row becomes a cell merged across both columns. Each contained box goes into the body cell on the side where its center lies.
 - If `height` is 30 or less, the box is read as a box with one cell.
 
-Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 6 when it is saved.
+Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 7 when it is saved.
 
 ## 8. Example
 
@@ -289,7 +294,8 @@ The file below is a diagram with one page. The body of the Player titled box is 
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 6,
+  "version": 7,
+  "summary": "플레이어의 체력과 능력치의 관계를 보여 준다.",
   "pages": [
     {
       "id": "4f1c2a9b7e",

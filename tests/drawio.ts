@@ -21,7 +21,7 @@ import { exportDrawio } from '../src/renderer/src/model/drawio/exportDrawio';
 import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
 import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio/xml';
 import { parseDocument, serializeDocument } from '../src/renderer/src/model/fileFormat';
-import { createDocument, createPage } from '../src/renderer/src/model/pages';
+import { createDocument, createPage, EMPTY_MEMO } from '../src/renderer/src/model/pages';
 import { CONTAINER_MARGIN, growContainers } from '../src/renderer/src/model/containment';
 import { containsRect, getCenter, inflateRect } from '../src/renderer/src/model/geometry';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
@@ -46,12 +46,12 @@ import type {
 import {
     addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
     deleteSelection, fitTextSize, hasUndoneOriginAlignment, insertPaletteItem, setDefaultLineStyle, toggleGrid,
-    duplicatePage, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
+    duplicatePage, getDocument, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
     movePage, openHelp, openNodeLink, pastePage, redo, renamePage, selectCells, setMemoHeight, setPropertyPanelWidth,
     setFontSize, setLineSpacing, setBottomPanelHeight, setFileExplorerWidth, setNodeFill, getViewportCenter,
     receivePreferences, setSelection, setTextAlign, setTextColor, setVerticalAlign, setViewport, stepFontSize,
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
-    updateGesture, useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
+    useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
     pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells, openBoxSearch,
     closeBoxSearch, setBoxSearchQuery, startEditing, stepBoxSearch, setLanguagePreference, type Selection,
 } from '../src/renderer/src/store/editorStore';
@@ -101,7 +101,7 @@ function getChangeTexts(changes: Map<DrawioChange, number>): string[] {
 
 /** A document of one page with a fixed id, so that its saved text stays the same. */
 function toDocument(diagram: Diagram): DiagramDocument {
-    return { pages: [{ id: 'page', name: '페이지 1', diagram }] };
+    return { ...EMPTY_MEMO, pages: [{ id: 'page', name: '페이지 1', diagram }] };
 }
 
 function parseDiagram(text: string): Diagram {
@@ -364,7 +364,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 6') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 7') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -833,7 +833,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 6') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 7') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -1592,7 +1592,7 @@ tests.set('The box search goes through the matching boxes of every page', async 
     check(find('3387D') === '3387d92449' && find('d924') === '', 'start of an id');
     check(find('  ') === '', 'empty query');
 
-    loadDocument({ pages }, null);
+    loadDocument({ ...EMPTY_MEMO, pages }, null);
     useEditorStore.setState({ canvasSize: { width: 800, height: 600 } });
     const shown = () => {
         const { pageId, selection, boxSearch } = get();
@@ -2977,6 +2977,7 @@ tests.set('Opening aligns the origin in one step, and undoing it shows a notice 
         paper: { width: 900, height: 600, scale: 1, visible: true },
     };
     const content = serializeDocument({
+        ...EMPTY_MEMO,
         pages: [
             { id: 'far', name: '먼 페이지', diagram: far },
             { id: 'paper', name: '용지', diagram: paper },
@@ -3057,7 +3058,7 @@ tests.set('A changed file that holds what the editor shows counts as saved, with
         check(isDirty(get()) && get().past.length === 1, 'origin aligned and not saved yet');
 
         // Another window that opened the same file saves the same alignment, laid out differently.
-        const same = JSON.stringify(JSON.parse(serializeDocument({ pages: getPages(get()) })));
+        const same = JSON.stringify(JSON.parse(serializeDocument(getDocument(get()))));
         listener!({ path, content: same });
         check(!isDirty(get()) && get().fileNotice === null && accepted.at(-1) === same, 'taken as saved');
         check(get().diagram === aligned && get().past.length === 1, 'no reload');
@@ -3165,17 +3166,12 @@ tests.set('A memo is edited in its live preview, opens links, ticks tasks, and u
     } as Partial<Window['desktopApi']> as Window['desktopApi'];
     loadDocument(toDocument({ nodes: [{ ...box('a', 0, 0), detail: memo }, box('target', 400, 0)], lines: [] }), null);
     const get = useEditorStore.getState;
-    const MemoProbe = () => {
-        const node = useEditorStore((state) => state.diagram.nodes[0]);
-        const editLive = (patch: Partial<DiagramNode>) => updateGesture(updateNode(get().diagram, node.id, patch));
-        return createElement(MemoField, { node, part: 'detail', editLive });
-    };
     const container = document.createElement('div');
     container.style.width = '320px';
     document.body.append(container);
     const root = createRoot(container);
     const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
-    root.render(createElement(MemoProbe));
+    root.render(createElement(MemoField, { nodeId: 'a', part: 'detail' }));
     await settle();
 
     try {
@@ -3222,6 +3218,102 @@ tests.set('A memo is edited in its live preview, opens links, ticks tasks, and u
         commitDiagram(updateNode(get().diagram, 'a', { detail: '' }));
         await settle();
         check(container.querySelector('.cm-placeholder') !== null, 'an empty memo shows the placeholder');
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('With nothing selected, the property panel edits the memo of the whole file', async () => {
+    const saved: string[] = [];
+    window.desktopApi = {
+        saveFile: async ({ content }) => {
+            saved.push(content);
+            return { status: 'saved', path: 'C:/work/plan.ttd' };
+        },
+        acceptFileChange: () => undefined,
+        closeFile: () => undefined,
+    } as Partial<DesktopApi> as Window['desktopApi'];
+    useEditorStore.setState({ isBottomPanelOpen: false });
+    const source = { ...toDocument({ nodes: [box('a', 0, 0)], lines: [] }), summary: '처음 개요' };
+    loadDocument(source, 'C:/work/plan.ttd');
+    const get = useEditorStore.getState;
+    const container = document.createElement('div');
+    container.style.cssText = 'display: flex; width: 1200px; height: 800px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(PropertyPanel));
+    await settle();
+
+    const getView = (part: 'summary' | 'detail') => EditorView.findFromDOM(
+        container.querySelector(part === 'summary' ? '.memo-summary .cm-editor' : '.memo-frame .cm-editor')!,
+    )!;
+    const shownText = (part: 'summary' | 'detail') => getView(part).state.doc.toString();
+    /** Types into a part with the focus, which is one step once the focus leaves. */
+    const type = (part: 'summary' | 'detail', text: string) => {
+        const view = getView(part);
+        view.contentDOM.dispatchEvent(new FocusEvent('focus'));
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, userEvent: 'input' });
+        view.contentDOM.dispatchEvent(new FocusEvent('blur'));
+    };
+
+    try {
+        check(container.querySelector('.file-identity-name')?.textContent === 'plan', 'name of the file');
+        check(shownText('summary') === '처음 개요' && shownText('detail') === '', 'memo of the file');
+        const placeholder = container.querySelector('.memo-frame .cm-placeholder')?.textContent;
+        check(placeholder?.startsWith('이 파일을') === true, 'placeholder ' + placeholder);
+        check(!isDirty(get()), 'nothing changed yet');
+
+        type('summary', '고친 개요');
+        check(get().documentMemo.summary === '고친 개요' && get().past.length === 1 && isDirty(get()), 'one step');
+        type('summary', '고친 개요');
+        check(get().past.length === 1, 'the same text is no step');
+        type('detail', '- [ ] 할 일');
+        (container.querySelector('.cm-md-checkbox') as HTMLInputElement).click();
+        check(get().documentMemo.detail === '- [x] 할 일' && get().past.length === 3, 'ticked without the focus');
+
+        undo();
+        undo();
+        undo();
+        await settle();
+        check(shownText('summary') === '처음 개요' && shownText('detail') === '' && !isDirty(get()), 'undone');
+        redo();
+        await settle();
+        check(shownText('summary') === '고친 개요' && isDirty(get()), 'redone');
+
+        // Every page shares the memo, and steps on the pages leave it as it is.
+        addPage();
+        await settle();
+        check(shownText('summary') === '고친 개요', 'on another page');
+        undo();
+        check(get().documentMemo.summary === '고친 개요' && get().pages.length === 1, 'undo of the page alone');
+        check(await saveDocument() && !isDirty(get()), 'saved');
+        check(parseDocument(saved[0]).summary === '고친 개요', 'in the file');
+
+        // Another program changes the memo of the open file.
+        check(reloadFromDisk(serializeDocument({ ...getDocument(get()), detail: '에이전트의 상세' })), 'reloaded');
+        await settle();
+        check(shownText('detail') === '에이전트의 상세' && !isDirty(get()), 'shown after the reload');
+        undo();
+        await settle();
+        check(shownText('detail') === '' && isDirty(get()), 'undo of the reload');
+
+        setSelection({ nodeIds: ['a'], lineIds: [] });
+        await settle();
+        check(shownText('summary') === '', 'memo of the box');
+        type('summary', '상자의 개요');
+        check(get().diagram.nodes[0].summary === '상자의 개요', 'typed into the box');
+        check(get().documentMemo.summary === '고친 개요', 'memo of the file kept');
+        setSelection({ nodeIds: [], lineIds: [] });
+        await settle();
+        check(shownText('summary') === '고친 개요', 'back to the memo of the file');
+
+        // The next document starts with fields of its own.
+        const view = getView('summary');
+        loadDocument(createDocument(), null);
+        await settle();
+        check(getView('summary') !== view && shownText('summary') === '' && !isDirty(get()), 'new document');
     } finally {
         root.unmount();
         container.remove();
@@ -3512,7 +3604,7 @@ tests.set('The property panel and the memo box resize by dragging their edges an
         });
         check(labels.join().includes('개요,상세'), 'summary above the detail ' + labels.join());
         const summary = container.querySelector('.memo-summary')!;
-        check(summary.querySelector('[aria-labelledby="node-summary-label"]') !== null, 'summary named by its label');
+        check(summary.querySelector('[aria-labelledby="memo-summary-label"]') !== null, 'summary named by its label');
         const memo = container.querySelector('.memo-frame .memo-editor') as HTMLElement;
         check(summary.getBoundingClientRect().bottom < memo.getBoundingClientRect().top, 'detail under the summary');
         const summaryHeight = summary.getBoundingClientRect().height;
@@ -3662,8 +3754,13 @@ tests.set('The bottom panel spans the canvas with the file explorer beside the m
     useEditorStore.setState({ isShapePanelOpen: false, isPropertyPanelOpen: true, isBottomPanelOpen: false });
     setBottomPanelHeight(BOTTOM_PANEL_HEIGHT.default, true);
     setFileExplorerWidth(FILE_EXPLORER_WIDTH.default, true);
+    const memoBox = { ...box('a', 0, 0), summary: '첫 줄', detail: '자세한 줄' };
     loadDocument(
-        toDocument({ nodes: [{ ...box('a', 0, 0), summary: '첫 줄', detail: '자세한 줄' }], lines: [] }),
+        {
+            ...toDocument({ nodes: [memoBox, box('b', 400, 0)], lines: [] }),
+            summary: '파일의 개요',
+            detail: '파일의 상세',
+        },
         'C:\\work\\proj\\diagrams\\check.ttd',
     );
     setSelection({ nodeIds: ['a'], lineIds: [] });
@@ -3895,9 +3992,17 @@ tests.set('The bottom panel spans the canvas with the file explorer beside the m
         check(viewportText() === fitted && fitted !== JSON.stringify(away), 'fitted by Z ' + fitted);
         await settle();
 
+        // With nothing selected, the memo of the whole file takes the place of the memo of a box.
         setSelection({ nodeIds: [], lineIds: [] });
         await settle();
-        check(panel.querySelector('.empty-state') !== null && panel.querySelector('.memo-editor') === null, 'no box');
+        const fileMemo = [...panel.querySelectorAll('.cm-content')].map((content) => content.textContent);
+        check(fileMemo.join('|') === '파일의 개요|파일의 상세', 'memo of the file ' + fileMemo.join('|'));
+        check(heading() === '메모check파일 보기', 'named after the file ' + heading());
+        check(propertyPanel()!.querySelector('.file-identity-name')?.textContent === 'check', 'file in the panel');
+        check(propertyPanel()!.querySelector('.memo-editor') === null, 'no memo of the file beside it');
+        setSelection({ nodeIds: ['a', 'b'], lineIds: [] });
+        await settle();
+        check(panel.querySelector('.empty-state') !== null && panel.querySelector('.memo-editor') === null, 'two boxes');
         setSelection({ nodeIds: ['a'], lineIds: [] });
         await settle();
         (panel.querySelector('[aria-label="아래 패널 닫기 (\')"]') as HTMLButtonElement).click();
@@ -3990,6 +4095,8 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
 tests.set('Pages save in order with their names and paper, and older files open as one page', async () => {
     const paper = { width: 500, height: 300, scale: 1, visible: true };
     const document: DiagramDocument = {
+        summary: '파일의 개요',
+        detail: '첫 줄\n둘째 줄',
         pages: [
             { id: 'p1', name: '클래스', diagram: parseDiagram(classSample) },
             { id: 'p2', name: 'TTC & "구성"', diagram: { ...parseDiagram(ttcSample), paper } },
@@ -3998,23 +4105,29 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 6 && file.pages.length === 3 && !('nodes' in file), 'version 6 with pages');
+    check(file.version === 7 && file.pages.length === 3 && !('nodes' in file), 'version 7 with pages');
+    check(Object.keys(file).join() === 'about,format,version,summary,detail,pages', 'memo ahead of the pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
     check(read.pages.every((page, i) => serializeDiagram(page.diagram) === serializeDiagram(document.pages[i].diagram)),
         'page content');
     check(read.pages[1].diagram.paper?.width === 500 && !read.pages[0].diagram.paper, 'paper of each page');
+    check(read.summary === document.summary && read.detail === document.detail, 'memo of the file');
     check(serializeDocument(read) === text, 'round trip');
+    const bare = JSON.parse(serializeDocument({ ...document, ...EMPTY_MEMO }));
+    check(!('summary' in bare) && !('detail' in bare), 'empty memo left out');
 
     const old = parseDocument(JSON.stringify({
         format: 'twin-turbo-diagrams', version: 3, page: { width: 100, height: 200, scale: 1 }, nodes: [], lines: [],
     }));
     check(old.pages.length === 1 && old.pages[0].name === '페이지 1', 'one page from version 3');
     check(old.pages[0].diagram.paper?.height === 200, 'paper from version 3');
-    const oneMemo = parseDocument(JSON.stringify({
+    const older = parseDocument(JSON.stringify({
         format: 'twin-turbo-diagrams', version: 5,
         pages: [{ id: 'p', name: 'P', nodes: [{ id: 'm', type: 'box', memo: '예전 메모' }], lines: [] }],
-    })).pages[0].diagram.nodes[0];
+    }));
+    check(older.summary === '' && older.detail === '', 'no memo of the file before version 7');
+    const [oneMemo] = older.pages[0].diagram.nodes;
     check(oneMemo.summary === '예전 메모' && oneMemo.detail === '', 'memo of version 5 as the summary');
 
     const repaired = parseDocument(text.replace('"id": "p2"', '"id": "p1"').replace('"name": "빈 페이지"', '"name": " "'));
@@ -4091,7 +4204,7 @@ tests.set('Page commands are undoable, undo goes to the page of the change, and 
     check(isDirty(get()), 'rename is a change');
     undo();
     check(!isDirty(get()), 'back to the saved pages');
-    markSaved(getPages(get()), 'C:/work/pages.ttd');
+    markSaved(getDocument(get()), 'C:/work/pages.ttd');
 });
 
 tests.set('Imports fill an empty page, add a page, or paste into the middle of the view', async () => {
@@ -4194,7 +4307,7 @@ tests.set('A link to a box on another page shows that page', async () => {
     const target = createNode('box', { x: 2000, y: 2000 }, null);
     const source = { ...createNode('box', { x: 0, y: 0 }, null), link: `#${target.id}` };
     const pages = [createPage('A', { nodes: [source], lines: [] }), createPage('B', { nodes: [target], lines: [] })];
-    loadDocument({ pages }, null);
+    loadDocument({ ...EMPTY_MEMO, pages }, null);
     await openNodeLink(source.id);
     const state = useEditorStore.getState();
     check(state.pageId === pages[1].id && state.selection.nodeIds.join() === target.id, 'other page');
@@ -4210,7 +4323,7 @@ tests.set('Images of several pages ask for the pages, skip empty ones, and draw.
         createPage('빈 페이지'),
         createPage('세부/구성', parseDiagram(classSample)),
     ];
-    loadDocument({ pages }, 'C:/work/plan.ttd');
+    loadDocument({ ...EMPTY_MEMO, pages }, 'C:/work/plan.ttd');
     const get = useEditorStore.getState;
     await exportDocument();
     check(get().exportTarget?.format === 'png' && !requests.length, 'asks for the pages');

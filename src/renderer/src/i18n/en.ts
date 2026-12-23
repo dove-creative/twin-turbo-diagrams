@@ -355,6 +355,8 @@ export const en: Messages = {
         summaryPlaceholder: 'What this box is, in a few words.',
         detail: 'Detail',
         detailPlaceholder: 'Explains this box at length. Markdown works here.',
+        fileSummaryPlaceholder: 'What this file shows, in a few words.',
+        fileDetailPlaceholder: 'Explains this file at length. Markdown works here.',
         detailHeight: 'Detail height',
         task: 'Task',
         doneTask: 'Done task',
@@ -393,6 +395,7 @@ export const en: Messages = {
         width: 'Properties panel width',
         title: 'Properties',
         close: 'Close Properties panel (])',
+        file: 'File',
         noSelection: 'Select a box to edit its memo and link.',
         noSelectionHint: 'Memos and links are saved in the file, where agents read them to understand the diagram.',
         nodeIdTitle: 'The id that names this box in the saved file',
@@ -647,6 +650,8 @@ export const en: Messages = {
             '`Ctrl`-click a box to open its link.',
             'A memo has a summary, a few words on what the box is, and a detail that explains it at length. The '
                 + 'summary shows when the mouse is over the box.',
+            'With nothing selected, the Properties panel shows the summary and detail of the whole file. A file has '
+                + 'one such memo, which all of its pages share.',
             'A memo shows its Markdown formatting as you write, and marks such as ## or ** show only where the cursor '
                 + 'is. Clicking a checkbox switches [ ] and [x] in the text. A formatted link opens with a click, and '
                 + 'a link whose marks show opens with `Ctrl`-click.',
@@ -654,11 +659,11 @@ export const en: Messages = {
                 + 'change its width. Double-click to return to the default size.',
             'The Bottom panel button in the top bar opens a panel at the bottom of the canvas. The file explorer on '
                 + 'the left shows the folder of the open file, and double-clicking a diagram file opens it in the '
-                + 'editor. On the right, you read and edit the memo of the selected box in a larger view, with the '
-                + 'summary on the left and the detail on the right. Clicking another text file in the explorer shows '
-                + 'its content read-only in place of the memo, and the ‘Show Memo’ and ‘Show File’ buttons switch '
-                + 'between the two. Drag the line between the explorer and the memo to change the width of the '
-                + 'explorer.',
+                + 'editor. On the right, you read and edit the memo of the selected box, or of the file with nothing '
+                + 'selected, in a larger view, with the summary on the left and the detail on the right. Clicking '
+                + 'another text file in the explorer shows its content read-only in place of the memo, and the ‘Show '
+                + 'Memo’ and ‘Show File’ buttons switch between the two. Drag the line between the explorer and the '
+                + 'memo to change the width of the explorer.',
             '`[` `]` `\'` show or hide the Shapes panel, the Properties panel and the Bottom panel.',
             'Hold `Shift` while drawing a line to keep it horizontal or vertical.',
             'Zoom with the wheel, and pan by dragging with `Space` or the wheel button held.',

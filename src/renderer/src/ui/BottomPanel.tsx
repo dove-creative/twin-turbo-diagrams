@@ -1,29 +1,28 @@
 import { useMessages } from '../i18n/useMessages';
 import { useEffect, useState, type CSSProperties } from 'react';
-import { updateNode } from '../model/diagram';
 import { describeNode } from '../model/selectionReference';
-import type { DiagramNode } from '../model/types';
 import {
     BOTTOM_PANEL_HEIGHT_SHARE,
     getBottomPanelRect,
     setBottomPanelHeight,
     toggleBottomPanel,
-    updateGesture,
     useEditorStore,
 } from '../store/editorStore';
+import { getDocumentName } from '../store/fileActions';
 import { BOTTOM_PANEL_HEIGHT } from '../store/preferences';
 import { FileExplorer } from './FileExplorer';
 import { IconButton } from './IconButton';
 import { CloseIcon } from './icons';
-import { MemoField } from './MemoField';
+import { MemoFields } from './MemoField';
 import { ResizeHandle } from './ResizeHandle';
 import { getFileName, TextFileView } from './TextFileView';
 
 // Panel across the bottom of the canvas. The file explorer at its left lists the folder of the open file, and the memo
-// of the selected box takes the rest, its summary and its detail side by side in wide boxes. A text file picked in
-// the explorer shows there in place of the memo until the user chooses other shapes on the canvas, and a button
-// switches between the memo and the file. Its top edge sets its height, and the line between the explorer and the
-// memo the explorer's width. While it is open, the property panel leaves the memo out.
+// of the selected box, or of the whole file while nothing is selected, takes the rest, its summary and its detail side
+// by side in wide boxes. A text file picked in the explorer shows there in place of the memo until the user chooses
+// other shapes on the canvas, and a button switches between the memo and the file. Its top edge sets its height, and
+// the line between the explorer and the memo the explorer's width. While it is open, the property panel leaves the memo
+// out.
 
 /**
  * Style that moves a control at the bottom of the canvas up to stay above the bottom panel, or `undefined` while the
@@ -43,6 +42,7 @@ export function BottomPanel() {
     const selection = useEditorStore((state) => state.selection);
     const canvasSize = useEditorStore((state) => state.canvasSize);
     const bottomPanelHeight = useEditorStore((state) => state.bottomPanelHeight);
+    const documentName = useEditorStore((state) => getDocumentName(state.filePath ?? state.suggestedPath));
     // Text file last picked in the file explorer, which shows in place of the memo while `isFileShown`.
     const [pickedFilePath, setPickedFilePath] = useState<string | null>(null);
     const [isFileShown, setIsFileShown] = useState(false);
@@ -52,6 +52,7 @@ export function BottomPanel() {
     const node = selection.nodeIds.length === 1 && selection.lineIds.length === 0
         ? diagram.nodes.find((candidate) => candidate.id === selection.nodeIds[0])
         : undefined;
+    const isNothingSelected = selection.nodeIds.length === 0 && selection.lineIds.length === 0;
 
     const getHeight = (): number => {
         return getBottomPanelRect({ ...useEditorStore.getState(), isBottomPanelOpen: true })!.height;
@@ -70,22 +71,17 @@ export function BottomPanel() {
 
     if (shownFilePath !== null) {
         content = <TextFileView key={shownFilePath} path={shownFilePath} label={getFileName(shownFilePath)} />;
-    } else if (node === undefined) {
-        content = (
-            <div className="empty-state">
-                <p>{messages.bottomPanel.noSelection}</p>
-            </div>
-        );
-    } else {
-        const nodeId = node.id;
-        const editLive = (patch: Partial<DiagramNode>): void => {
-            updateGesture(updateNode(useEditorStore.getState().diagram, nodeId, patch));
-        };
+    } else if (node !== undefined || isNothingSelected) {
         // The summary stands at the left of the detail, each named by its placeholder rather than a label.
         content = (
             <div className="memo-parts">
-                <MemoField key={`${nodeId}-summary`} node={node} part="summary" editLive={editLive} fillsPanel />
-                <MemoField key={`${nodeId}-detail`} node={node} part="detail" editLive={editLive} fillsPanel />
+                <MemoFields nodeId={node?.id ?? null} fillsPanel />
+            </div>
+        );
+    } else {
+        content = (
+            <div className="empty-state">
+                <p>{messages.bottomPanel.noSelection}</p>
             </div>
         );
     }
@@ -113,7 +109,11 @@ export function BottomPanel() {
                     {shownFilePath === null ? (
                         <>
                             <h2>{messages.bottomPanel.memo}</h2>
-                            {node !== undefined && <span className="memo-section-target">{describeNode(node)}</span>}
+                            {(node !== undefined || isNothingSelected) && (
+                                <span className="memo-section-target">
+                                    {node === undefined ? documentName : describeNode(node)}
+                                </span>
+                            )}
                         </>
                     ) : (
                         <>

@@ -48,7 +48,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 6;
+export const FILE_VERSION = 7;
 
 /** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
 export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
@@ -149,6 +149,9 @@ interface DocumentFile {
     about: typeof FILE_ABOUT;
     format: typeof FILE_FORMAT;
     version: number;
+    /** Memo of the whole file, ahead of the pages so that readers meet it first. */
+    summary?: string;
+    detail?: string;
     pages: FilePage[];
 }
 
@@ -157,6 +160,8 @@ export function serializeDocument(document: DiagramDocument): string {
         about: FILE_ABOUT,
         format: FILE_FORMAT,
         version: FILE_VERSION,
+        ...(document.summary === '' ? {} : { summary: document.summary }),
+        ...(document.detail === '' ? {} : { detail: document.detail }),
         pages: document.pages.map(({ id, name, diagram }) => ({ id, name, ...toFilePage(diagram) })),
     };
 
@@ -348,6 +353,9 @@ export function parseDocument(text: string): DiagramDocument {
     const ids = new Set<string>();
 
     return {
+        // Before version 7, a file had no memo of its own.
+        summary: readText(file.summary),
+        detail: readText(file.detail),
         pages: file.pages.map((value: unknown, index) => {
             if (!isRecord(value))
                 throw new Error(getMessages().fileFormat.invalidPage);

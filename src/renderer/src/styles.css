@@ -900,6 +900,20 @@ kbd {
   user-select: text;
 }
 
+.file-identity-name {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: right;
+  user-select: text;
+}
+
+.file-properties-hint {
+  margin-top: 16px;
+  font-size: 12px;
+}
+
 .hint {
   margin: 6px 0 0;
   color: var(--muted);

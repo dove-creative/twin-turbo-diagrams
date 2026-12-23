@@ -41,7 +41,7 @@ The sample shows the notations of the [TTC convention](https://github.com/dove-c
 | Values listed in the body | The body of `ItemStatus` lists `Available`, `On Loan`, `Reserved` and `Lost` directly. |
 
 - Click `Checkout` or `Status` with `Ctrl` held to follow the internal link to the Unit that refines it.
-- Select a Unit or Component to read its memo in the Properties panel. For example, the memo of `Check Member` says that it uses `Max Loans` of `LoanPolicy`.
+- Select a Unit or Component to read its memo in the Properties panel. For example, the memo of `Check Member` says that it uses `Max Loans` of `LoanPolicy`. With nothing selected, the panel shows the memo of the whole file.
 - The colors of the title rows only make the sections easier to tell apart, and carry no meaning in the convention. The dashed `IRenewable` row takes the color of Library Core, the section it comes from.
 
 ## Reading in the Console

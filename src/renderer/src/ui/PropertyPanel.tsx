@@ -73,9 +73,10 @@ import {
     updateLineProperties,
     useEditorStore,
 } from '../store/editorStore';
+import { getDocumentName } from '../store/fileActions';
 import { clampSize, PROPERTY_PANEL_WIDTH } from '../store/preferences';
 import { IconButton } from './IconButton';
-import { MemoField } from './MemoField';
+import { MemoFields } from './MemoField';
 import { ResizeHandle } from './ResizeHandle';
 import {
     AlignBottomIcon,
@@ -112,7 +113,7 @@ export function PropertyPanel() {
     else if (nodes.length > 0)
         content = <MultipleProperties nodes={nodes} lines={lines} />;
     else
-        content = <EmptyProperties />;
+        content = <FileProperties />;
 
     return (
         <aside ref={panelRef} className="side-panel property-panel" style={{ width }}>
@@ -142,13 +143,28 @@ export function PropertyPanel() {
     );
 }
 
-function EmptyProperties() {
+/** Shows the memo of the whole file while nothing is selected. */
+function FileProperties() {
     const messages = useMessages();
+    const filePath = useEditorStore((state) => state.filePath);
+    const suggestedPath = useEditorStore((state) => state.suggestedPath);
+    // The bottom panel over the canvas shows the memo instead.
+    const isBottomPanelOpen = useEditorStore((state) => state.isBottomPanelOpen);
+
     return (
-        <div className="empty-state">
-            <p>{messages.propertyPanel.noSelection}</p>
-            <p>{messages.propertyPanel.noSelectionHint}</p>
-        </div>
+        <>
+            <div className="node-identity">
+                <span className="node-type">{messages.propertyPanel.file}</span>
+                <span className="file-identity-name" title={filePath ?? undefined}>
+                    {getDocumentName(filePath ?? suggestedPath)}
+                </span>
+            </div>
+            {!isBottomPanelOpen && <MemoFields nodeId={null} />}
+            <div className="empty-state file-properties-hint">
+                <p>{messages.propertyPanel.noSelection}</p>
+                <p>{messages.propertyPanel.noSelectionHint}</p>
+            </div>
+        </>
     );
 }
 
@@ -181,13 +197,7 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
                     : messages.propertyPanel.inside(describeNode(parent))}
             </p>
 
-            {/* The summary stands above the detail. */}
-            {!isBottomPanelOpen && (
-                <>
-                    <MemoField key={`${node.id}-summary`} node={node} part="summary" editLive={editLive} />
-                    <MemoField key={`${node.id}-detail`} node={node} part="detail" editLive={editLive} />
-                </>
-            )}
+            {!isBottomPanelOpen && <MemoFields nodeId={node.id} />}
 
             <LinkSection node={node} nodes={nodes} editLive={editLive} />
 

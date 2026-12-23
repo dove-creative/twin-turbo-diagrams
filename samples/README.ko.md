@@ -41,7 +41,7 @@
 | 본문에 직접 나열한 값 | `ItemStatus` 본문에 `Available`, `On Loan`, `Reserved`, `Lost`를 직접 적는다. |
 
 - `Ctrl`을 누른 채 `Checkout`이나 `Status`를 클릭하면 내부 링크를 따라 구체화한 Unit으로 이동한다.
-- 각 Unit과 Component를 선택하면 속성 패널에서 메모를 읽을 수 있다. 예를 들어 `Check Member`의 메모는 `LoanPolicy`의 `Max Loans`를 사용한다고 설명한다.
+- 각 Unit과 Component를 선택하면 속성 패널에서 메모를 읽을 수 있다. 예를 들어 `Check Member`의 메모는 `LoanPolicy`의 `Max Loans`를 사용한다고 설명한다. 아무것도 선택하지 않으면 파일 전체의 메모가 보인다.
 - 제목 칸의 색은 구획을 구분하기 쉽게 칠한 것으로, 컨벤션의 의미는 없다. 점선 `IRenewable` 칸은 원래 구획인 Library Core의 색을 따른다.
 
 ## 콘솔에서 읽기

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { DrawioChange } from '../model/drawio/cells';
 import { importDrawio } from '../model/drawio/importDrawio';
 import { readPageModel } from '../model/drawio/xml';
-import { createPage, isEmptyDiagram } from '../model/pages';
+import { createPage, EMPTY_MEMO, isEmptyDiagram } from '../model/pages';
 import type { Diagram } from '../model/types';
 import {
     importPages,
@@ -111,7 +111,7 @@ export function ImportDialog({ request, onClose }: Props) {
             if (mode === 'open') {
                 const pages = chosenPreviews.map((preview) => createPage(preview.name, preview.diagram));
 
-                if (await importDrawioDocument({ pages }, source.path))
+                if (await importDrawioDocument({ ...EMPTY_MEMO, pages }, source.path))
                     onClose();
             } else {
                 if (willPaste)

@@ -1,7 +1,7 @@
 import { parseDocument, serializeDocument } from '../model/fileFormat';
 import type { OpenedFile } from '../../../shared/desktopApi';
 import {
-    getPages,
+    getDocument,
     isDirty,
     markSaved,
     reloadDocument,
@@ -36,7 +36,9 @@ export function startFileSync(): () => void {
     };
 
     const unsubscribe = useEditorStore.subscribe((state, previous) => {
-        const isEdited = state.diagram !== previous.diagram || state.pages !== previous.pages;
+        const isEdited = state.diagram !== previous.diagram
+            || state.pages !== previous.pages
+            || state.documentMemo !== previous.documentMemo;
 
         // A new edit tries again after a failed save.
         if (isEdited && state.fileNotice?.kind === 'save-failed') {
@@ -45,7 +47,7 @@ export function startFileSync(): () => void {
         }
 
         const isRelevant = isEdited
-            || state.savedPages !== previous.savedPages
+            || state.savedDocument !== previous.savedDocument
             || state.gestureBase !== previous.gestureBase
             || state.editingNodeId !== previous.editingNodeId
             || state.filePath !== previous.filePath
@@ -102,7 +104,7 @@ function handleFileChanged({ path, content }: OpenedFile): void {
     // A file that holds what the editor shows changes nothing, so the editor only takes it as saved. Another window
     // that made the same edit, such as aligning the origin of the same file, saves such a file.
     if (state.gestureBase === null && !isSaveInProgress() && holdsDocument(state, content)) {
-        markSaved(getPages(state), path);
+        markSaved(getDocument(state), path);
         window.desktopApi.acceptFileChange(content);
         return;
     }
@@ -119,10 +121,10 @@ function handleFileChanged({ path, content }: OpenedFile): void {
         reloadFromDisk(content);
 }
 
-/** Whether a file's text holds the pages that the editor shows, however the text is laid out. */
+/** Whether a file's text holds the document that the editor shows, however the text is laid out. */
 function holdsDocument(state: EditorState, content: string): boolean {
     try {
-        return serializeDocument(parseDocument(content)) === serializeDocument({ pages: getPages(state) });
+        return serializeDocument(parseDocument(content)) === serializeDocument(getDocument(state));
     } catch {
         return false;
     }

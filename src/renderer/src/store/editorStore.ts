@@ -63,7 +63,15 @@ import {
     type GridAxis,
 } from '../model/gridEditing';
 import { getNextFontSize, hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
-import { createDocument, createPage, getNewPageName, isEmptyDiagram } from '../model/pages';
+import {
+    createDocument,
+    createPage,
+    EMPTY_MEMO,
+    getNewPageName,
+    hasSameMemo,
+    isEmptyDiagram,
+    pickMemo,
+} from '../model/pages';
 import { describeSelection } from '../model/selectionReference';
 import { fitTextNode, measureTextNode } from '../model/textMeasure';
 import type {
@@ -77,6 +85,7 @@ import type {
     DiagramNode,
     DiagramPage,
     GridCell,
+    Memo,
     NodeType,
     Point,
     Rect,
@@ -112,9 +121,9 @@ export interface ImportRequest {
     source: ImportSource;
 }
 
-/** One side of a history step: the pages as they were there, and the pages to show on each side of the step. */
+/** One side of a history step: the document as it was there, and the pages to show on each side of the step. */
 export interface HistoryEntry {
-    pages: DiagramPage[];
+    document: DiagramDocument;
     /** Page to show when the history comes back to this side, which is the page that the step changed. */
     pageId: string;
     /** Page to show on the other side of the step. */
@@ -170,15 +179,19 @@ export interface EditorState {
      */
     pages: DiagramPage[];
     pageId: string;
-    /** Pages as last saved or loaded. The document is dirty while its pages differ from them. */
-    savedPages: DiagramPage[] | null;
+    /** Memo of the whole document, which every page shares. */
+    documentMemo: Memo;
+    /** How many documents this window has loaded, which tells the fields of one document from those of the next. */
+    loadCount: number;
+    /** Document as last saved or loaded. The editor has unsaved changes while its document differs from it. */
+    savedDocument: DiagramDocument | null;
     filePath: string | null;
     /** A proposed .ttd path for an imported, still unsaved document. */
     suggestedPath: string | null;
     past: HistoryEntry[];
     future: HistoryEntry[];
-    /** Diagram before an ongoing drag or field edit, which becomes one history step when it ends. */
-    gestureBase: Diagram | null;
+    /** Content before an ongoing drag or field edit, which becomes one history step when it ends. */
+    gestureBase: Pick<EditorState, 'diagram' | 'documentMemo'> | null;
     selection: Selection;
     tool: Tool;
     viewport: Viewport;
@@ -238,13 +251,16 @@ export interface BoxSearchState {
 export const EMPTY_SELECTION: Selection = { nodeIds: [], lineIds: [] };
 
 const HISTORY_LIMIT = 200;
-const initialPages = createDocument().pages;
+const initialDocument = createDocument();
+const [initialPage] = initialDocument.pages;
 
 export const useEditorStore = create<EditorState>(() => ({
-    diagram: initialPages[0].diagram,
-    pages: initialPages,
-    pageId: initialPages[0].id,
-    savedPages: initialPages,
+    diagram: initialPage.diagram,
+    pages: initialDocument.pages,
+    pageId: initialPage.id,
+    documentMemo: EMPTY_MEMO,
+    loadCount: 0,
+    savedDocument: initialDocument,
     filePath: null,
     suggestedPath: null,
     past: [],
@@ -325,34 +341,44 @@ export function getPages(state: Pick<EditorState, 'diagram' | 'pages' | 'pageId'
     });
 }
 
+/** The document with its current content. */
+export function getDocument(
+    state: Pick<EditorState, 'diagram' | 'pages' | 'pageId' | 'documentMemo'>,
+): DiagramDocument {
+    return { ...state.documentMemo, pages: getPages(state) };
+}
+
 export function getActivePage(state: Pick<EditorState, 'diagram' | 'pages' | 'pageId'>): DiagramPage {
     const page = state.pages.find((candidate) => candidate.id === state.pageId)!;
     return { ...page, diagram: state.diagram };
 }
 
 export function isDirty(state: EditorState): boolean {
-    const { savedPages, pages } = state;
+    const { savedDocument, pages } = state;
 
-    if (savedPages === null || savedPages.length !== pages.length)
+    if (savedDocument === null || savedDocument.pages.length !== pages.length)
+        return true;
+
+    if (!hasSameMemo(savedDocument, state.documentMemo))
         return true;
 
     return pages.some((page, index) => {
-        const saved = savedPages[index];
+        const saved = savedDocument.pages[index];
         const diagram = page.id === state.pageId ? state.diagram : page.diagram;
         return page.id !== saved.id || page.name !== saved.name || diagram !== saved.diagram;
     });
 }
 
-/** Adds a step to the history: before it, the pages with `diagram` on the active page, and after it, `nextPageId`. */
-function pushHistory(state: EditorState, diagram: Diagram, nextPageId: string): HistoryEntry[] {
-    const entry = { pages: getPages({ ...state, diagram }), pageId: state.pageId, otherPageId: nextPageId };
-    return [...state.past, entry].slice(-HISTORY_LIMIT);
+/** Adds a step to the history: before it, the document as `before` holds it, and after it, the page `nextPageId`. */
+function pushHistory(before: EditorState, nextPageId: string): HistoryEntry[] {
+    const entry = { document: getDocument(before), pageId: before.pageId, otherPageId: nextPageId };
+    return [...before.past, entry].slice(-HISTORY_LIMIT);
 }
 
 /** The current side of a step that `entry` is the other side of. */
 function reverseEntry(state: EditorState, entry: HistoryEntry): HistoryEntry {
     return {
-        pages: getPages(state),
+        document: getDocument(state),
         pageId: entry.otherPageId,
         otherPageId: entry.pageId,
         ...(entry.isOriginAlignment ? { isOriginAlignment: true } : {}),
@@ -392,6 +418,12 @@ function showPages(pages: DiagramPage[], pageId: string): void {
         setState({ viewport });
 }
 
+/** Shows the pages of another state of the document, as `showPages` does, with its memo. */
+function showDocument(document: DiagramDocument, pageId: string): void {
+    setState({ documentMemo: pickMemo(document) });
+    showPages(document.pages, pageId);
+}
+
 // Document
 
 export function loadDocument(
@@ -405,7 +437,9 @@ export function loadDocument(
         diagram: page.diagram,
         pages: document.pages,
         pageId: page.id,
-        savedPages: suggestedPath === null ? document.pages : null,
+        documentMemo: pickMemo(document),
+        loadCount: getState().loadCount + 1,
+        savedDocument: suggestedPath === null ? document : null,
         filePath,
         suggestedPath,
         past: [],
@@ -439,7 +473,12 @@ export function alignPageOrigins(): void {
     if (aligned.every((page, index) => page === pages[index]))
         return;
 
-    const entry: HistoryEntry = { pages, pageId: state.pageId, otherPageId: state.pageId, isOriginAlignment: true };
+    const entry: HistoryEntry = {
+        document: getDocument(state),
+        pageId: state.pageId,
+        otherPageId: state.pageId,
+        isOriginAlignment: true,
+    };
     setState({ past: [...state.past, entry].slice(-HISTORY_LIMIT), future: [] });
     showPages(aligned, state.pageId);
 
@@ -462,13 +501,13 @@ export function reloadDocument(next: DiagramDocument): void {
     const page = next.pages.find((candidate) => candidate.id === state.pageId) ?? next.pages[0];
     const hasLinkSource = page.diagram.nodes.some((node) => node.id === state.linkPickSourceId);
     setState({
-        savedPages: next.pages,
-        past: pushHistory(state, state.diagram, page.id),
+        savedDocument: next,
+        past: pushHistory(state, page.id),
         future: [],
         linkPickSourceId: hasLinkSource ? state.linkPickSourceId : null,
         fileNotice: null,
     });
-    showPages(next.pages, page.id);
+    showDocument(next, page.id);
     pruneSelection();
 }
 
@@ -480,8 +519,8 @@ export function setPathCopyNotice(notice: { path: string } | null): void {
     setState({ pathCopyNotice: notice });
 }
 
-export function markSaved(pages: DiagramPage[], filePath: string): void {
-    setState({ savedPages: pages, filePath, suggestedPath: null, fileNotice: null });
+export function markSaved(document: DiagramDocument, filePath: string): void {
+    setState({ savedDocument: document, filePath, suggestedPath: null, fileNotice: null });
 }
 
 // History
@@ -492,11 +531,12 @@ export function commitDiagram(next: Diagram): void {
     if (next === state.diagram)
         return;
 
-    setState({ diagram: next, past: pushHistory(state, state.diagram, state.pageId), future: [] });
+    setState({ diagram: next, past: pushHistory(state, state.pageId), future: [] });
 }
 
 export function beginGesture(): void {
-    setState({ gestureBase: getState().diagram });
+    const { diagram, documentMemo } = getState();
+    setState({ gestureBase: { diagram, documentMemo } });
 }
 
 export function updateGesture(next: Diagram): void {
@@ -510,19 +550,19 @@ export function endGesture(): void {
     if (gestureBase === null)
         return;
 
-    if (gestureBase === state.diagram) {
+    if (gestureBase.diagram === state.diagram && hasSameMemo(gestureBase.documentMemo, state.documentMemo)) {
         setState({ gestureBase: null });
         return;
     }
 
-    setState({ gestureBase: null, past: pushHistory(state, gestureBase, state.pageId), future: [] });
+    setState({ gestureBase: null, past: pushHistory({ ...state, ...gestureBase }, state.pageId), future: [] });
 }
 
 export function cancelGesture(): void {
     const { gestureBase } = getState();
 
     if (gestureBase !== null)
-        setState({ diagram: gestureBase, gestureBase: null });
+        setState({ ...gestureBase, gestureBase: null });
 }
 
 /** Goes back one step and shows the page that the step changed. */
@@ -540,7 +580,7 @@ export function undo(): void {
         editingNodeId: null,
         editingCell: null,
     });
-    showPages(entry.pages, entry.pageId);
+    showDocument(entry.document, entry.pageId);
     pruneSelection();
 }
 
@@ -558,8 +598,43 @@ export function redo(): void {
         editingNodeId: null,
         editingCell: null,
     });
-    showPages(entry.pages, entry.pageId);
+    showDocument(entry.document, entry.pageId);
     pruneSelection();
+}
+
+// Memos
+
+/** Memo of a node on the active page, or of the document for `null`. A node that is not on the page has none. */
+export function getMemo(
+    state: Pick<EditorState, 'diagram' | 'documentMemo'>,
+    nodeId: string | null,
+): Memo | undefined {
+    return nodeId === null ? state.documentMemo : state.diagram.nodes.find((node) => node.id === nodeId);
+}
+
+/** Changes the memo of a node, or of the document for `null`, as a part of an ongoing field edit. */
+export function updateMemo(nodeId: string | null, patch: Partial<Memo>): void {
+    const { diagram, documentMemo } = getState();
+
+    if (nodeId === null)
+        setState({ documentMemo: { ...documentMemo, ...patch } });
+    else
+        updateGesture(updateNode(diagram, nodeId, patch));
+}
+
+/** Changes the memo of a node, or of the document for `null`, as one history step. */
+export function commitMemo(nodeId: string | null, patch: Partial<Memo>): void {
+    const state = getState();
+
+    if (nodeId !== null) {
+        commitDiagram(updateNode(state.diagram, nodeId, patch));
+        return;
+    }
+
+    const documentMemo = { ...state.documentMemo, ...patch };
+
+    if (!hasSameMemo(documentMemo, state.documentMemo))
+        setState({ documentMemo, past: pushHistory(state, state.pageId), future: [] });
 }
 
 // Pages
@@ -567,7 +642,7 @@ export function redo(): void {
 /** Changes the pages as one history step. */
 function commitPages(pages: DiagramPage[], pageId: string): void {
     const state = getState();
-    setState({ past: pushHistory(state, state.diagram, pageId), future: [] });
+    setState({ past: pushHistory(state, pageId), future: [] });
     showPages(pages, pageId);
 }
 

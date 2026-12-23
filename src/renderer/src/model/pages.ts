@@ -1,8 +1,18 @@
 import { getMessages } from '../i18n/messages';
 import { createEmptyDiagram, createId } from './diagram';
-import type { Diagram, DiagramDocument, DiagramPage } from './types';
+import type { Diagram, DiagramDocument, DiagramPage, Memo } from './types';
 
-// Pages of a document. Each page is a canvas of its own, and the pages share nothing but the file.
+// Pages of a document. Each page is a canvas of its own, and the pages share nothing but the file and its memo.
+
+export const EMPTY_MEMO: Memo = { summary: '', detail: '' };
+
+export function pickMemo({ summary, detail }: Memo): Memo {
+    return { summary, detail };
+}
+
+export function hasSameMemo(a: Memo, b: Memo): boolean {
+    return a.summary === b.summary && a.detail === b.detail;
+}
 
 export function createPage(name: string, diagram: Diagram = createEmptyDiagram()): DiagramPage {
     return { id: createId(), name, diagram };
@@ -10,7 +20,7 @@ export function createPage(name: string, diagram: Diagram = createEmptyDiagram()
 
 /** A document of one page. */
 export function createDocument(diagram: Diagram = createEmptyDiagram()): DiagramDocument {
-    return { pages: [createPage(getMessages().pages.defaultName(1), diagram)] };
+    return { ...EMPTY_MEMO, pages: [createPage(getMessages().pages.defaultName(1), diagram)] };
 }
 
 /** Name of a new page: the first default name, such as `Page N`, that is free, counting on from the number of pages. */

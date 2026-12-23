@@ -11,6 +11,7 @@ import type { DiagramDocument, DiagramPage } from '../model/types';
 import {
     alignPageOrigins,
     getActivePage,
+    getDocument,
     getPages,
     isDirty,
     loadDocument,
@@ -304,7 +305,7 @@ async function writeDocument(options: WriteOptions): Promise<boolean> {
 async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Promise<boolean> {
     const state = useEditorStore.getState();
     const { filePath, suggestedPath } = state;
-    const pages = getPages(state);
+    const document = getDocument(state);
 
     if (isAuto && filePath === null)
         return false;
@@ -312,14 +313,14 @@ async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Pro
     try {
         const result = await window.desktopApi.saveFile({
             path: asNewFile ? null : filePath,
-            content: serializeDocument({ pages }),
+            content: serializeDocument(document),
             suggestedPath: filePath ?? suggestedPath ?? `${getMessages().document.untitled}${FILE_EXTENSION}`,
             overwrite,
         });
 
         switch (result.status) {
             case 'saved':
-                markSaved(pages, result.path);
+                markSaved(document, result.path);
                 return true;
 
             case 'conflict':

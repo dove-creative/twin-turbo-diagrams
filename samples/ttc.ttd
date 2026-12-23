@@ -1,7 +1,9 @@
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 6,
+  "version": 7,
+  "summary": "도서 대출을 Rack 구획과 TTC 규칙으로 나누어, 대출이 처리되는 순서와 의존 방향을 보여 준다.",
+  "detail": "- **Loan Desk** (가로선 위): 대출을 처리하는 하위 구획이다.\n- **Library Core** (가로선 아래): 회원과 자료를 정의한 상위 구획이다.\n\nLoan Desk의 Unit은 Library Core의 Unit을 사용하지만, 반대 방향으로는 사용하지 않는다.",
   "pages": [
     {
       "id": "ttc",

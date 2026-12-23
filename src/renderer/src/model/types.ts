@@ -83,6 +83,9 @@ export interface DiagramNode {
     link: string;
 }
 
+/** Memo of a node or of a whole document, in Markdown. */
+export type Memo = Pick<DiagramNode, 'summary' | 'detail'>;
+
 export type LineMarker =
     | 'none'
     | 'arrow'
@@ -157,7 +160,8 @@ export interface DiagramPage {
     diagram: Diagram;
 }
 
-export interface DiagramDocument {
+/** Content of a file. Its memo tells what the whole file is about. */
+export interface DiagramDocument extends Memo {
     /** Pages in tab order. A document has at least one page. */
     pages: DiagramPage[];
 }
