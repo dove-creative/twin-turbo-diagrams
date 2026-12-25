@@ -33,7 +33,9 @@ import { measureTextNode, measureWidestWord } from '../src/renderer/src/model/te
 import {
     createCell, getBorderSegments, getCellRect, getColumnCount, getNodeName, getRowCount,
 } from '../src/renderer/src/model/grid';
-import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
+import {
+    findAttachCell, getCellAnchors, getEndPosition, getSidePoint, resolveEndCell, snapToSide,
+} from '../src/renderer/src/model/lineCells';
 import type { MarkType } from '../src/renderer/src/model/marks';
 import { crossesRect, layOutLabels } from '../src/renderer/src/model/lineLabels';
 import { searchBoxes } from '../src/renderer/src/model/boxSearch';
@@ -53,7 +55,7 @@ import {
     duplicatePage, getDocument, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
     movePage, openHelp, openNodeLink, pastePage, redo, renamePage, selectCells, setMemoHeight, setPropertyPanelWidth,
     setFontSize, setLineSpacing, setBottomPanelHeight, setFileExplorerWidth, setNodeFill, getViewportCenter,
-    receivePreferences, setSelection, setTextAlign, setTextColor, setVerticalAlign, setViewport, stepFontSize,
+    receivePreferences, setSelection, setTextAlign, setTool, setTextColor, setVerticalAlign, setViewport, stepFontSize,
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
     useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
     pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells, openBoxSearch,
@@ -186,7 +188,8 @@ function checkRoute(line: DiagramLine, diagram: Diagram, label: string): Point[]
             continue;
 
         const direction = SIDE_DIRECTIONS[end.side];
-        const anchor = getSideMiddle(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
+        const rect = getCellRect(node, node.cells[resolveEndCell(node, end)]);
+        const anchor = getSidePoint(rect, end.side, getEndPosition(node, end));
         check(same(point, anchor), `${label}: anchor`);
         check(sign(next.x - point.x) === direction.x && sign(next.y - point.y) === direction.y, `${label}: head-on`);
     }
@@ -272,9 +275,11 @@ async function openCanvas(diagram: Diagram) {
             points.slice(1).forEach((point) => send('pointermove', point));
             await settle();
             const anchors = container.querySelectorAll('.overlay-anchor').length;
+            const circle = container.querySelector('.overlay-anchor-active');
+            const active = circle && `${circle.getAttribute('cx')},${circle.getAttribute('cy')}`;
             send('pointerup', points.at(-1)!);
             await settle();
-            return { anchors };
+            return { anchors, active };
         },
         doubleClick: async (point: Point) => {
             canvas.dispatchEvent(new MouseEvent('dblclick', at(point)));
@@ -410,6 +415,179 @@ tests.set('Dragging a line end to another anchor of its own box makes a loop', a
         const { anchors } = await canvas.drag({ x: 200, y: 220 }, { x: 150, y: 220 }, { x: 240, y: 222 });
         check(anchors === 4 && get().diagram.lines[1].end.nodeId === null, `${anchors} anchors, no accidental loop`);
     } finally {
+        canvas.close();
+    }
+});
+
+tests.set('Line ends stay at a grid step of a side', async () => {
+    const at = (line: DiagramLine, start: number | undefined, end: number | undefined): DiagramLine => ({
+        ...line, start: { ...line.start, position: start }, end: { ...line.end, position: end },
+    });
+    const wide = { ...box('k', 50, 200), width: 240 };
+    const nodes = [box('c', 0, 0), box('e', 200, 0), wide];
+    const diagram = { nodes, lines: [] };
+    const route = (line: DiagramLine, nextNodes = nodes) => {
+        return formatRoute(checkRoute(line, { nodes: nextNodes, lines: [] }, line.id));
+    };
+
+    // Two boxes above a wide one reach it straight down, and the line keeps its place when that box moves.
+    const create = at(link('ck', 'c', 'bottom', 'k', 'top'), undefined, 10);
+    check(route(create) === '60,40 60,200', 'straight down ' + route(create));
+    const extend = route(at(link('ek', 'e', 'bottom', 'k', 'top'), undefined, 210));
+    check(extend === '260,40 260,200', 'beside it ' + extend);
+    const moved = route(create, [nodes[0], { ...wide, x: 100 }]);
+    check(moved === '60,40 60,120 110,120 110,200', 'goes along with the box ' + moved);
+
+    // Corners take no lines, and a side too short for a grid step takes them at its middle.
+    const getEndX = (position: number, width: number) => {
+        const nodeMap = buildNodeMap({ nodes: [nodes[0], { ...wide, width }], lines: [] });
+        return routeLine(at(create, undefined, position), nodeMap).at(-1)!.x;
+    };
+    check(getEndX(0, 240) === 60 && getEndX(500, 240) === 280, 'away from the corners');
+    check(getEndX(200, 100) === 140 && getEndX(10, 16) === 58, 'on a side that became shorter');
+
+    // Both ends of a loop can stay on one side. At the same place, the loop turns to where there is more room.
+    const loops = (start: number, end: number) => {
+        return formatRoute(routeLine(at(link('l', 'c', 'top', 'c', 'top'), start, end), buildNodeMap(diagram)));
+    };
+    check(loops(30, 90) === '30,0 30,-20 90,-20 90,0', 'loop on one side ' + loops(30, 90));
+    check(loops(30, 30) === '30,0 30,-20 50,-20 50,0', 'to the right ' + loops(30, 30));
+    check(loops(100, 100) === '100,0 100,-20 80,-20 80,0', 'to the left ' + loops(100, 100));
+
+    // The nearest step of the canvas grid counts, although this box lies off it. The middle wins when it is nearer.
+    const rect = { x: 5, y: 0, width: 90, height: 40 };
+    const steps = [0, 22, 38, 46, 49, 53, 99].map((x) => snapToSide(rect, 'top', { x, y: 0 }, 2)).join();
+    check(steps === '15,15,35,,,,75', 'steps ' + steps);
+
+    // Files save the places. Values that a side has no place for are read as the nearest one, or as the middle.
+    const lines = [
+        at(link('ck', 'c', 'bottom', 'k', 'top'), undefined, 500),
+        at(link('ce', 'c', 'right', 'e', 'left'), 30, 10),
+    ];
+    const text = serializeDiagram({ nodes, lines });
+    const saved = JSON.parse(text).pages[0].lines;
+    check(saved[0].toPosition === 230 && !('fromPosition' in saved[0]), 'saved at its place');
+    check(saved[1].fromPosition === 30 && saved[1].toPosition === 10, 'saved at both ends');
+    check(serializeDiagram(parseDiagram(text)) === text, 'saved again');
+    const file = JSON.parse(text);
+    file.pages[0].lines[0].toPosition = 'middle';
+    delete file.pages[0].lines[1].fromSide;
+    const [first, second] = parseDiagram(JSON.stringify(file)).lines;
+    check(first.end.position === undefined && second.start.position === undefined, 'no place without a side');
+    check(second.end.position === 10, 'read place');
+});
+
+tests.set('Line ends keep their places on a side as boxes and cells change size', async () => {
+    const fixed = (id: string, side: LineSide, position: number, cell: CellRef = { row: 0, column: 0 }) => {
+        const line = attach(link(id, 'a', side, 'z', undefined), cell, { row: 0, column: 0 });
+        return { ...line, start: { ...line.start, position } };
+    };
+    const far = box('z', 600, 600);
+    const base: Diagram = { nodes: [box('a', 100, 100), far], lines: [fixed('l', 'top', 30), fixed('r', 'top', 90)] };
+    // Canvas points of the starts, each with its cell.
+    const places = (diagram: Diagram) => diagram.lines.map((line) => {
+        const point = routeLine(line, buildNodeMap(diagram))[0];
+        return `${line.start.cell!.row}${line.start.cell!.column}@${point.x},${point.y}`;
+    }).join(' ');
+    const mode = { symmetric: false, proportional: false };
+    const expect = (label: string, diagram: Diagram, expected: string) => {
+        check(places(diagram) === expected, `${label} ${places(diagram)}`);
+    };
+
+    expect('attached', base, '00@130,100 00@190,100');
+    expect('left side moved out', resizeBox(base, 'a', 'w', { x: 60, y: 0 }, mode), '00@130,100 00@190,100');
+    expect('left side moved in', resizeBox(base, 'a', 'w', { x: 150, y: 0 }, mode), '00@160,100 00@190,100');
+    expect('right side moved in', resizeBox(base, 'a', 'e', { x: 160, y: 0 }, mode), '00@130,100 00@150,100');
+    const scaled = resizeBox(base, 'a', 'w', { x: 60, y: 0 }, { ...mode, proportional: true });
+    expect('scaled', scaled, '00@90,100 00@150,100');
+
+    const halves = insertGridLine(base, 'a', 'column', 1);
+    expect('divided', halves, '00@130,100 01@190,100');
+    expect('line moved', moveGridLine(halves, 'a', 'column', 0, 180), '00@130,100 01@190,100');
+    expect('line moved over it', moveGridLine(halves, 'a', 'column', 0, 140), '00@130,100 01@190,100');
+    const cells = { row: 0, column: 0, rowEnd: 1, columnEnd: 2 };
+    expect('merged again', mergeGridCells(halves, 'a', cells), '00@130,100 00@190,100');
+
+    // The ends of the lower row go down with it, and those of a removed row go to the row next to it.
+    const tall = { ...box('a', 100, 100), height: 80 };
+    const sideLines = [fixed('l', 'left', 10), fixed('r', 'left', 50)];
+    const rows = insertGridLine({ nodes: [tall, far], lines: sideLines }, 'a', 'row', 1);
+    expect('rows', rows, '00@100,110 10@100,150');
+    expect('row removed', removeGridLines(rows, 'a', 'row', 1, 2), '00@100,110 00@100,130');
+    const parts = separateGridLines(rows, 'a', 'row', 1, 2)!.diagram;
+    check(parts.lines[1].start.nodeId !== 'a', 'the lower row became a box');
+    expect('separated', parts, '00@100,110 00@100,150');
+
+    const pair = { nodes: [box('a', 100, 100), box('b', 220, 100), far], lines: [
+        fixed('l', 'top', 30), { ...fixed('r', 'top', 40), id: 'b' },
+    ] };
+    pair.lines[1].start.nodeId = 'b';
+    expect('two boxes', pair, '00@130,100 00@260,100');
+    expect('boxes merged', mergeBoxes(pair, 'a', 'b'), '00@130,100 01@260,100');
+
+    // A child that pushes the left side of its container leaves the lines where they are.
+    const child = { ...box('c', 60, 110), parentId: 'a' };
+    const container = { ...box('a', 100, 100), width: 200, height: 100 };
+    const grown = growContainers({ ...base, nodes: [container, child, far] }, ['a']);
+    check(grown.nodes[0].x === 50, 'container grew');
+    expect('container grew', grown, '00@130,100 00@190,100');
+});
+
+tests.set('Dragging a line end along a side attaches it at a grid step', async () => {
+    const get = useEditorStore.getState;
+    const lines = [link('ab', 'a', 'bottom', 'b', 'top')];
+    const canvas = await openCanvas({ nodes: [box('a', 100, 100), box('b', 300, 300)], lines });
+    const end = () => {
+        const { nodeId, side, position } = get().diagram.lines[0].end;
+        return `${nodeId} ${side} ${position}`;
+    };
+    const tip = () => routeLine(get().diagram.lines[0], buildNodeMap(get().diagram)).at(-1)!;
+
+    try {
+        setSelection({ nodeIds: [], lineIds: ['ab'] });
+        await canvas.settle();
+        // The circle shows the place while the pointer is still down.
+        const { anchors, active } = await canvas.drag({ x: 360, y: 300 }, { x: 350, y: 290 }, { x: 333, y: 296 });
+        check(end() === 'b top 30' && tip().x === 330 && tip().y === 300, 'on the side ' + end());
+        check(anchors === 4 && active === '330,300', `${anchors} anchors, circle at ${active}`);
+        await canvas.drag({ x: 330, y: 300 }, { x: 340, y: 310 }, { x: 363, y: 303 });
+        check(end() === 'b top undefined', 'at the middle ' + end());
+        await canvas.drag({ x: 360, y: 300 }, { x: 370, y: 310 }, { x: 302, y: 311 });
+        check(end() === 'b left 10', 'round the corner ' + end());
+        const count = get().past.length;
+        await canvas.drag({ x: 300, y: 310 }, { x: 301, y: 312 });
+        check(end() === 'b left 10' && get().past.length === count, 'a click changes nothing');
+        await canvas.drag({ x: 300, y: 310 }, { x: 330, y: 315 }, { x: 350, y: 320 });
+        check(end() === 'b undefined undefined', 'inside, the side stays automatic ' + end());
+        await canvas.drag(tip(), { x: 340, y: 280 }, { x: 330, y: 290 });
+        check(end() === 'null undefined undefined' && tip().y === 290, 'free beside the box ' + end());
+
+        // A small box on screen keeps room for an automatic end between its sides.
+        setViewport({ x: 0, y: 0, zoom: 0.5 });
+        await canvas.settle();
+        await canvas.drag({ x: 165, y: 145 }, { x: 180, y: 140 }, { x: 157, y: 148 });
+        check(end() === 'b top 10', 'on a small box ' + end());
+        await canvas.drag({ x: 155, y: 150 }, { x: 160, y: 140 }, { x: 165, y: 160 });
+        check(end() === 'b undefined undefined', 'inside a small box ' + end());
+
+        // The arrow tool starts at a place on a side too. A click with it adds nothing.
+        setViewport({ x: 0, y: 0, zoom: 1 });
+        setTool('arrow');
+        await canvas.settle();
+        await canvas.drag({ x: 128, y: 104 });
+        check(get().diagram.lines.length === 1, 'click');
+        await canvas.drag({ x: 128, y: 104 }, { x: 128, y: 60 }, { x: 191, y: 98 });
+        const loop = get().diagram.lines[1];
+        check(loop.start.side === 'top' && loop.start.position === 30, `start ${loop.start.position}`);
+        check(loop.end.nodeId === 'a' && loop.end.side === 'top' && loop.end.position === 90, 'loop on one side');
+
+        // Close to the start, the side takes no other end.
+        setTool('arrow');
+        await canvas.settle();
+        await canvas.drag({ x: 128, y: 104 }, { x: 128, y: 60 }, { x: 143, y: 100 });
+        check(get().diagram.lines[2].end.nodeId === null, 'no narrow loop by accident');
+    } finally {
+        setTool('select');
         canvas.close();
     }
 });
@@ -753,6 +931,23 @@ tests.set('Fixed sides survive TTD saves and draw.io round trips', async () => {
     check(!styles[0].includes('Perimeter=0') && styles[1].includes('exitPerimeter=0;'), 'draw.io connection points');
 });
 
+tests.set('Places on a side survive draw.io', async () => {
+    const at = (line: DiagramLine, start: number, end: number): DiagramLine => ({
+        ...line, start: { ...line.start, position: start }, end: { ...line.end, position: end },
+    });
+    const nodes = [{ ...box('a', 0, 0), width: 130 }, box('b', 300, 200), stack('s', 600, 0, 2)];
+    nodes[2] = { ...nodes[2], height: 100, rowLines: [40] };
+    const shaped = at(link('shaped', 'a', 'right', 'b', 'left'), 10, 30);
+    const manualRoute = moveSegment(routeLine(shaped, buildNodeMap({ nodes, lines: [] })), 1, 250, shaped,
+        buildNodeMap({ nodes, lines: [] }));
+    await roundTrip({ nodes, lines: [
+        at(link('ab', 'a', 'bottom', 'b', 'top'), 40, 70),
+        at(link('aa', 'a', 'top', 'a', 'top'), 30, 90),
+        { ...shaped, manualRoute },
+        at(attach(link('bs', 'b', 'top', 's', 'left'), { row: 0, column: 0 }, { row: 1, column: 0 }), 100, 50),
+    ] });
+});
+
 tests.set('draw.io connection points on a side become fixed sides', async () => {
     const edge = (id: string, style: string) => `<mxCell id="${id}" edge="1" source="a" target="b" parent="1"`
         + ` style="${style}"><mxGeometry relative="1"/></mxCell>`;
@@ -765,11 +960,13 @@ tests.set('draw.io connection points on a side become fixed sides', async () => 
         ${edge('quarter', 'exitX=0.25;exitY=0;')}
         ${edge('corner', 'exitX=0;exitY=0;')}
         ${edge('floating', 'exitX=0.5;exitY=1;exitPerimeter=0;')}
+        ${edge('edge', 'exitX=0.95;exitY=0;')}
     </root></mxGraphModel>`);
     const { diagram, changes } = importDrawio(model, IMPORT);
     const sides = diagram.lines.map((line) => `${line.start.side ?? '-'}/${line.end.side ?? '-'}`);
-    check(sides.join(' ') === 'bottom/left top/- -/- -/-', 'sides ' + sides.join(' '));
-    check(changes.get('centeredConnections') === 1, 'moved point');
+    check(sides.join(' ') === 'bottom/left top/- -/- -/- top/-', 'sides ' + sides.join(' '));
+    check(diagram.lines.map((line) => line.start.position).join() === ',30,,,110', 'places on the sides');
+    check(changes.get('movedConnections') === 1, 'only the point next to a corner moved');
     check(changes.get('offSideConnections') === 1, 'corner point');
 });
 
@@ -867,7 +1064,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 8') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 9') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -1339,7 +1536,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 8') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 9') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -4643,7 +4840,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 8 && file.pages.length === 3 && !('nodes' in file), 'version 8 with pages');
+    check(file.version === 9 && file.pages.length === 3 && !('nodes' in file), 'version 9 with pages');
     check(Object.keys(file).join() === 'about,format,version,summary,detail,pages', 'memo ahead of the pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');

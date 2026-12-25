@@ -29,7 +29,7 @@ The file extension is `.ttd` and the encoding is UTF-8. For example, `class.ttd`
 | --- | --- | --- |
 | `about` | String | An English sentence that tells people and agents who open the file what it is, with the address of the repository that describes the editor and the format. The editor ignores this field when reading, and on every save writes it again as the same sentence as in the example in section 8. A file without this field reads the same. |
 | `format` | String | Always `"twin-turbo-diagrams"`. |
-| `version` | Number | The version of the file format. Currently `8`. |
+| `version` | Number | The version of the file format. Currently `9`. |
 | `summary` | String | The summary of the memo attached to the whole file: a few words on what the file shows. It is written and recorded the same way as the `summary` of a box in section 3. Omitted when empty. |
 | `detail` | String | The detail of the memo attached to the whole file, which explains the file at length. It is written and recorded the same way as `summary`. Omitted when empty. |
 | `pages` | Array of pages | The pages of the document, in the order of the editor's tabs. There is at least one page. |
@@ -207,7 +207,7 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 - Like a box, a mark has an `id`, a position and size, `cell`, `summary`, `detail` and `link`. It has no text, cells or background, so those fields are not written, and are ignored if a file has them.
 - A mark made in the editor is 20 by 20 pixels, and the editor does not change its size. Without `width` and `height`, a mark is read as 20 pixels.
 - A mark can be inside a box, but it contains no other boxes.
-- Its connection points are the middles of its four sides, which are the corners of the diamond. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and an end whose side is chosen automatically also attaches only to the middle of a side.
+- Its connection points are the middles of its four sides, which are the corners of the diamond. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and an end whose side is chosen automatically also attaches only to the middle of a side. `fromPosition` and `toPosition` are not used.
 
 ## 4. Lines
 
@@ -217,9 +217,11 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 | `from` | String | The id of the box that the start point is connected to. Omitted when it is not connected. |
 | `fromCell` | `[row, column]` | The cell of the `from` box that the start point is attached to, given by the cell's `row` and `column`. Always recorded when there is a `from`. |
 | `fromSide` | String | The side that the start point is fixed to: one of `"top"`, `"right"`, `"bottom"` and `"left"`, being a side of the box that the `fromCell` cell lies on. Omitted when the side is chosen automatically. |
+| `fromPosition` | Number | The place on the `fromSide` side where the start point is attached: the distance in pixels from the left or top end of the part of the side that the `fromCell` cell takes up. Omitted when the point is in the middle of that part. |
 | `to` | String | The id of the box that the end point is connected to. Omitted when it is not connected. |
 | `toCell` | `[row, column]` | The cell of the `to` box that the end point is attached to. Its value works the same as `fromCell`. |
 | `toSide` | String | The side that the end point is fixed to. Its value works the same as `fromSide`. |
+| `toPosition` | Number | The place on the `toSide` side where the end point is attached. Its value works the same as `fromPosition`. |
 | `label` | String | The text at the middle of the line. Line breaks are `\n`. Omitted when there is no text. |
 | `startLabel`, `endLabel` | String | The texts beside the start point and the end point. Their values work the same as `label`. |
 | `labelOffset`, `startLabelOffset`, `endLabelOffset` | `[x, y]` | How far a label that the user dragged is from the place chosen automatically. Omitted when the label is in that place. |
@@ -249,7 +251,7 @@ The labels of a line are 12-pixel text in the color of the line, and have no sty
 - `startLabel` and `endLabel` stand right beside their end points: above the segment that touches the end when it is horizontal, or to its right when it is vertical.
 - There are 4 pixels between a label and its line, and a label beside an end marker stands farther away, so that it does not overlap the marker.
 
-Line ends attach to the cells of a box. Lines attach only to outer cells, which lie along the edge of the box, and never to inner cells that touch no side of the box. An outer cell has one connection point on each side of the box that it lies on, in the middle of the part of that side that the cell takes up. For example, a box of three stacked name rows has connection points on the left and right sides of each row, on the top side of the first row and on the bottom side of the last row. A box with one cell has connection points in the middle of its four sides.
+Line ends attach to the cells of a box. Lines attach only to outer cells, which lie along the edge of the box, and never to inner cells that touch no side of the box. An outer cell has one connection point on each side of the box that it lies on, in the middle of the part of that side that the cell takes up. A fixed end can also attach to another place on that part instead of the connection point. For example, a box of three stacked name rows has connection points on the left and right sides of each row, on the top side of the first row and on the bottom side of the last row. A box with one cell has connection points in the middle of its four sides.
 
 If `fromCell` is missing, points to a cell that is not an outer cell, or points to a cell that does not lie on the side given by `fromSide`, the editor chooses the cell of the start point from the first point of `points`. With a fixed side, it chooses the cell on that side nearest to the first point; otherwise it chooses the outer cell under the first point, or the nearest outer cell. When the distances are equal, it prefers the upper row and then the left column. `toCell` is chosen the same way from the last point of `points`.
 
@@ -260,13 +262,15 @@ The route of an arrow between two boxes is determined by the relative position o
 - If the ranges of the two cells do not overlap, the route leaves from the middle of the part of the side that each cell takes up, and joins them with one bend along the axis on which the boxes are farther apart.
 - If a cell does not lie on the side that faces the other box, the route leaves from another side that the cell lies on and goes around the two boxes.
 
-A line whose `from` and `to` are the same leaves the box and comes back to it. It goes around between two different connection points, 20 pixels away from the box and bending at right angles, and an end whose side is chosen automatically chooses the side that gives a short route with few bends. When both ends are fixed to the same connection point, the line leaves from that point and comes back beside it on the same side.
+A line whose `from` and `to` are the same leaves the box and comes back to it. It goes around between two different connection points, 20 pixels away from the box and bending at right angles, and an end whose side is chosen automatically chooses the side that gives a short route with few bends. When the ends are fixed to two different places on the same side, the line goes around between them in the same way. When both ends are fixed to the same place, the line leaves from that point and comes back beside it on the same side.
 
-An end with `fromSide` or `toSide` stays in the middle of the part of the side that its cell takes up, wherever the box moves. The route then leaves the fixed side at a right angle, and bends at right angles to go around the two boxes without crossing them. If only one end is fixed, the other end chooses, among the sides that its cell lies on, the side that gives the shortest route with the fewest bends.
+An end with `fromSide` or `toSide` stays in the middle of the part of the side that its cell takes up, wherever the box moves. With `fromPosition` or `toPosition`, it stays at that place instead of the middle. The route then leaves the fixed side at a right angle, and bends at right angles to go around the two boxes without crossing them. If only one end is fixed, the other end chooses, among the sides that its cell lies on, the side that gives the shortest route with the fewest bends.
+
+A line end dropped on a side in the editor attaches at a place on the 10-pixel grid of the canvas. For example, an end attached at 60 across on the top side of a box whose `x` is 50 has a `toPosition` of `10`. A file can also hold values off the grid. A value closer than 10 pixels to a corner of the cell, or outside the part of the side, is read as the nearest place 10 pixels away from the corner, and as the middle when the part is shorter than 20 pixels. When a box or a cell changes size in the editor, the value changes so that the end stays where it is on the canvas. When a box is scaled in proportion, the value stays the same and the end follows its cell.
 
 When rows or columns are inserted into or deleted from a box, or cells are merged or split, line ends follow their cells. When its cell is deleted, an end moves to the neighboring cell, and when its cell is merged into another, to the merged cell. If the cell it followed is no longer an outer cell or no longer lies on the fixed side, a fixed end moves to the cell that takes up the same position on that side, and an end whose side is chosen automatically moves to the nearest outer cell.
 
-A line with `manualRoute` is drawn along `points` as they are, and every segment is horizontal or vertical. When a box moves, the middle segments stay where they are and only the end segments follow the box. An end on a fixed side stays in the middle of the part of the side that its cell takes up, an end whose side is chosen automatically slides with its end segment along the part of the side that its cell takes up, and an unconnected end stays where it is. If the box moves past a middle segment so that an end segment would have to turn back into the box, the automatic route is drawn for as long as that lasts, and `manualRoute` is not recorded. Moving both connected boxes together moves the whole route with them. Dragging a line end to connect it again returns the line to the automatic route.
+A line with `manualRoute` is drawn along `points` as they are, and every segment is horizontal or vertical. When a box moves, the middle segments stay where they are and only the end segments follow the box. An end on a fixed side stays at its place on that side, an end whose side is chosen automatically slides with its end segment along the part of the side that its cell takes up, and an unconnected end stays where it is. If the box moves past a middle segment so that an end segment would have to turn back into the box, the automatic route is drawn for as long as that lasts, and `manualRoute` is not recorded. Moving both connected boxes together moves the whole route with them. Dragging a line end to connect it again returns the line to the automatic route.
 
 ## 5. Convention Notation and File Fields
 
@@ -303,6 +307,8 @@ Once a file has been saved, the editor saves it automatically one second after t
 
 ## 7. Earlier Versions
 
+Files of version 8 and earlier have no `fromPosition` or `toPosition`. The editor attaches the fixed ends of such a file to the middle of the part of the side. Earlier editors, which read files up to version 8, do not open version 9 files.
+
 Files of version 7 and earlier have no start, end or choice marks, line labels or line memos. The editor reads such a file as it is, and texts placed separately beside lines stay texts. Earlier editors, which read files up to version 7, do not open version 8 files.
 
 Files of version 6 and earlier have no `summary` or `detail` at the top level, which hold the memo of the whole file. The editor reads the memo of such a file as empty. Earlier editors, which read files up to version 6, do not open version 7 files.
@@ -329,7 +335,7 @@ The file below is a diagram with one page. The body of the Player titled box is 
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 8,
+  "version": 9,
   "summary": "플레이어의 체력과 능력치의 관계를 보여 준다.",
   "pages": [
     {

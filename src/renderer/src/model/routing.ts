@@ -1,7 +1,7 @@
 import { GRID_SIZE } from './constants';
 import { containsPoint, containsRect, getBottom, getCenter, getRight } from './geometry';
 import { getCellRect } from './grid';
-import { getCellSides, getSideMiddle, resolveEndCell } from './lineCells';
+import { getCellSides, getEndPosition, getSidePoint, resolveEndCell } from './lineCells';
 import { isMark } from './marks';
 import type { DiagramLine, DiagramNode, LineEnd, LineSide, Point, Rect } from './types';
 
@@ -33,6 +33,8 @@ interface Terminal {
     sides: readonly LineSide[];
     /** Fixed side, one of `sides`. */
     side: LineSide | undefined;
+    /** Where the end stays on its fixed side, or `undefined` for the middle. */
+    position: number | undefined;
     point: Point;
 }
 
@@ -68,9 +70,9 @@ export function routeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, Diagra
     return [start.point, end.point];
 }
 
-/** Point where an end fixed on a side attaches: the middle of the part of that side that its cell covers. */
+/** Point where an end attaches to a side: its place on a fixed side, or the middle of its cell's part of the side. */
 function getAnchor(terminal: Terminal, side: LineSide): Point {
-    return getSideMiddle(terminal.cell, side);
+    return getSidePoint(terminal.cell, side, terminal.position);
 }
 
 // Routes shaped by the user
@@ -164,12 +166,14 @@ function getTerminal(end: LineEnd, nodeMap: ReadonlyMap<string, DiagramNode>): T
         cell: getCellRect(node, cell),
         sides,
         side: end.side !== undefined && sides.includes(end.side) ? end.side : undefined,
+        position: getEndPosition(node, end),
         point,
     };
 }
 
 function getFreeTerminal(point: Point): Terminal {
-    return { node: undefined, cell: { ...point, width: 0, height: 0 }, sides: [], side: undefined, point };
+    const cell = { ...point, width: 0, height: 0 };
+    return { node: undefined, cell, sides: [], side: undefined, position: undefined, point };
 }
 
 /**
@@ -411,12 +415,14 @@ function routeFromSides(start: Terminal, end: Terminal): Point[] {
 
 /**
  * Loop on one side of a box, for a line whose two ends have only the same anchor to attach to. It leaves from the
- * anchor and comes back beside it, halfway to the end of the cell's part of the side at most.
+ * anchor and comes back beside it, on the side of the anchor that has more room, and halfway through it at most.
  */
-function routeSideLoop({ cell }: Terminal, { point, direction }: Port): Point[] {
+function routeSideLoop({ cell, position }: Terminal, { point, direction }: Port): Point[] {
     const { x, y } = direction!;
     const length = x === 0 ? cell.width : cell.height;
-    const step = Math.min(DETOUR_MARGIN, length / 4);
+    const before = position ?? length / 2;
+    const after = length - before;
+    const step = after >= before ? Math.min(DETOUR_MARGIN, after / 2) : -Math.min(DETOUR_MARGIN, before / 2);
     const toPoint = (out: number, along: number): Point => ({
         x: point.x + x * out + Math.abs(y) * along,
         y: point.y + y * out + Math.abs(x) * along,

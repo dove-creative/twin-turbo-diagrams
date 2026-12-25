@@ -25,7 +25,7 @@ import {
     TEXT_STYLE_NAMES,
     VERTICAL_ALIGNS,
 } from './richText';
-import { assignLineCells, resolveEndCell } from './lineCells';
+import { assignLineCells, getEndPosition, resolveEndCell } from './lineCells';
 import { isMark, isMarkType } from './marks';
 import { createDocument } from './pages';
 import { getManualRoute, routeLine } from './routing';
@@ -52,7 +52,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 8;
+export const FILE_VERSION = 9;
 
 /** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
 export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
@@ -127,9 +127,12 @@ interface FileLine {
     /** Row and column of the cell of `from` that the start attaches to. */
     fromCell?: [number, number];
     fromSide?: LineSide;
+    /** Distance from the left or top end of the cell's part of the side. Omitted for the middle. */
+    fromPosition?: number;
     to?: string;
     toCell?: [number, number];
     toSide?: LineSide;
+    toPosition?: number;
     /** Text at the middle of the line, and how far it was dragged from the place that it finds by itself. */
     label?: string;
     labelOffset?: [number, number];
@@ -256,12 +259,20 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         const { row, column } = node.cells[resolveEndCell(node, end)];
         return [row, column];
     };
+    const getPosition = (end: LineEnd): number | undefined => {
+        const node = end.nodeId === null ? undefined : nodeMap.get(end.nodeId);
+        const position = node === undefined ? undefined : getEndPosition(node, end);
+        return position === undefined ? undefined : round(position);
+    };
+    // `JSON.stringify` leaves out the undefined values.
     const toFileLine = (line: DiagramLine): FileLine => ({
         id: line.id,
         ...(line.start.nodeId === null ? {} : { from: line.start.nodeId, fromCell: getCell(line.start) }),
         ...(line.start.nodeId === null || !line.start.side ? {} : { fromSide: line.start.side }),
+        fromPosition: getPosition(line.start),
         ...(line.end.nodeId === null ? {} : { to: line.end.nodeId, toCell: getCell(line.end) }),
         ...(line.end.nodeId === null || !line.end.side ? {} : { toSide: line.end.side }),
+        toPosition: getPosition(line.end),
         ...toFileLabels(line),
         startMarker: line.startMarker,
         endMarker: line.endMarker,
@@ -485,7 +496,13 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
         const last = points[points.length - 1] ?? first;
 
         // An end without a cell, as in files before version 5, attaches to the outer cell at its point.
-        const readEnd = (nodeId: unknown, cell: unknown, side: unknown, point: [number, number]): LineEnd => {
+        const readEnd = (
+            nodeId: unknown,
+            cell: unknown,
+            side: unknown,
+            position: unknown,
+            point: [number, number],
+        ): LineEnd => {
             if (typeof nodeId !== 'string' || !nodeIds.has(nodeId))
                 return { nodeId: null, x: point[0], y: point[1] };
 
@@ -494,16 +511,20 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             if (isPair(cell))
                 end.cell = { row: cell[0], column: cell[1] };
 
-            if (LINE_SIDES.includes(side as LineSide))
+            if (LINE_SIDES.includes(side as LineSide)) {
                 end.side = side as LineSide;
+
+                if (typeof position === 'number' && Number.isFinite(position))
+                    end.position = position;
+            }
 
             return end;
         };
 
         const line: DiagramLine = {
             id: value.id,
-            start: readEnd(value.from, value.fromCell, value.fromSide, first),
-            end: readEnd(value.to, value.toCell, value.toSide, last),
+            start: readEnd(value.from, value.fromCell, value.fromSide, value.fromPosition, first),
+            end: readEnd(value.to, value.toCell, value.toSide, value.toPosition, last),
             startMarker: readMarker(value.startMarker, 'none'),
             // Version 1 files have a single arrowhead flag for the end of the line.
             endMarker: readMarker(value.endMarker, value.arrowhead === false ? 'none' : 'arrow'),

@@ -18,7 +18,16 @@ import {
     transposeNode,
     type CellRange,
 } from './grid';
-import { findAttachCell, getCellSides, getSideMiddle, resolveEndCell } from './lineCells';
+import {
+    findAttachCell,
+    getCellSides,
+    getEndPosition,
+    getPositionAt,
+    getSideMiddle,
+    getSidePoint,
+    keepEndPlaces,
+    resolveEndCell,
+} from './lineCells';
 import { isMark } from './marks';
 import { joinTextLines, TEXT_STYLE_NAMES, withTextRuns, type TextStyleName } from './richText';
 import { SIDE_DIRECTIONS } from './routing';
@@ -32,7 +41,6 @@ import type {
     LineEnd,
     LineSide,
     Point,
-    Rect,
 } from './types';
 
 // Changes to the grid of a box. Each change also keeps the children in their cells, moving them with their cells, and
@@ -75,10 +83,8 @@ function editGrid(
 
     // Line ends go along as if they were children in their cells, at their anchors or at the middle of their cells.
     const endCells = ends.map((end) => resolveEndCell(original, end));
-    const endCenters = ends.map((end, index) => {
-        const rect = getCellRect(original, original.cells[endCells[index]]);
-        return end.side === undefined ? getCenter(rect) : getInnerAnchor(rect, end.side);
-    });
+    const endPoints = ends.map((end) => getEndPoint(original, end));
+    const endCenters = ends.map((end, index) => moveInside(endPoints[index], end.side));
     const childCells = [...children.map((child) => getChildCellIndex(original, child)), ...endCells];
     const childCenters = [...children.map(getCenter), ...endCenters]
         .map((center) => isRow ? { x: center.y, y: center.x } : center);
@@ -111,22 +117,42 @@ function editGrid(
             settlingIds.push(child.id);
     }
 
-    next = moveLineEnds(next, edited, ends, result.plans.slice(children.length).map((plan) => edited.cells[plan.cell]));
+    const endPlans = result.plans.slice(children.length);
+    const movedPoints = endPoints.map(({ x, y }, index) => {
+        const { shift } = endPlans[index];
+        return isRow ? { x, y: y + shift } : { x: x + shift, y };
+    });
+    next = moveLineEnds(next, edited, ends, endPlans.map((plan) => edited.cells[plan.cell]), movedPoints);
     return growContainers(settleIntoContainers(next, settlingIds), [nodeId]);
 }
 
-/** A point just inside the middle of a cell's part of a side, which lies in that cell rather than on its edge. */
-function getInnerAnchor(rect: Rect, side: LineSide): Point {
-    const point = getSideMiddle(rect, side);
+/** Canvas point where an attached end stays on its side, or the middle of its cell when its side is automatic. */
+function getEndPoint(node: DiagramNode, end: LineEnd): Point {
+    const rect = getCellRect(node, node.cells[resolveEndCell(node, end)]);
+    return end.side === undefined ? getCenter(rect) : getSidePoint(rect, end.side, getEndPosition(node, end));
+}
+
+/** A point just inside a side, which lies in the cell there rather than on its edge. */
+function moveInside(point: Point, side: LineSide | undefined): Point {
+    if (side === undefined)
+        return point;
+
     const direction = SIDE_DIRECTIONS[side];
     return { x: point.x - direction.x * 0.5, y: point.y - direction.y * 0.5 };
 }
 
 /**
  * Attaches each end to the cell that its old cell became. When that cell is no longer on the outline, or no longer on
- * the end's fixed side, the end goes to the outer cell on that side at the same position.
+ * the end's fixed side, the end goes to the outer cell on that side at the same position. An end with a place of its
+ * own on its side stays at its canvas point among `points`.
  */
-function moveLineEnds(diagram: Diagram, node: DiagramNode, ends: LineEnd[], cells: GridCell[]): Diagram {
+function moveLineEnds(
+    diagram: Diagram,
+    node: DiagramNode,
+    ends: LineEnd[],
+    cells: GridCell[],
+    points: Point[],
+): Diagram {
     if (ends.length === 0)
         return diagram;
 
@@ -135,15 +161,22 @@ function moveLineEnds(diagram: Diagram, node: DiagramNode, ends: LineEnd[], cell
     for (const [index, end] of ends.entries()) {
         const cell = cells[index];
         const sides = getCellSides(node, cell);
+        const hasPosition = end.side !== undefined && end.position !== undefined;
         let target = cell;
 
         if (end.side === undefined ? sides.length === 0 : !sides.includes(end.side)) {
             const rect = getCellRect(node, cell);
-            const point = end.side === undefined ? getCenter(rect) : getSideMiddle(rect, end.side);
-            target = node.cells[findAttachCell(node, point, end.side)];
+            const middle = end.side === undefined ? getCenter(rect) : getSideMiddle(rect, end.side);
+            target = node.cells[findAttachCell(node, hasPosition ? points[index] : middle, end.side)];
         }
 
-        targets.set(end, { ...end, cell: { row: target.row, column: target.column } });
+        targets.set(end, {
+            ...end,
+            cell: { row: target.row, column: target.column },
+            ...(hasPosition
+                ? { position: getPositionAt(getCellRect(node, target), end.side!, points[index]) }
+                : {}),
+        });
     }
 
     const lines = diagram.lines.map((line): DiagramLine => {
@@ -493,9 +526,10 @@ export function moveGridLine(
 
         return index === lineIndex ? Math.min(high, Math.max(low, value)) + Math.max(push, 0) : line + Math.abs(push);
     });
-    let next = updateNode(diagram, nodeId, isColumn
+    const patch = isColumn
         ? { x: node.x + Math.min(push, 0), width: node.width + Math.abs(push), columnLines: nextLines }
-        : { y: node.y + Math.min(push, 0), height: node.height + Math.abs(push), rowLines: nextLines });
+        : { y: node.y + Math.min(push, 0), height: node.height + Math.abs(push), rowLines: nextLines };
+    let next = keepEndPlaces(updateNode(diagram, nodeId, patch), node, { ...node, ...patch });
 
     // The pushed columns or rows keep their children in place within them.
     if (push !== 0) {
@@ -701,8 +735,13 @@ export function resizeBox(
     });
     let next = diagram;
 
-    for (const { node, resized } of changes)
+    // Line ends keep their places as children do: on the canvas, or in their cells when these scale with the box.
+    for (const { node, resized } of changes) {
         next = updateNode(next, node.id, resized);
+
+        if (!mode.proportional)
+            next = keepEndPlaces(next, node, resized);
+    }
 
     // Children keep their places in their cells, measured from the cell's top left corner. They move after every box
     // has its new size, so that a child that is resized as well moves from there.
@@ -886,7 +925,8 @@ export function mergeBoxes(diagram: Diagram, keptId: string, otherId: string): D
         const source = sources.get(end.nodeId!)!;
         return getPlacedCell(source, resolveEndCell(source, end));
     });
-    let next = moveLineEnds({ ...diagram, lines }, merged, ends, endCells);
+    const endPoints = ends.map((end) => getEndPoint(sources.get(end.nodeId!)!, end));
+    let next = moveLineEnds({ ...diagram, lines }, merged, ends, endCells, endPoints);
     next = {
         ...next,
         nodes: next.nodes.filter((node) => node.id !== other.id).map((node) => {

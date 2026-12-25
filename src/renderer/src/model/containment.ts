@@ -11,6 +11,7 @@ import {
     hasGrid,
     isSameCell,
 } from './grid';
+import { keepEndPlaces } from './lineCells';
 import type { Diagram, DiagramNode, Point, Rect } from './types';
 
 // Keeps contained nodes inside the cells of their containers, one grid step away from the cell's edges.
@@ -234,7 +235,7 @@ function growContainer(diagram: Diagram, id: string, referenceMap: Map<string, D
         && patch.columnLines!.every((value, index) => value === container.columnLines[index])
         && patch.rowLines!.every((value, index) => value === container.rowLines[index]);
 
-    return isUnchanged ? next : updateNode(next, id, patch);
+    return isUnchanged ? next : keepEndPlaces(updateNode(next, id, patch), container, { ...container, ...patch });
 }
 
 /** Grows the containers of the given nodes so that they hold those nodes. */

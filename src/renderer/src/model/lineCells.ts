@@ -1,12 +1,13 @@
-import { LINE_SIDES } from './constants';
-import { containsPoint, getBottom, getCenter, getRight } from './geometry';
+import { GRID_SIZE, LINE_SIDES } from './constants';
+import { containsPoint, getBottom, getCenter, getRight, snapToGrid } from './geometry';
 import { findCellIndex, getCellRect, getColumnCount, getRowCount } from './grid';
+import { isMark } from './marks';
 import type { CellRef, Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, LineSide, Point, Rect } from './types';
 
 // Line ends attach to cells. Only a cell on the outline of its box takes them, on the sides of the box it lies on, so
 // every attached end names the cell it comes from or goes to.
 
-/** A point where a line end can stay: the middle of the part of a box side that one cell covers. */
+/** A point where a line end stays by default: the middle of the part of a box side that one cell covers. */
 export interface CellAnchor {
     cell: CellRef;
     side: LineSide;
@@ -43,7 +44,106 @@ export function getSideMiddle(rect: Rect, side: LineSide): Point {
     }
 }
 
-/** Every point where a line end can stay on a box, one for each side of each outer cell, in reading order. */
+/** Where the part of a side that a cell covers starts along the side, and how long it is. */
+function getSideSpan(rect: Rect, side: LineSide): [number, number] {
+    return side === 'top' || side === 'bottom' ? [rect.x, rect.width] : [rect.y, rect.height];
+}
+
+function getAlongSide(side: LineSide, point: Point): number {
+    return side === 'top' || side === 'bottom' ? point.x : point.y;
+}
+
+/** Distance that a line end keeps from both ends of a side of a given length, so that it never leaves a corner. */
+function getSideMargin(length: number): number {
+    return Math.min(GRID_SIZE, length / 2);
+}
+
+/**
+ * Where a fixed end stays along its side, as `LineEnd.position` measures it, or `undefined` for the middle. A position
+ * too close to a corner of the cell, as after the cell shrank, moves away from it.
+ */
+export function getEndPosition(node: DiagramNode, end: LineEnd): number | undefined {
+    if (end.side === undefined || end.position === undefined || isMark(node))
+        return undefined;
+
+    const [, length] = getSideSpan(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
+    const margin = getSideMargin(length);
+    return Math.min(length - margin, Math.max(margin, end.position));
+}
+
+/** Canvas point at a position along the part of a side that a cell covers, or at its middle. */
+export function getSidePoint(rect: Rect, side: LineSide, position?: number): Point {
+    const middle = getSideMiddle(rect, side);
+
+    if (position === undefined)
+        return middle;
+
+    const [start] = getSideSpan(rect, side);
+    return side === 'top' || side === 'bottom'
+        ? { x: start + position, y: middle.y }
+        : { x: middle.x, y: start + position };
+}
+
+/**
+ * Position on a side of a cell for a point near it: the nearest step of the canvas grid, or `undefined` for the middle
+ * when that is nearer or within `middleReach`.
+ */
+export function snapToSide(rect: Rect, side: LineSide, point: Point, middleReach: number): number | undefined {
+    const [start, length] = getSideSpan(rect, side);
+    const margin = getSideMargin(length);
+    const low = Math.ceil((start + margin) / GRID_SIZE) * GRID_SIZE;
+    const high = Math.floor((start + length - margin) / GRID_SIZE) * GRID_SIZE;
+    const along = getAlongSide(side, point);
+    const snapped = Math.min(high, Math.max(low, snapToGrid(along)));
+    const distanceToMiddle = Math.abs(along - start - length / 2);
+
+    if (low > high || distanceToMiddle <= Math.max(middleReach, Math.abs(along - snapped)))
+        return undefined;
+
+    return snapped - start;
+}
+
+/** A fixed end at the place on its side where it was attached. At the middle, it records no position. */
+export function withEndPosition(node: DiagramNode, end: LineEnd): LineEnd {
+    const { position: _, ...middle } = end;
+
+    if (end.side === undefined || isMark(node))
+        return middle;
+
+    const [start, length] = getSideSpan(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
+    const position = Math.round((getAlongSide(end.side, end) - start) * 100) / 100;
+    return Math.abs(position - length / 2) < 0.01 ? middle : { ...middle, position };
+}
+
+/** Position on a side of a cell, for an end that stays at a canvas point although its cell changed. */
+export function getPositionAt(rect: Rect, side: LineSide, point: Point): number {
+    return getAlongSide(side, point) - getSideSpan(rect, side)[0];
+}
+
+/**
+ * Keeps the fixed ends of lines where they are on the canvas after a box changed its size or the lines between its
+ * cells. The end of a cell that moved as a whole goes along with it.
+ */
+export function keepEndPlaces(diagram: Diagram, before: DiagramNode, after: DiagramNode): Diagram {
+    const keepPlace = (end: LineEnd): LineEnd => {
+        const position = end.nodeId === before.id ? getEndPosition(before, end) : undefined;
+
+        if (position === undefined)
+            return end;
+
+        const index = resolveEndCell(before, end);
+        const [oldStart, oldLength] = getSideSpan(getCellRect(before, before.cells[index]), end.side!);
+        const [start, length] = getSideSpan(getCellRect(after, after.cells[index]), end.side!);
+        return start === oldStart || length === oldLength ? end : { ...end, position: position + oldStart - start };
+    };
+    const lines = diagram.lines.map((line): DiagramLine => {
+        const [start, end] = [keepPlace(line.start), keepPlace(line.end)];
+        return start === line.start && end === line.end ? line : { ...line, start, end };
+    });
+    return lines.every((line, index) => line === diagram.lines[index]) ? diagram : { ...diagram, lines };
+}
+
+/** The middle of each side of each outer cell of a box, in reading order. */
 export function getCellAnchors(node: DiagramNode): CellAnchor[] {
     return node.cells.flatMap((cell) => {
         const rect = getCellRect(node, cell);
@@ -132,14 +232,12 @@ export function assignLineCells(diagram: Diagram, nodeMap: ReadonlyMap<string, D
     return changed ? { ...diagram, lines } : diagram;
 }
 
-function distanceToSide(rect: Rect, side: LineSide, point: Point): number {
-    const isVertical = side === 'left' || side === 'right';
-    const position = isVertical ? point.y : point.x;
-    const [min, max] = isVertical ? [rect.y, getBottom(rect)] : [rect.x, getRight(rect)];
-    const fixed = getSideMiddle(rect, side);
-    const across = isVertical ? Math.abs(point.x - fixed.x) : Math.abs(point.y - fixed.y);
-    const along = position < min ? min - position : position > max ? position - max : 0;
-    return Math.hypot(across, along);
+/** Distance from a point to the part of a side that a cell covers. */
+export function distanceToSide(rect: Rect, side: LineSide, point: Point): number {
+    const [start, length] = getSideSpan(rect, side);
+    const position = getAlongSide(side, point) - start;
+    const nearest = getSidePoint(rect, side, Math.min(length, Math.max(0, position)));
+    return Math.hypot(point.x - nearest.x, point.y - nearest.y);
 }
 
 function distanceToRect(rect: Rect, point: Point): number {

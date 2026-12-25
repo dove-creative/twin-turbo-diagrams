@@ -1,8 +1,16 @@
-import { getBottom, getCenter, getRight } from '../model/geometry';
-import { getColumnCount, getColumnEdges, getRowCount, getRowEdges, isSameCell } from '../model/grid';
+import { containsPoint, getBottom, getCenter, getRight } from '../model/geometry';
+import {
+    findCellIndex,
+    getCellRect,
+    getColumnCount,
+    getColumnEdges,
+    getRowCount,
+    getRowEdges,
+    isSameCell,
+} from '../model/grid';
 import type { GridAxis } from '../model/gridEditing';
+import { distanceToSide, getCellAnchors, getSidePoint, snapToSide, type CellAnchor } from '../model/lineCells';
 import { isMark } from '../model/marks';
-import { getCellAnchors, type CellAnchor } from '../model/lineCells';
 import { SIDE_DIRECTIONS } from '../model/routing';
 import type { CellRef, DiagramNode, LineSide, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
@@ -13,6 +21,12 @@ export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 /** Screen distance, in pixels, from a node side to its connection handle. */
 export const CONNECTION_HANDLE_OFFSET = 16;
+/** Screen distance within which a dragged line end stays on a side of a box, at the nearest step of the grid. */
+const SIDE_HIT_DISTANCE = 8;
+/** Screen distance within which a dragged line end stays on the middle of a side. */
+const ANCHOR_HIT_DISTANCE = 10;
+/** Screen distance along a side within which the middle wins over a step of the grid. */
+const MIDDLE_SNAP_DISTANCE = 4;
 /** Shortest segment on screen that gets a handle, so that the handle stays clear of the line ends. */
 const MIN_SEGMENT_HANDLE_LENGTH = 24;
 /** Smallest width and height on screen of a text, or a box selected with other nodes, that shows resize handles. */
@@ -119,24 +133,62 @@ function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
     ];
 }
 
-/** A connection anchor: the side of an outer cell that a fixed line end stays on. */
+/** A connection anchor: the side of an outer cell that a fixed line end stays on, and where. */
 export interface AnchorRef {
     cell: CellRef;
     side: LineSide;
+    /** Place along the side, as `LineEnd.position`. Without it, the anchor is the middle. */
+    position?: number;
 }
 
 export function isSameAnchor(first: AnchorRef | null, second: AnchorRef | null): boolean {
-    return first !== null && second !== null && first.side === second.side && isSameCell(first.cell, second.cell);
+    return first !== null && second !== null && first.side === second.side && first.position === second.position
+        && isSameCell(first.cell, second.cell);
 }
 
 export function getAnchorKey({ cell, side }: AnchorRef): string {
     return `${cell.row}-${cell.column}-${side}`;
 }
 
+export function getAnchorPoint(node: DiagramNode, { cell, side, position }: AnchorRef): Point {
+    return getSidePoint(getCellRect(node, node.cells[findCellIndex(node, cell)]), side, position);
+}
+
 /**
- * Screen positions of the connection anchors, where a fixed line end attaches: the middle of each side of each cell
- * on the outline.
+ * Anchors of a node that take a line end dragged to a screen point, with their distances: on each side near the point,
+ * the nearest step of the grid or the middle. Inside a small box, a side reaches only halfway to the middle of the
+ * box, so that the space between the sides stays free. A mark takes ends only at the middle of its sides, which reach
+ * halfway as well.
  */
+export function getAnchorHits(
+    node: DiagramNode,
+    screen: Point,
+    viewport: Viewport,
+): { anchor: AnchorRef; distance: number }[] {
+    const { zoom } = viewport;
+    const world = { x: (screen.x - viewport.x) / zoom, y: (screen.y - viewport.y) / zoom };
+    const halfway = Math.min(node.width, node.height) * zoom / 4;
+    const reach = containsPoint(node, world) ? Math.min(SIDE_HIT_DISTANCE, halfway) : SIDE_HIT_DISTANCE;
+
+    return getCellAnchors(node).flatMap(({ cell, side, point }) => {
+        const distanceToMiddle = Math.hypot(point.x - world.x, point.y - world.y) * zoom;
+
+        if (isMark(node))
+            return distanceToMiddle <= halfway ? [{ anchor: { cell, side }, distance: distanceToMiddle }] : [];
+
+        const rect = getCellRect(node, node.cells[findCellIndex(node, cell)]);
+        const distance = distanceToSide(rect, side, world) * zoom;
+
+        if (distance <= reach) {
+            const position = snapToSide(rect, side, world, MIDDLE_SNAP_DISTANCE / zoom);
+            return [{ anchor: { cell, side, position }, distance }];
+        }
+
+        return distanceToMiddle <= ANCHOR_HIT_DISTANCE ? [{ anchor: { cell, side }, distance }] : [];
+    });
+}
+
+/** Screen positions of the anchors that a node shows: the middle of each side of each cell on the outline. */
 export function getAnchorPoints(node: DiagramNode, viewport: Viewport): CellAnchor[] {
     return getCellAnchors(node).map((anchor) => ({ ...anchor, point: toScreen(anchor.point, viewport) }));
 }

@@ -14,7 +14,7 @@ import {
     isValidGrid,
 } from '../grid';
 import { normalizeColor } from '../htmlText';
-import { assignLineCells, getSideMiddle, resolveEndCell } from '../lineCells';
+import { assignLineCells, getEndPosition, getSidePoint, resolveEndCell, withEndPosition } from '../lineCells';
 import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
 import type { MarkType } from '../marks';
 import { getManualRoute, routeLine } from '../routing';
@@ -160,7 +160,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
                 const ownerCell = owner?.cell ? findCellIndex(node, owner.cell) : -1;
                 const at = readConnectionPoint(item.style, prefix, node)
                     ?? getCenter(ownerCell >= 0 ? getCellRect(node, node.cells[ownerCell]) : node);
-                return { nodeId: node.id, ...at, ...(side ? { side } : {}) };
+                return withEndPosition(node, { nodeId: node.id, ...at, ...(side ? { side } : {}) });
             }
 
             if (!point)
@@ -242,25 +242,32 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
 
 /**
  * Gives each attached end the outer cell at its connection point, once merging has made the boxes final. A line drawn
- * to one of the merged boxes keeps the cell that the box became. A fixed end moves to the middle of the part of its
- * side that its cell covers. A path kept as drawn becomes automatic again if the final boxes route it the same way.
+ * to one of the merged boxes keeps the cell that the box became. A fixed end keeps its place along the part of its side
+ * that its cell covers, away from the corners. A path kept as drawn becomes automatic again if the final boxes route
+ * it the same way.
  */
 function attachLineCells(diagram: Diagram, report: Report): Diagram {
     const nodes = buildNodeMap(diagram);
-
-    for (const end of diagram.lines.flatMap((line) => [line.start, line.end])) {
+    const placeEnd = (end: LineEnd): LineEnd => {
         const node = end.nodeId === null ? undefined : nodes.get(end.nodeId);
 
         if (node === undefined || end.side === undefined)
-            continue;
+            return end;
 
-        const anchor = getSideMiddle(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
+        const placed = withEndPosition(node, end);
+        const rect = getCellRect(node, node.cells[resolveEndCell(node, placed)]);
+        const position = getEndPosition(node, placed);
+        const point = getSidePoint(rect, end.side, position);
 
-        if (Math.abs(anchor.x - end.x) > 0.01 || Math.abs(anchor.y - end.y) > 0.01)
-            report('centeredConnections');
-    }
+        if (Math.abs(point.x - end.x) > 0.02 || Math.abs(point.y - end.y) > 0.02)
+            report('movedConnections');
 
-    const attached = assignLineCells(diagram, nodes);
+        return position === undefined ? placed : { ...placed, position };
+    };
+    const placedLines = diagram.lines.map((line) => {
+        return { ...line, start: placeEnd(line.start), end: placeEnd(line.end) };
+    });
+    const attached = assignLineCells({ ...diagram, lines: placedLines }, nodes);
     const isSamePath = (first: Point[], second: Point[]) => first.length === second.length
         && first.every((point, index) => Math.hypot(point.x - second[index].x, point.y - second[index].y) < 0.01);
     const lines = attached.lines.map((line) => {

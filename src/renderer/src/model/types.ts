@@ -118,6 +118,11 @@ export interface LineEnd {
     cell?: CellRef;
     /** Side of the attached cell that the end stays on. Without it, the route picks among the cell's outer sides. */
     side?: LineSide;
+    /**
+     * Where on `side` the end stays: the distance from the left or top end of the cell's part of that side. Without
+     * it, the end stays at the middle. Marks take lines only at the middle, so they ignore it.
+     */
+    position?: number;
 }
 
 /** Where a label stands along its line. */

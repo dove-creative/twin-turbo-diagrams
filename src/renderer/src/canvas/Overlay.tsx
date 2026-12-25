@@ -4,6 +4,7 @@ import type { DiagramNode, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 import {
     getAnchorKey,
+    getAnchorPoint,
     getAnchorPoints,
     getConnectionHandlePoints,
     getGridEditNode,
@@ -12,7 +13,6 @@ import {
     getSegmentHandlePoints,
     getShapedLineId,
     hasResizeHandles,
-    isSameAnchor,
     toScreen,
     toScreenRect,
     type AnchorRef,
@@ -25,7 +25,7 @@ export interface OverlayState {
     highlightId: string | null;
     /** Node whose side anchors show while a line end is dragged. */
     anchorNodeId: string | null;
-    /** Anchor that the dragged line end stays on, or `null` for an automatic side. */
+    /** Place on a side that the dragged line end stays on, or `null` for an automatic side. */
     anchor: AnchorRef | null;
 }
 
@@ -82,22 +82,29 @@ export function Overlay(props: OverlayProps) {
     const showsHoverAnchors = props.showConnectionHandles && hoveredNode !== null && !isMark(hoveredNode)
         && !hasResizeHandles(hoveredNode, selection, viewport);
 
-    // Anchors look like draw.io connection points. A circle marks the one a dragged line end will stay on.
-    const renderAnchors = (node: DiagramNode, active: AnchorRef | null) => (
-        getAnchorPoints(node, viewport).map((anchor) => {
-            const { x, y } = anchor.point;
-            return (
-                <g key={getAnchorKey(anchor)}>
-                    <path
-                        className="overlay-anchor"
-                        d={`M${x - ANCHOR_SIZE} ${y - ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y + ANCHOR_SIZE}`
-                            + `M${x - ANCHOR_SIZE} ${y + ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y - ANCHOR_SIZE}`}
-                    />
-                    {isSameAnchor(anchor, active) && <circle className="overlay-anchor-active" cx={x} cy={y} r={7} />}
-                </g>
-            );
-        })
-    );
+    // Anchors look like draw.io connection points. A circle marks the place that a dragged line end will stay on, which
+    // can also lie between the anchors.
+    const renderAnchors = (node: DiagramNode, active: AnchorRef | null) => {
+        const activePoint = active === null ? null : toScreen(getAnchorPoint(node, active), viewport);
+        return (
+            <>
+                {getAnchorPoints(node, viewport).map((anchor) => {
+                    const { x, y } = anchor.point;
+                    return (
+                        <path
+                            key={getAnchorKey(anchor)}
+                            className="overlay-anchor"
+                            d={`M${x - ANCHOR_SIZE} ${y - ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y + ANCHOR_SIZE}`
+                                + `M${x - ANCHOR_SIZE} ${y + ANCHOR_SIZE}L${x + ANCHOR_SIZE} ${y - ANCHOR_SIZE}`}
+                        />
+                    );
+                })}
+
+                {activePoint !== null
+                    && <circle className="overlay-anchor-active" cx={activePoint.x} cy={activePoint.y} r={7} />}
+            </>
+        );
+    };
 
     const renderRect = (rect: Rect, className: string, key?: string) => {
         const screen = toScreenRect(rect, viewport);

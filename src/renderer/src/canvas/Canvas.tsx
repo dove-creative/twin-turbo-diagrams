@@ -39,7 +39,7 @@ import {
 } from '../model/geometry';
 import { findCellIndex, getCellIndexAt, hasGrid } from '../model/grid';
 import { moveGridLine, resizeBox, type GridAxis } from '../model/gridEditing';
-import { findAttachCell, type CellAnchor } from '../model/lineCells';
+import { findAttachCell, getEndPosition, type CellAnchor } from '../model/lineCells';
 import { layOutLabels, withLineLabel } from '../model/lineLabels';
 import { isMark } from '../model/marks';
 import { moveSegment, routeLine } from '../model/routing';
@@ -90,6 +90,8 @@ import {
 import { ContextMenu } from '../ui/ContextMenu';
 import {
     CONNECTION_HANDLE_OFFSET,
+    getAnchorHits,
+    getAnchorPoint,
     getAnchorPoints,
     getConnectionHandlePoints,
     getGridEditNode,
@@ -119,8 +121,6 @@ const HANDLE_HIT_DISTANCE = 6;
 const LINE_END_HIT_DISTANCE = 7;
 const SEGMENT_HIT_DISTANCE = 7;
 const CONNECTION_HIT_DISTANCE = 8;
-/** Screen distance within which a dragged line end stays on a side's anchor. */
-const ANCHOR_HIT_DISTANCE = 10;
 /** Screen distance within which pressing an anchor starts a fixed line. It is smaller, so a small box still moves. */
 const ANCHOR_START_DISTANCE = 6;
 const LINE_HIT_DISTANCE = 5;
@@ -128,6 +128,8 @@ const LINE_HIT_DISTANCE = 5;
 const LABEL_SNAP_DISTANCE = 5;
 const GRID_LINE_HIT_DISTANCE = 4;
 const MIN_LINE_LENGTH = 6;
+/** Smallest screen distance from one end of a line at which its other end takes the same side of the same cell. */
+const MIN_LOOP_DISTANCE = 16;
 
 /** Where an item is before a move: the container that it belongs to, and every box around it. */
 interface Origin {
@@ -246,15 +248,24 @@ type Gesture =
     | { kind: 'resize'; nodeId: string; boxIds: string[]; handle: ResizeHandle; baseDiagram: Diagram }
     | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
-    | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean }
+    | {
+        kind: 'line-end';
+        lineId: string;
+        which: 'start' | 'end';
+        isNew: boolean;
+        startClient: Point;
+        hasMoved: boolean;
+    }
     | { kind: 'segment'; lineId: string; index: number; baseRoute: Point[]; startClient: Point; hasMoved: boolean }
     | { kind: 'label'; label: LabelRef; baseOffset: Point; startClient: Point; startWorld: Point; hasMoved: boolean };
 
-/** Cell that a line end attaches to, and the side it stays on, or `null` for an automatic side. */
+/** Cell that a line end attaches to, and the place on a side where it stays, or no side for an automatic one. */
 interface Attachment {
     node: DiagramNode;
     cell: CellRef;
     side: LineSide | null;
+    /** Place along the side, as `LineEnd.position`. */
+    position?: number;
 }
 
 /** The anchor nearest a screen point within a distance. Anchors of stacked rows can lie close together. */
@@ -275,8 +286,15 @@ function findNearestAnchor(anchors: CellAnchor[], screen: Point, distance: numbe
 }
 
 /** A line end attached as the pointer found it, at a canvas point. */
-function toLineEnd({ node, cell, side }: Attachment, point: Point): LineEnd {
-    return { nodeId: node.id, x: point.x, y: point.y, cell, ...(side === null ? {} : { side }) };
+function toLineEnd({ node, cell, side, position }: Attachment, point: Point): LineEnd {
+    return {
+        nodeId: node.id,
+        x: point.x,
+        y: point.y,
+        cell,
+        ...(side === null ? {} : { side }),
+        ...(position === undefined ? {} : { position }),
+    };
 }
 
 /** Cell whose menu is open, and where the pointer opened it in the window. */
@@ -445,13 +463,13 @@ export function Canvas() {
     };
 
     /**
-     * A point near an anchor fixes the end on that side of its cell. Elsewhere on a node, the end attaches to the outer
-     * cell under the point, or the nearest one, and the route picks the side. The anchors of a mark lie close to its
-     * middle, so they reach only half of the way there.
+     * A point near a side fixes the end on that side of its cell, at the nearest step of the grid or at the middle.
+     * Elsewhere on a node, the end attaches to the outer cell under the point, or the nearest one, and the route picks
+     * the side.
      *
-     * `otherEnd` is the other end of the line. The node that it attaches to takes this end only at another anchor, so
-     * that a line dragged over its own node, or let go on it, does not loop by accident. The containers of that node
-     * take no end.
+     * `otherEnd` is the other end of the line. The node that it attaches to takes this end only on a side and away from
+     * that end, so that a line dragged over its own node, or let go on it, does not loop by accident. The containers of
+     * that node take no end.
      */
     const hitTestAttachment = (
         state: EditorState,
@@ -461,42 +479,40 @@ export function Canvas() {
     ): Attachment | null => {
         const otherId = otherEnd?.nodeId ?? null;
         const excludedIds = otherId === null ? new Set<string>() : getAncestorIds(state.diagram, otherId).add(otherId);
-        const otherAnchor = otherEnd?.cell === undefined || otherEnd.side === undefined
-            ? null
-            : { cell: otherEnd.cell, side: otherEnd.side };
-        let nearest: Attachment | null = null;
-        let nearestDistance = ANCHOR_HIT_DISTANCE;
+        const isAtOtherEnd = (node: DiagramNode, anchor: AnchorRef): boolean => {
+            if (node.id !== otherId || otherEnd?.cell === undefined || otherEnd.side === undefined)
+                return false;
 
-        // Later nodes are drawn above earlier ones, so they win a tie.
-        for (const node of getRenderOrder(state.diagram)) {
+            const other = { cell: otherEnd.cell, side: otherEnd.side, position: getEndPosition(node, otherEnd) };
+            const point = toScreen(getAnchorPoint(node, other), state.viewport);
+            const isNear = Math.hypot(point.x - screen.x, point.y - screen.y) < MIN_LOOP_DISTANCE;
+            return isSameAnchor(isNear ? { ...anchor, position: other.position } : anchor, other);
+        };
+        const topmost = findTopmostNodeAt(state.diagram, world, { excludedIds });
+        let nearest: Attachment | null = null;
+        let nearestDistance = Infinity;
+
+        // Later nodes are drawn above earlier ones, so they win a tie. Of two boxes that touch, the one under the
+        // pointer wins.
+        const nodes = getRenderOrder(state.diagram).filter((node) => node !== topmost);
+
+        for (const node of topmost === null ? nodes : [...nodes, topmost]) {
             if (excludedIds.has(node.id) && node.id !== otherId)
                 continue;
 
-            const reach = isMark(node) ? node.width * state.viewport.zoom / 4 : ANCHOR_HIT_DISTANCE;
-
-            for (const { cell, side, point } of getAnchorPoints(node, state.viewport)) {
-                if (node.id === otherId && isSameAnchor({ cell, side }, otherAnchor))
-                    continue;
-
-                const distance = Math.hypot(point.x - screen.x, point.y - screen.y);
-
-                if (distance <= Math.min(reach, nearestDistance)) {
-                    nearest = { node, cell, side };
+            for (const { anchor, distance } of getAnchorHits(node, screen, state.viewport)) {
+                if (distance <= nearestDistance && !isAtOtherEnd(node, anchor)) {
+                    nearest = { node, ...anchor };
                     nearestDistance = distance;
                 }
             }
         }
 
-        if (nearest !== null)
+        if (nearest !== null || topmost === null)
             return nearest;
 
-        const node = findTopmostNodeAt(state.diagram, world, { excludedIds });
-
-        if (node === null)
-            return null;
-
-        const { row, column } = node.cells[findAttachCell(node, world)];
-        return { node, cell: { row, column }, side: null };
+        const { row, column } = topmost.cells[findAttachCell(topmost, world)];
+        return { node: topmost, cell: { row, column }, side: null };
     };
 
     const hitTestLine = (state: EditorState, world: Point): string | null => {
@@ -557,7 +573,14 @@ export function Canvas() {
         beginGesture();
         updateGesture(addLine(current, line));
         setSelection(EMPTY_SELECTION);
-        startGesture(event, { kind: 'line-end', lineId: line.id, which: 'end', isNew: true });
+        startGesture(event, {
+            kind: 'line-end',
+            lineId: line.id,
+            which: 'end',
+            isNew: true,
+            startClient: { x: event.clientX, y: event.clientY },
+            hasMoved: false,
+        });
     };
 
     const startMove = (
@@ -668,7 +691,14 @@ export function Canvas() {
 
         if (handleHit?.kind === 'line-end') {
             beginGesture();
-            startGesture(event, { kind: 'line-end', lineId: handleHit.lineId, which: handleHit.which, isNew: false });
+            startGesture(event, {
+                kind: 'line-end',
+                lineId: handleHit.lineId,
+                which: handleHit.which,
+                isNew: false,
+                startClient: { x: event.clientX, y: event.clientY },
+                hasMoved: false,
+            });
             return;
         }
 
@@ -888,6 +918,19 @@ export function Canvas() {
                 if (line === undefined)
                     return;
 
+                // A press that hardly moves changes nothing, so a click on an end does not fix it where it is.
+                if (!gesture.hasMoved) {
+                    const distance = Math.hypot(
+                        event.clientX - gesture.startClient.x,
+                        event.clientY - gesture.startClient.y,
+                    );
+
+                    if (distance < DRAG_THRESHOLD)
+                        return;
+
+                    gesture.hasMoved = true;
+                }
+
                 const otherEnd = gesture.which === 'end' ? line.start : line.end;
                 const otherNode = state.diagram.nodes.find((node) => node.id === otherEnd.nodeId);
                 const screen = toLocal(event.clientX, event.clientY);
@@ -920,7 +963,7 @@ export function Canvas() {
                     ...EMPTY_OVERLAY,
                     highlightId: target?.node.id ?? null,
                     anchorNodeId: target?.node.id ?? (isOverOtherNode ? otherNode.id : null),
-                    anchor: target === null || target.side === null ? null : { cell: target.cell, side: target.side },
+                    anchor: target === null || target.side === null ? null : { ...target, side: target.side },
                 });
                 break;
             }
@@ -1048,6 +1091,11 @@ export function Canvas() {
             }
 
             case 'line-end': {
+                if (!gesture.hasMoved) {
+                    cancelGesture();
+                    return;
+                }
+
                 if (!gesture.isNew) {
                     endGesture();
                     return;

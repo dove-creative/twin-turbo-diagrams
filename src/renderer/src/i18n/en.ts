@@ -130,7 +130,7 @@ export const en: Messages = {
         missingLineEnds: 'Lines whose ends cannot be found are left out.',
         manualRoutes: 'Curved or hand-drawn routes become the editor\'s automatic routes.',
         lineWidths: 'Line widths are reset to the default.',
-        centeredConnections: 'Connection points on a side move to the middle of the side that their cell takes up.',
+        movedConnections: 'Connection points that take no line ends move to the nearest place on the same side.',
         mismatchedCells: 'Cells of boxes with inconsistent cell data come in as separate boxes.',
         classCompartments: 'Compartments of UML classes come in as cells.',
         mismatchedTables: 'Tables whose cells do not line up come in as separate shapes.',
@@ -667,11 +667,13 @@ export const en: Messages = {
                 + 'Lines without end markers stay as they are.',
             'Line ends attach to the cells of a box. With the mouse over a box, a × connection point appears in the '
                 + 'middle of each side of its outer cells. Start a line from a connection point, or drop a line end on '
-                + 'one, and the line stays fixed to that point when the box moves. Dropped inside a box, the end '
-                + 'attaches to the outer cell where it lands, and the side it attaches to depends on where it is.',
+                + 'one, and the line stays fixed to that point when the box moves. Dropped elsewhere on a side, the '
+                + 'end stays fixed to the nearest grid step. Dropped inside a box, the end attaches to the outer cell '
+                + 'where it lands, and the side it attaches to depends on where it is.',
             'A selected line shows a dot in the middle of each segment. Drag a dot to move its segment by grid steps. '
                 + 'A moved segment stays where it is when boxes move.',
-            'Drop the end of a line on another connection point of the same box to make a line that comes back to it.',
+            'Drop the end of a line on another connection point of the same box, or elsewhere on its sides, to make a '
+                + 'line that comes back to it.',
             'Double-click a line, or select it and press `Enter`, to write a label at its middle. ‘Line labels’ in the '
                 + 'Properties panel also writes labels at its start and end. Labels stand beside the line in its color '
                 + 'and move along with it. Drag a label to move it, and press ‘Reset label positions’ to put it back.',
