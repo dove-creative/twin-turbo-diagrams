@@ -1,20 +1,10 @@
+import { MARKER_DIMENSIONS } from '../model/constants';
 import type { LineMarker, Point } from '../model/types';
 
 // End marker shapes of a line. A shape is drawn in a local frame whose tip is at the origin and which points along +x.
 
 export const INK = '#111111';
 export const MARKER_STROKE_WIDTH = 1.2;
-
-/** Length along the line and half of the width across it, at a marker size of 100%. */
-const MARKER_DIMENSIONS: Record<Exclude<LineMarker, 'none'>, { length: number; halfWidth: number }> = {
-    arrow: { length: 20, halfWidth: 10 },
-    triangle: { length: 20, halfWidth: 10 },
-    'hollow-triangle': { length: 20, halfWidth: 10 },
-    diamond: { length: 24, halfWidth: 9 },
-    'hollow-diamond': { length: 24, halfWidth: 9 },
-    circle: { length: 14, halfWidth: 7 },
-    'hollow-circle': { length: 14, halfWidth: 7 },
-};
 
 export interface RouteEnd {
     tip: Point;

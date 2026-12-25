@@ -1,5 +1,5 @@
 import type { Messages } from '../i18n/messages';
-import type { LineMarker, LineSide, NodeType } from './types';
+import type { LabelPlace, LineMarker, LineSide, NodeType } from './types';
 
 export const GRID_SIZE = 10;
 export const TITLE_HEIGHT = 30;
@@ -17,6 +17,8 @@ export const TEXT_PADDING = 4;
 export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: number }> = {
     box: { width: 120, height: 40 },
     text: { width: 60, height: LINE_HEIGHT + TEXT_PADDING * 2 },
+    start: { width: 20, height: 20 },
+    end: { width: 20, height: 20 },
 };
 
 /** A titled box is a box with a title row above its body row. */
@@ -26,12 +28,16 @@ export const DEFAULT_TITLED_BOX_SIZE = { width: 200, height: 120 };
 export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
     box: 12,
     text: FONT_SIZE,
+    start: FONT_SIZE,
+    end: FONT_SIZE,
 };
 
-/** Background of a new node. A text node has no background. */
+/** Background of a new node. Only boxes have one. */
 export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
     box: '#ffffff',
     text: 'none',
+    start: 'none',
+    end: 'none',
 };
 
 export const TRANSPARENT_FILL = 'none';
@@ -78,6 +84,22 @@ export const LINE_MARKERS: readonly LineMarker[] = [
 ];
 
 export const LINE_SIDES: readonly LineSide[] = ['top', 'right', 'bottom', 'left'];
+
+/** Places of the labels of a line, along the line. */
+export const LABEL_PLACES: readonly LabelPlace[] = ['start', 'middle', 'end'];
+/** Size of the text of a line's labels, in pixels. */
+export const LABEL_FONT_SIZE = 12;
+
+/** Length of a marker along the line and half of its width across it, at a marker size of 100%. */
+export const MARKER_DIMENSIONS: Record<Exclude<LineMarker, 'none'>, { length: number; halfWidth: number }> = {
+    arrow: { length: 20, halfWidth: 10 },
+    triangle: { length: 20, halfWidth: 10 },
+    'hollow-triangle': { length: 20, halfWidth: 10 },
+    diamond: { length: 24, halfWidth: 9 },
+    'hollow-diamond': { length: 24, halfWidth: 9 },
+    circle: { length: 14, halfWidth: 7 },
+    'hollow-circle': { length: 14, halfWidth: 7 },
+};
 
 export const DEFAULT_MARKER_SIZE = 100;
 /** Color of a line and its end markers until the user picks another. */

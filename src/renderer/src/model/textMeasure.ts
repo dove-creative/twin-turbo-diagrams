@@ -1,5 +1,5 @@
 import { FONT_FAMILY, FONT_SIZE, LINE_HEIGHT, MIN_NODE_SIZE, TEXT_PADDING } from './constants';
-import { getTextRuns, splitTextLines, type StyledText } from './richText';
+import { DEFAULT_LINE_SPACING, getTextRuns, PLAIN_STYLE, splitTextLines, type StyledText } from './richText';
 import type { DiagramNode, GridCell, TextStyle } from './types';
 
 let measureContext: CanvasRenderingContext2D | null = null;
@@ -16,6 +16,42 @@ function getCanvasFont(style: TextStyle, fontSize: number): string {
 /** Height of a line of a cell's text: the default line height scaled to the text's size, times its line spacing. */
 export function getLineHeight(cell: TextLayout): number {
     return LINE_HEIGHT * cell.fontSize / FONT_SIZE * cell.lineSpacing / 100;
+}
+
+/** Height of a font above its baseline and in total. */
+export interface FontMetrics {
+    ascent: number;
+    height: number;
+}
+
+const fontMetrics = new Map<number, FontMetrics>();
+
+export function getFontMetrics(fontSize: number): FontMetrics {
+    const known = fontMetrics.get(fontSize);
+
+    if (known !== undefined)
+        return known;
+
+    const context = document.createElement('canvas').getContext('2d')!;
+    context.font = getCanvasFont(PLAIN_STYLE, fontSize);
+    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = context.measureText('');
+    const metrics = { ascent, height: ascent + descent };
+    fontMetrics.set(fontSize, metrics);
+    return metrics;
+}
+
+/** Size of text in one style that breaks only where its line breaks are. */
+export function measurePlainText(
+    text: string,
+    fontSize: number,
+): { width: number; height: number; lineHeight: number } {
+    measureContext ??= document.createElement('canvas').getContext('2d')!;
+    measureContext.font = getCanvasFont(PLAIN_STYLE, fontSize);
+
+    const lines = text.split('\n');
+    const lineHeight = getLineHeight({ fontSize, lineSpacing: DEFAULT_LINE_SPACING });
+    const width = Math.max(...lines.map((line) => measureContext!.measureText(line).width));
+    return { width, height: lines.length * lineHeight, lineHeight };
 }
 
 /** Width of a text node whose widest line has the given width. */

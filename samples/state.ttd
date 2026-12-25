@@ -1,0 +1,248 @@
+{
+  "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
+  "format": "twin-turbo-diagrams",
+  "version": 8,
+  "summary": "소장본 한 권이 대출과 예약을 거치며 바뀌는 상태를 그린 상태 다이어그램이다.",
+  "pages": [
+    {
+      "id": "state",
+      "name": "State Diagram",
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "x": 40,
+          "y": 140,
+          "width": 20,
+          "height": 20
+        },
+        {
+          "id": "available",
+          "type": "box",
+          "x": 140,
+          "y": 130,
+          "width": 140,
+          "height": 60,
+          "rows": [30, 30],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "text": "Available",
+              "bold": true,
+              "fontSize": 12,
+              "fill": "#dae8fc"
+            },
+            {
+              "row": 1,
+              "column": 0,
+              "text": "entry / shelve",
+              "fontSize": 12
+            }
+          ],
+          "summary": "서가에 있어 누구나 빌릴 수 있는 상태이다."
+        },
+        {
+          "id": "reserved",
+          "type": "box",
+          "text": "Reserved",
+          "x": 330,
+          "y": 40,
+          "width": 120,
+          "height": 40,
+          "bold": true,
+          "fontSize": 12,
+          "fill": "#fff2cc",
+          "summary": "예약한 회원만 빌릴 수 있는 상태이다."
+        },
+        {
+          "id": "on-loan",
+          "type": "box",
+          "x": 500,
+          "y": 130,
+          "width": 140,
+          "height": 60,
+          "rows": [30, 30],
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "text": "On Loan",
+              "bold": true,
+              "fontSize": 12,
+              "fill": "#d5e8d4"
+            },
+            {
+              "row": 1,
+              "column": 0,
+              "text": "entry / set due date",
+              "fontSize": 12
+            }
+          ],
+          "summary": "회원 한 명이 빌려 간 상태이다."
+        },
+        {
+          "id": "lost",
+          "type": "box",
+          "text": "Lost",
+          "x": 510,
+          "y": 270,
+          "width": 120,
+          "height": 40,
+          "bold": true,
+          "fontSize": 12,
+          "fill": "#f8cecc",
+          "summary": "빌려 간 회원이 분실을 신고한 상태이다."
+        },
+        {
+          "id": "end",
+          "type": "end",
+          "x": 730,
+          "y": 280,
+          "width": 20,
+          "height": 20,
+          "summary": "장서 목록에서 지운다."
+        }
+      ],
+      "lines": [
+        {
+          "id": "register",
+          "from": "start",
+          "fromCell": [0, 0],
+          "to": "available",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [60, 150],
+            [140, 150]
+          ]
+        },
+        {
+          "id": "reserve",
+          "from": "available",
+          "fromCell": [0, 0],
+          "fromSide": "top",
+          "to": "reserved",
+          "toCell": [0, 0],
+          "toSide": "left",
+          "label": "reserve",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [210, 130],
+            [210, 60],
+            [330, 60]
+          ]
+        },
+        {
+          "id": "pick-up",
+          "from": "reserved",
+          "fromCell": [0, 0],
+          "fromSide": "right",
+          "to": "on-loan",
+          "toCell": [0, 0],
+          "toSide": "top",
+          "label": "check out",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [450, 60],
+            [570, 60],
+            [570, 130]
+          ]
+        },
+        {
+          "id": "check-out",
+          "from": "available",
+          "fromCell": [0, 0],
+          "fromSide": "right",
+          "to": "on-loan",
+          "toCell": [0, 0],
+          "toSide": "left",
+          "label": "check out",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [280, 145],
+            [500, 145]
+          ]
+        },
+        {
+          "id": "return",
+          "from": "on-loan",
+          "fromCell": [1, 0],
+          "fromSide": "left",
+          "to": "available",
+          "toCell": [1, 0],
+          "toSide": "right",
+          "label": "return",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [500, 175],
+            [280, 175]
+          ]
+        },
+        {
+          "id": "renew",
+          "from": "on-loan",
+          "fromCell": [0, 0],
+          "fromSide": "right",
+          "to": "on-loan",
+          "toCell": [1, 0],
+          "toSide": "right",
+          "label": "renew",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [640, 145],
+            [660, 145],
+            [660, 175],
+            [640, 175]
+          ]
+        },
+        {
+          "id": "report-lost",
+          "from": "on-loan",
+          "fromCell": [1, 0],
+          "fromSide": "bottom",
+          "to": "lost",
+          "toCell": [0, 0],
+          "toSide": "top",
+          "label": "report lost",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [570, 190],
+            [570, 270]
+          ]
+        },
+        {
+          "id": "write-off",
+          "from": "lost",
+          "fromCell": [0, 0],
+          "fromSide": "right",
+          "to": "end",
+          "toCell": [0, 0],
+          "toSide": "left",
+          "label": "write off",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [630, 290],
+            [730, 290]
+          ]
+        }
+      ]
+    }
+  ]
+}

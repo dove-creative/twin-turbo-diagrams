@@ -2,6 +2,8 @@ import { FONT_SIZE, GRID_SIZE, TITLE_HEIGHT } from '../constants';
 import { getRenderOrder, measureDiagram } from '../diagram';
 import { getCellRect, getChildCellIndex, getColumnCount, hasGrid } from '../grid';
 import { writeHtmlRuns } from '../htmlText';
+import { layOutLabels } from '../lineLabels';
+import { isMark } from '../marks';
 import {
     DEFAULT_LINE_SPACING,
     DEFAULT_TEXT_ALIGNS,
@@ -10,6 +12,7 @@ import {
     TEXT_STYLE_NAMES,
 } from '../richText';
 import type { Diagram, DiagramNode, DiagramPage, GridCell, LineMarker, Point } from '../types';
+import { EDGE_LABEL_POSITIONS, edgeLabelStyle, getEdgeLabelOffset } from './edgeLabels';
 import { A4, toDrawioMarkerSize } from './xml';
 
 const MARGIN = 60;
@@ -176,8 +179,12 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
             + markerStyle('end', line.endMarker, line.markerSize)
             + anchorStyle('exit', start, first, line.start.side !== undefined)
             + anchorStyle('entry', end, last, line.end.side !== undefined);
+        const labels = layOutLabels(line, points);
+        const middleLabel = labels.find(({ place }) => place === 'middle');
         const edge = append(root, 'mxCell', {
-            id: line.id, parent: layer, edge: 1, source: start?.id, target: end?.id, style,
+            id: line.id, parent: layer, edge: 1, source: start?.id, target: end?.id,
+            value: middleLabel && line.labels!.middle!.text,
+            style: style + (middleLabel ? edgeLabelStyle(line, middleLabel) : ''),
         });
         const geometry = append(edge, 'mxGeometry', { relative: 1, as: 'geometry' });
         const project = (point: Point) => ({ x: point.x - origin.x, y: point.y - origin.y });
@@ -193,6 +200,21 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
 
             for (const point of points.slice(1, -1))
                 append(waypoints, 'mxPoint', project(point));
+        }
+
+        if (middleLabel)
+            append(geometry, 'mxPoint', { ...getEdgeLabelOffset(middleLabel, points), as: 'offset' });
+
+        // An edge has one label, so the labels at its ends are cells inside it.
+        for (const label of labels.filter(({ place }) => place !== 'middle')) {
+            const cell = append(root, 'mxCell', {
+                id: reserve(`${line.id}-${label.place}-label`), parent: line.id, vertex: 1, connectable: 0,
+                value: line.labels![label.place]!.text, style: 'edgeLabel;resizable=0;' + edgeLabelStyle(line, label),
+            });
+            const place = append(cell, 'mxGeometry', {
+                x: EDGE_LABEL_POSITIONS[label.place], relative: 1, as: 'geometry',
+            });
+            append(place, 'mxPoint', { ...getEdgeLabelOffset(label, points), as: 'offset' });
         }
     }
 }
@@ -247,6 +269,10 @@ function textStyle(cell: GridCell): string {
 }
 
 function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
+    // The symbols of draw.io's own state diagrams.
+    if (isMark(node))
+        return `ellipse;shape=${node.type}State;fillColor=#111111;strokeColor=#111111;`;
+
     const [first] = node.cells;
     const common = textStyle(first) + `dashed=${Number(first.dashed)};`;
 

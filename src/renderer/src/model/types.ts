@@ -1,6 +1,7 @@
 // In-memory diagram model. All coordinates are absolute canvas coordinates.
 
-export type NodeType = 'box' | 'text';
+/** `start` and `end` are marks: circles where a flow, such as a state diagram, starts and ends. */
+export type NodeType = 'box' | 'text' | 'start' | 'end';
 
 /** A cell of a node's grid, named by the row and column of its top left. */
 export interface CellRef {
@@ -53,7 +54,7 @@ export interface GridCell extends CellRef, TextStyle {
 
 /**
  * A box is a grid of cells: a plain box has one cell, and a titled box has a title row above its body row.
- * A text node always has one cell.
+ * A text node always has one cell, and the only cell of a mark stays empty.
  */
 export interface DiagramNode {
     id: string;
@@ -116,10 +117,28 @@ export interface LineEnd {
     side?: LineSide;
 }
 
+/** Where a label stands along its line. */
+export type LabelPlace = 'start' | 'middle' | 'end';
+
+/** A label of a line, named by its place. */
+export interface LabelRef {
+    lineId: string;
+    place: LabelPlace;
+}
+
+/** Plain text beside a line, in the color of the line. */
+export interface LineLabel {
+    text: string;
+    /** Distance from the place that the label finds by itself, once the user dragged it away from there. */
+    offset?: Point;
+}
+
 export interface DiagramLine {
     id: string;
     start: LineEnd;
     end: LineEnd;
+    /** Labels by place. A place without a label has no entry, and a line without labels has no record. */
+    labels?: Partial<Record<LabelPlace, LineLabel>>;
     startMarker: LineMarker;
     endMarker: LineMarker;
     /** Size of both end markers, in percent of the default size. */

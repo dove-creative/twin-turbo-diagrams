@@ -2,7 +2,7 @@
 
 [한국어](README.ko.md)
 
-Both samples cover a library loan, in which a member borrows one book. The class diagram shows the objects connected to a loan, and the TTC sample divides the same subject by Rack sections and the rules of Twin Turbo Composition (TTC) to show the order in which a loan is handled and the direction of dependencies.
+The three samples cover a library loan, in which a member borrows one book. The class diagram shows the objects connected to a loan, the state diagram shows the states that one book copy goes through, and the TTC sample divides the same subject by Rack sections and the rules of Twin Turbo Composition (TTC) to show the order in which a loan is handled and the direction of dependencies.
 
 ## Opening in the Editor
 
@@ -18,7 +18,17 @@ In [class.ttd](class.ttd), follow the two solid lines from the green `Loan` to f
 - One loan is connected to one member and one book copy. A member and a book copy may each have no loan history or many loans. The `1` and `0..*` at both ends of a line show this multiplicity.
 - `LibraryItem`, which the hollow triangle points to, is the parent class of `BookCopy`.
 
-When a class moves, its connecting lines to other classes adjust automatically. The horizontal lines that divide attributes from operations and the multiplicity texts are separate elements, so select them together to move them.
+When a class moves, its connecting lines to other classes adjust automatically, and the multiplicities attached to the lines follow them. The horizontal lines that divide attributes from operations are separate elements, so select them together to move them.
+
+### State Diagram
+
+In [state.ttd](state.ttd), follow the arrows from the filled circle to see how one book copy is registered and then loaned, returned, reserved and lost.
+
+<img src="../docs/images/state.png" alt="State diagram that goes from the start mark to Available, back and forth between Available and On Loan, through Reserved, and from Lost to the end mark" width="900">
+
+- The filled circle is where the flow starts, and the circle in a ring is where it ends.
+- The text beside an arrow is the event that changes the state. `renew`, which leaves `On Loan` and comes back to it, shows that renewing a loan does not change the state.
+- `Available` and `On Loan` are titled boxes, and `entry /` in their content cells is what is done on entering the state. `check out` and `return`, which go both ways between the two states, are attached to the connection points of different cells so that they do not overlap.
 
 ### Twin Turbo Composition
 
@@ -54,7 +64,8 @@ npm run sample
 
 | Command | What it does |
 | --- | --- |
-| `class` | Prints the attributes and operations of the classes and the connections between classes. |
+| `class` | Prints the attributes and operations of the classes and the connections between classes with their multiplicities. |
+| `state` | Prints the states and the transitions between them with the events that cause them. |
 | `ttc` | Prints the attributes, actions and values of the Units in each Rack section, with refinement, order and dependency, and inheritance. |
 | `help` | Shows the list of commands. |
 | `exit` | Leaves the `sample>` prompt. |
@@ -63,14 +74,15 @@ To run a command only once, pass it as an argument at the root of the repository
 
 ```powershell
 npm run sample -- class
+npm run sample -- state
 npm run sample -- ttc
 ```
 
 ## Output
 
-The console sample reads both files with the same code as the editor. The build output goes to `dist/`, and the console commands neither change the sample files nor make separate output files.
+The console sample reads the three files with the same code as the editor. The build output goes to `dist/`, and the console commands neither change the sample files nor make separate output files.
 
-The `class` command prints the containment of boxes as indentation, and the connections between boxes with the shape of their lines. Check the positions of separate horizontal lines and multiplicity texts in the editor.
+The `class` and `state` commands print the containment of boxes as indentation, and the connections between boxes with the labels and shapes of their lines. Check the positions of separate horizontal lines in the editor.
 
 The `ttc` command shows how an agent interprets the file. The file records only shapes and positions, so the meaning is read by the following rules.
 

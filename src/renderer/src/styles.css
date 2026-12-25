@@ -1776,6 +1776,17 @@ kbd {
   stroke-width: 1;
 }
 
+/* A start mark is a dot, and an end mark a ring around one. */
+.mark-dot {
+  fill: var(--ink);
+}
+
+.mark-ring {
+  fill: #ffffff;
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
 .node-cell {
   position: absolute;
   display: flex;
@@ -1839,6 +1850,40 @@ kbd {
   gap: 2px;
   color: #9ca3af;
   pointer-events: none;
+}
+
+.line-label-row {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The field grows with the lines of its text. */
+.line-label-row textarea {
+  padding: 5px 8px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+}
+
+/* A label of a line keeps the spaces of its text. */
+.line-label {
+  font-family: var(--font);
+  white-space: pre;
+}
+
+/* A mark is too small to hold its badges. */
+.node-start .node-badges,
+.node-end .node-badges {
+  top: -6px;
+  right: auto;
+  left: calc(100% + 1px);
 }
 
 /* Overlay */
@@ -1949,6 +1994,16 @@ kbd {
 
 .text-editor.is-text {
   display: block;
+}
+
+/* The border lies outside the text, so the text of a label stays where it is while it is edited. */
+.label-editor {
+  display: block;
+  box-sizing: content-box;
+  margin: -1.5px;
+  outline: none;
+  resize: none;
+  white-space: pre;
 }
 
 .text-editor.is-text .text-editor-content {

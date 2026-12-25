@@ -29,7 +29,7 @@ The file extension is `.ttd` and the encoding is UTF-8. For example, `class.ttd`
 | --- | --- | --- |
 | `about` | String | An English sentence that tells people and agents who open the file what it is, with the address of the repository that describes the editor and the format. The editor ignores this field when reading, and on every save writes it again as the same sentence as in the example in section 8. A file without this field reads the same. |
 | `format` | String | Always `"twin-turbo-diagrams"`. |
-| `version` | Number | The version of the file format. Currently `7`. |
+| `version` | Number | The version of the file format. Currently `8`. |
 | `summary` | String | The summary of the memo attached to the whole file: a few words on what the file shows. It is written and recorded the same way as the `summary` of a box in section 3. Omitted when empty. |
 | `detail` | String | The detail of the memo attached to the whole file, which explains the file at length. It is written and recorded the same way as `summary`. Omitted when empty. |
 | `pages` | Array of pages | The pages of the document, in the order of the editor's tabs. There is at least one page. |
@@ -67,7 +67,7 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | String | A unique value that identifies the box within its page. |
-| `type` | String | `"box"` for a box, or `"text"` for a text. A titled box is a `"box"` whose first row is a title row. |
+| `type` | String | `"box"` for a box, `"text"` for a text, `"start"` for a start mark, or `"end"` for an end mark. A titled box is a `"box"` whose first row is a title row. For start marks and end marks, see 3-5. |
 | `cell` | `[row, column]` | When the parent box has several cells, the cell that this box is in, given by the row and column where the cell starts. |
 | `text` | String | The text of a box with one cell. Line breaks are `\n`. |
 | `x`, `y`, `width`, `height` | Number | The coordinates of the top left of the box, and its size. |
@@ -189,6 +189,26 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 }
 ```
 
+### 3-5. Start Marks and End Marks
+
+`"start"` and `"end"` show where the flow of a drawing starts and ends, as in a state diagram. `"start"` is drawn as a filled circle, and `"end"` as a filled circle inside a ring.
+
+```json
+{
+  "id": "start",
+  "type": "start",
+  "x": 40,
+  "y": 140,
+  "width": 20,
+  "height": 20
+}
+```
+
+- Like a box, a mark has an `id`, a position and size, `cell`, `summary`, `detail` and `link`. It has no text, cells or background, so those fields are not written, and are ignored if a file has them.
+- A mark made in the editor is 20 by 20 pixels, and the editor does not change its size. Without `width` and `height`, a mark is read as 20 pixels.
+- A mark can be inside a box, but it contains no other boxes.
+- Its connection points are the middles of its four sides. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and an end whose side is chosen automatically also attaches only to the middle of a side.
+
 ## 4. Lines
 
 | Field | Type | Description |
@@ -200,6 +220,9 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 | `to` | String | The id of the box that the end point is connected to. Omitted when it is not connected. |
 | `toCell` | `[row, column]` | The cell of the `to` box that the end point is attached to. Its value works the same as `fromCell`. |
 | `toSide` | String | The side that the end point is fixed to. Its value works the same as `fromSide`. |
+| `label` | String | The text at the middle of the line. Line breaks are `\n`. Omitted when there is no text. |
+| `startLabel`, `endLabel` | String | The texts beside the start point and the end point. Their values work the same as `label`. |
+| `labelOffset`, `startLabelOffset`, `endLabelOffset` | `[x, y]` | How far a label that the user dragged is from the place chosen automatically. Omitted when the label is in that place. |
 | `startMarker` | String | The marker at the start point. One of the end markers below. |
 | `endMarker` | String | The marker at the end point. One of the end markers below. |
 | `markerSize` | Number | The size of the end markers at both ends, as a percentage of the default size. Omitted when 100. |
@@ -218,6 +241,12 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 
 An end marker is drawn with its tip on the point of its end, facing the direction in which the line leaves through that end. For example, a line whose `endMarker` is `"arrow"` is an arrow pointing at the last point of `points`. For an end connected to a box, the editor calculates the route again from the positions of the box and its cells, so when a file is opened, the coordinates of that end in `points` are used only when a cell has to be chosen, as described below. The coordinates of an unconnected end are kept as they are in the first or last point of `points`.
 
+The labels of a line are 12-pixel text in the color of the line, and have no style of their own. Their places follow from `points` and the end markers, so the file keeps only the difference from the place chosen automatically. Write the condition of a transition in a state diagram in `label`, and UML multiplicities in `startLabel` and `endLabel`.
+
+- `label` stands at the middle of the longest segment: above a horizontal segment, or to the right of a vertical one. When segments are equally long, the one nearer to the start point is used. On a line whose `from` and `to` are the same, it stands on the outer side, away from the box.
+- `startLabel` and `endLabel` stand right beside their end points: above the segment that touches the end when it is horizontal, or to its right when it is vertical.
+- There are 4 pixels between a label and its line, and a label beside an end marker stands farther away, so that it does not overlap the marker.
+
 Line ends attach to the cells of a box. Lines attach only to outer cells, which lie along the edge of the box, and never to inner cells that touch no side of the box. An outer cell has one connection point on each side of the box that it lies on, in the middle of the part of that side that the cell takes up. For example, a box of three stacked name rows has connection points on the left and right sides of each row, on the top side of the first row and on the bottom side of the last row. A box with one cell has connection points in the middle of its four sides.
 
 If `fromCell` is missing, points to a cell that is not an outer cell, or points to a cell that does not lie on the side given by `fromSide`, the editor chooses the cell of the start point from the first point of `points`. With a fixed side, it chooses the cell on that side nearest to the first point; otherwise it chooses the outer cell under the first point, or the nearest outer cell. When the distances are equal, it prefers the upper row and then the left column. `toCell` is chosen the same way from the last point of `points`.
@@ -228,6 +257,8 @@ The route of an arrow between two boxes is determined by the relative position o
 - When the two boxes are apart horizontally, the route joins their facing sides horizontally. If the vertical ranges of the two cells overlap, it is a straight line through the middle of the overlap.
 - If the ranges of the two cells do not overlap, the route leaves from the middle of the part of the side that each cell takes up, and joins them with one bend along the axis on which the boxes are farther apart.
 - If a cell does not lie on the side that faces the other box, the route leaves from another side that the cell lies on and goes around the two boxes.
+
+A line whose `from` and `to` are the same leaves the box and comes back to it. It goes around between two different connection points, 20 pixels away from the box and bending at right angles, and an end whose side is chosen automatically chooses the side that gives a short route with few bends. When both ends are fixed to the same connection point, the line leaves from that point and comes back beside it on the same side.
 
 An end with `fromSide` or `toSide` stays in the middle of the part of the side that its cell takes up, wherever the box moves. The route then leaves the fixed side at a right angle, and bends at right angles to go around the two boxes without crossing them. If only one end is fixed, the other end chooses, among the sides that its cell lies on, the side that gives the shortest route with the fewest bends.
 
@@ -270,6 +301,8 @@ Once a file has been saved, the editor saves it automatically one second after t
 
 ## 7. Earlier Versions
 
+Files of version 7 and earlier have no start marks, end marks or line labels. The editor reads such a file as it is, and texts placed separately beside lines stay texts. Earlier editors, which read files up to version 7, do not open version 8 files.
+
 Files of version 6 and earlier have no `summary` or `detail` at the top level, which hold the memo of the whole file. The editor reads the memo of such a file as empty. Earlier editors, which read files up to version 6, do not open version 7 files.
 
 Files of version 5 and earlier have `memo`, which holds a single memo, instead of the `summary` and `detail` of a box. When the editor opens such a file, it reads `memo` as the summary.
@@ -284,7 +317,7 @@ Version 2 files have no cells, and record a titled box as a box whose `type` is 
 - If the vertical divider of the body area, `dividerX`, lies inside the box, the body row is split into two cells at that position, and the title row becomes a cell merged across both columns. Each contained box goes into the body cell on the side where its center lies.
 - If `height` is 30 or less, the box is read as a box with one cell.
 
-Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 7 when it is saved.
+Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 8 when it is saved.
 
 ## 8. Example
 
@@ -294,7 +327,7 @@ The file below is a diagram with one page. The body of the Player titled box is 
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 7,
+  "version": 8,
   "summary": "플레이어의 체력과 능력치의 관계를 보여 준다.",
   "pages": [
     {

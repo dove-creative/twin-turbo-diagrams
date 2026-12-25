@@ -89,7 +89,7 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
     }
 
     const vertices: { cell: Cell; position: Point; parentId: string | null }[] = [];
-    const edges: { cell: Cell; position: Point }[] = [];
+    const edges: { cell: Cell; position: Point; labels: Cell[] }[] = [];
     let count = 0;
 
     const visit = (parent: Cell, base: Point, hidden: boolean): void => {
@@ -106,10 +106,17 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
             }
 
             if (cell.kind === 'edge') {
-                if (cell.label || children.has(cell.id))
-                    report('lineLabels');
+                const inside = children.get(cell.id) ?? [];
+                const attached = inside.filter((child) => child.cell.getAttribute('visible') !== '0');
+                const labels = attached.filter((child) => isEdgeLabel(child) && !children.has(child.id));
 
-                edges.push({ cell, position: base });
+                if (attached.length < inside.length)
+                    report('hiddenLayers');
+
+                if (labels.length < attached.length)
+                    report('lineShapes');
+
+                edges.push({ cell, position: base, labels });
                 visit(cell, base, true);
                 continue;
             }
@@ -141,6 +148,11 @@ export function resolveCells(cells: Map<string, Cell>, root: Cell, origin: Point
         throw new Error(getMessages().drawio.containmentCycle);
 
     return { vertices, edges };
+}
+
+/** Whether a cell inside an edge is a label of the edge, rather than a shape attached to it. */
+function isEdgeLabel({ kind, style }: Cell): boolean {
+    return kind === 'vertex' && (style.shape === undefined || ['edgeLabel', 'text'].includes(style.shape));
 }
 
 export function isTitledBox({ style }: Cell): boolean {

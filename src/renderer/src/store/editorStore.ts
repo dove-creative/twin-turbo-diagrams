@@ -29,12 +29,15 @@ import {
     moveItems,
     removeItems,
     reparentNodes,
+    updateLine,
     updateLines,
     updateNode,
     updateNodes,
     type DiagramFragment,
 } from '../model/diagram';
 import type { DrawioPage } from '../model/drawio/xml';
+import { withLineLabel } from '../model/lineLabels';
+import { isMark } from '../model/marks';
 import { getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
 import {
     createSingleCell,
@@ -75,6 +78,8 @@ import {
 import { describeSelection } from '../model/selectionReference';
 import { fitTextNode, measureTextNode } from '../model/textMeasure';
 import type {
+    LabelPlace,
+    LabelRef,
     LineEnd,
     LineSide,
     LineStyle,
@@ -144,11 +149,18 @@ export type FileNotice =
 export type PaletteItem = NodeType | 'titled-box' | 'line';
 export type NodeItem = Exclude<PaletteItem, 'line'>;
 
-/** Shape panel items in order: the shapes, then the text below them. */
-export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'line', 'text'];
+/** Shape panel items in order: the shapes, the marks and the text. */
+export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'line', 'start', 'end', 'text'];
 
 /** Keys that add shape panel items under the pointer. `T` starts a text with its editor open. */
-export const PALETTE_KEYS: Record<PaletteItem, string> = { box: '1', 'titled-box': '2', line: '3', text: 'T' };
+export const PALETTE_KEYS: Record<PaletteItem, string> = {
+    box: '1',
+    'titled-box': '2',
+    line: '3',
+    start: '4',
+    end: '5',
+    text: 'T',
+};
 
 /** Cells selected inside a box, from the first clicked cell to the last. */
 export interface CellSelection {
@@ -199,6 +211,8 @@ export interface EditorState {
     editingNodeId: string | null;
     /** Cell of the edited node whose text is being edited. */
     editingCell: CellRef | null;
+    /** Label of a line whose text is being edited. It may have no text yet. */
+    editingLabel: LabelRef | null;
     /** Text node created for immediate editing. It disappears if the edit ends empty. */
     pendingTextNodeId: string | null;
     /** Styles of the text selected in the open text editor, which its style changes apply to. */
@@ -272,6 +286,7 @@ export const useEditorStore = create<EditorState>(() => ({
     canvasSize: { width: 0, height: 0 },
     editingNodeId: null,
     editingCell: null,
+    editingLabel: null,
     pendingTextNodeId: null,
     textEditorStyle: null,
     linkPickSourceId: null,
@@ -353,6 +368,11 @@ export function getActivePage(state: Pick<EditorState, 'diagram' | 'pages' | 'pa
     return { ...page, diagram: state.diagram };
 }
 
+/** Whether a text editor is open on the canvas. */
+export function isEditingText(state: Pick<EditorState, 'editingNodeId' | 'editingLabel'>): boolean {
+    return state.editingNodeId !== null || state.editingLabel !== null;
+}
+
 export function isDirty(state: EditorState): boolean {
     const { savedDocument, pages } = state;
 
@@ -406,6 +426,7 @@ function showPages(pages: DiagramPage[], pageId: string): void {
         selection: EMPTY_SELECTION,
         editingNodeId: null,
         editingCell: null,
+        editingLabel: null,
         pendingTextNodeId: null,
         linkPickSourceId: null,
     });
@@ -449,6 +470,7 @@ export function loadDocument(
         tool: 'select',
         editingNodeId: null,
         editingCell: null,
+        editingLabel: null,
         pendingTextNodeId: null,
         linkPickSourceId: null,
         fileNotice: null,
@@ -579,6 +601,7 @@ export function undo(): void {
         future: [reverseEntry(state, entry), ...future],
         editingNodeId: null,
         editingCell: null,
+        editingLabel: null,
     });
     showDocument(entry.document, entry.pageId);
     pruneSelection();
@@ -597,6 +620,7 @@ export function redo(): void {
         future: future.slice(1),
         editingNodeId: null,
         editingCell: null,
+        editingLabel: null,
     });
     showDocument(entry.document, entry.pageId);
     pruneSelection();
@@ -1138,13 +1162,13 @@ export function addTextAtPointer(): void {
 
 /**
  * Opens the text editor on a cell of a node: the given cell, the first selected cell, or the node's first cell.
- * In a box with several cells, the edited cell becomes the selected cell.
+ * In a box with several cells, the edited cell becomes the selected cell. A mark has no text to edit.
  */
 export function startEditing(nodeId: string, cell?: CellRef): void {
     const { diagram, selection } = getState();
     const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
 
-    if (node === undefined)
+    if (node === undefined || isMark(node))
         return;
 
     const selectedCell = selection.nodeIds[0] === nodeId ? selection.cells?.anchor : undefined;
@@ -1204,6 +1228,48 @@ export function commitNodeText(nodeId: string, cellRef: CellRef, runs: TextRun[]
 
     if (!hasSameText(edited, cell))
         commitDiagram(next);
+}
+
+/** Opens the text editor on a label of a line and selects the line. */
+export function startEditingLabel(lineId: string, place: LabelPlace = 'middle'): void {
+    if (getState().diagram.lines.some((line) => line.id === lineId))
+        setState({ editingLabel: { lineId, place }, selection: { nodeIds: [], lineIds: [lineId] } });
+}
+
+/** Applies the text of the label editor and closes the editor. An empty text removes the label. */
+export function commitLineLabel(lineId: string, place: LabelPlace, text: string): void {
+    const { diagram } = getState();
+    const line = diagram.lines.find((candidate) => candidate.id === lineId);
+    setState({ editingLabel: null });
+
+    if (line === undefined)
+        return;
+
+    const label = line.labels?.[place];
+    const isEmpty = text.trim() === '';
+
+    if (isEmpty ? label !== undefined : label?.text !== text)
+        commitDiagram(updateLine(diagram, lineId, withLineLabel(line, place, isEmpty ? null : { ...label, text })));
+}
+
+/** Changes the text of a label as a part of an ongoing field edit. */
+export function updateLineLabel(lineId: string, place: LabelPlace, text: string): void {
+    const { diagram } = getState();
+    const line = diagram.lines.find((candidate) => candidate.id === lineId);
+
+    if (line !== undefined)
+        updateGesture(updateLine(diagram, lineId, withLineLabel(line, place, { ...line.labels?.[place], text })));
+}
+
+/** Ends a field edit of a label. A label left empty goes away, with the place it was dragged to. */
+export function endLineLabelEdit(lineId: string, place: LabelPlace): void {
+    const { diagram } = getState();
+    const line = diagram.lines.find((candidate) => candidate.id === lineId);
+
+    if (line?.labels?.[place]?.text.trim() === '')
+        updateGesture(updateLine(diagram, lineId, withLineLabel(line, place, null)));
+
+    endGesture();
 }
 
 /** The open text editor, which applies text styles to its selected text. */
@@ -1487,9 +1553,9 @@ function updateSelectedCells(patch: CellPatch): void {
     commitDiagram(changeSelectedCells(diagram, selection, patch));
 }
 
-/** The selected cells, or every cell of the selected nodes. */
+/** The selected cells, or every cell of the selected nodes. Marks have no cells to style. */
 export function getTargetCells(diagram: Diagram, selection: Selection): GridCell[] {
-    const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id));
+    const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id) && !isMark(node));
     const range = getSelectedCells(diagram, selection)?.range;
     return nodes.flatMap((node) => {
         const indexes = range === undefined ? [...node.cells.keys()] : getCellIndexesInRange(node, range);

@@ -11,7 +11,12 @@ export const DEFAULT_TEXT_COLOR = '#111111';
 
 export const TEXT_ALIGNS: readonly TextAlign[] = ['left', 'center', 'right'];
 /** A box centers its text, and a text node starts its lines at the left. */
-export const DEFAULT_TEXT_ALIGNS: Record<NodeType, TextAlign> = { box: 'center', text: 'left' };
+export const DEFAULT_TEXT_ALIGNS: Record<NodeType, TextAlign> = {
+    box: 'center',
+    text: 'left',
+    start: 'center',
+    end: 'center',
+};
 
 export const VERTICAL_ALIGNS: readonly VerticalAlign[] = ['top', 'middle', 'bottom'];
 export const DEFAULT_VERTICAL_ALIGN: VerticalAlign = 'middle';

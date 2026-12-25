@@ -14,6 +14,7 @@ import {
     fitToContent,
     getPointerOrViewportCenter,
     insertPaletteItem,
+    isEditingText,
     nudgeSelection,
     openBoxSearch,
     openHelp,
@@ -27,6 +28,7 @@ import {
     setSelection,
     setTool,
     startEditing,
+    startEditingLabel,
     stepFontSize,
     switchPageBy,
     toggleBottomPanel,
@@ -92,7 +94,7 @@ export function useShortcuts(): void {
                 return;
             }
 
-            if (isTypingTarget(event.target) || event.isComposing || state.editingNodeId !== null)
+            if (isTypingTarget(event.target) || event.isComposing || isEditingText(state))
                 return;
 
             if (hasModifier && (event.key === 'PageUp' || event.key === 'PageDown')) {
@@ -229,10 +231,14 @@ function runPlainShortcut(event: KeyboardEvent): boolean {
             return true;
         case 'Enter':
         case 'F2':
-            if (selection.nodeIds.length !== 1 || selection.lineIds.length !== 0)
+            if (selection.nodeIds.length + selection.lineIds.length !== 1)
                 return false;
 
-            startEditing(selection.nodeIds[0]);
+            if (selection.lineIds.length === 1)
+                startEditingLabel(selection.lineIds[0]);
+            else
+                startEditing(selection.nodeIds[0]);
+
             return true;
         case 'ArrowLeft':
             nudgeSelection(-step, 0);

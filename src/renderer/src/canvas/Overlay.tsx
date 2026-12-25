@@ -1,4 +1,5 @@
 import { getRangeRect, type CellRange } from '../model/grid';
+import { isMark } from '../model/marks';
 import type { DiagramNode, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 import {
@@ -22,13 +23,13 @@ export interface OverlayState {
     marquee: Rect | null;
     /** Container that receives a drop, or node that a dragged line end attaches to. */
     highlightId: string | null;
-    /** Shows the side anchors of the highlighted node while a line end is dragged. */
-    showsAnchors: boolean;
+    /** Node whose side anchors show while a line end is dragged. */
+    anchorNodeId: string | null;
     /** Anchor that the dragged line end stays on, or `null` for an automatic side. */
     anchor: AnchorRef | null;
 }
 
-export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null, showsAnchors: false, anchor: null };
+export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null, anchorNodeId: null, anchor: null };
 
 interface OverlayProps {
     nodeMap: ReadonlyMap<string, DiagramNode>;
@@ -60,6 +61,7 @@ export function Overlay(props: OverlayProps) {
     const selectedNodes = selection.nodeIds.flatMap((id) => nodeMap.get(id) ?? []);
     const singleNode = selectedNodes.length === 1 && selection.lineIds.length === 0 ? selectedNodes[0] : null;
     const highlighted = overlay.highlightId === null ? null : nodeMap.get(overlay.highlightId) ?? null;
+    const anchorNode = overlay.anchorNodeId === null ? null : nodeMap.get(overlay.anchorNodeId) ?? null;
     const resizeHandles = selectedNodes.flatMap((node) => {
         // The editor of a text grows past the size that the handles would mark.
         if (node.type === 'text' && node.id === editingNodeId)
@@ -76,7 +78,8 @@ export function Overlay(props: OverlayProps) {
         ? []
         : getSegmentHandlePoints(routes.get(shapedLineId) ?? [], viewport);
 
-    const showsHoverAnchors = props.showConnectionHandles && hoveredNode !== null
+    // The anchors would cover a mark, so its lines start only from the handles around it.
+    const showsHoverAnchors = props.showConnectionHandles && hoveredNode !== null && !isMark(hoveredNode)
         && !hasResizeHandles(hoveredNode, selection, viewport);
 
     // Anchors look like draw.io connection points. A circle marks the one a dragged line end will stay on.
@@ -176,7 +179,7 @@ export function Overlay(props: OverlayProps) {
 
             {highlighted !== null && renderRect(highlighted, 'overlay-highlight')}
 
-            {highlighted !== null && overlay.showsAnchors && renderAnchors(highlighted, overlay.anchor)}
+            {anchorNode !== null && renderAnchors(anchorNode, overlay.anchor)}
 
             {props.isPickingLink && hoveredNode !== null && renderRect(hoveredNode, 'overlay-link-target')}
 

@@ -1,4 +1,5 @@
 import { getMessages } from '../i18n/messages';
+import { LABEL_PLACES } from './constants';
 import { getCellIndexesInRange, getNodeName, type CellRange } from './grid';
 import type { Diagram, DiagramNode } from './types';
 
@@ -75,8 +76,14 @@ export function describeSelection(source: SelectionSource): string {
     if (lines.length > 0)
         text.push('', reference.lineCount(lines.length));
 
-    for (const line of lines)
-        text.push(`- id ${line.id}: ${describeEnd(line.start.nodeId)} → ${describeEnd(line.end.nodeId)}`);
+    for (const line of lines) {
+        const labels = LABEL_PLACES.flatMap((place) => {
+            const label = collapseSpaces(line.labels?.[place]?.text ?? '');
+            return label === '' ? [] : [`${messages.lineLabels[place]}: ${label}`];
+        });
+        text.push(`- id ${line.id}: ${describeEnd(line.start.nodeId)} → ${describeEnd(line.end.nodeId)}`
+            + (labels.length === 0 ? '' : ` (${labels.join(', ')})`));
+    }
 
     text.push(REFERENCE_RULE);
     return text.join('\n');

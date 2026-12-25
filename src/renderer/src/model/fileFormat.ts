@@ -3,7 +3,9 @@ import {
     DEFAULT_LINE_COLOR,
     DEFAULT_MARKER_SIZE,
     DEFAULT_NODE_FILLS,
+    DEFAULT_NODE_SIZES,
     FONT_SIZE,
+    LABEL_PLACES,
     LINE_MARKERS,
     LINE_SIDES,
     TITLE_HEIGHT,
@@ -11,7 +13,7 @@ import {
 } from './constants';
 import { buildChildrenMap, buildNodeMap, createId } from './diagram';
 import { getCenter } from './geometry';
-import { createCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from './grid';
+import { createCell, createSingleCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from './grid';
 import {
     DEFAULT_LINE_SPACING,
     DEFAULT_TEXT_ALIGNS,
@@ -24,6 +26,7 @@ import {
     VERTICAL_ALIGNS,
 } from './richText';
 import { assignLineCells, resolveEndCell } from './lineCells';
+import { isMark, isMarkType } from './marks';
 import { createDocument } from './pages';
 import { getManualRoute, routeLine } from './routing';
 import type {
@@ -33,6 +36,7 @@ import type {
     DiagramLine,
     DiagramNode,
     GridCell,
+    LabelPlace,
     LineEnd,
     LineMarker,
     LineSide,
@@ -48,7 +52,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 7;
+export const FILE_VERSION = 8;
 
 /** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
 export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
@@ -93,10 +97,10 @@ interface FileCell extends FileTextStyle {
 
 interface FileNode extends FileTextStyle {
     id: string;
-    type: 'box' | 'text';
+    type: NodeType;
     /** Cell of the container that holds this node, as `[row, column]`, when the container has several cells. */
     cell?: [number, number];
-    /** Text of a node with one cell. */
+    /** Text of a box or text with one cell. */
     text?: string;
     x: number;
     y: number;
@@ -126,6 +130,13 @@ interface FileLine {
     to?: string;
     toCell?: [number, number];
     toSide?: LineSide;
+    /** Text at the middle of the line, and how far it was dragged from the place that it finds by itself. */
+    label?: string;
+    labelOffset?: [number, number];
+    startLabel?: string;
+    startLabelOffset?: [number, number];
+    endLabel?: string;
+    endLabelOffset?: [number, number];
     startMarker: LineMarker;
     endMarker: LineMarker;
     markerSize?: number;
@@ -186,7 +197,7 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
             fileNode.cell = [cell.row, cell.column];
         }
 
-        if (!hasGrid(node))
+        if (!hasGrid(node) && !isMark(node))
             fileNode.text = node.cells[0].text;
 
         Object.assign(fileNode, {
@@ -207,16 +218,16 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
                 fileNode.rows = toSizes(node.rowLines, node.height);
 
             fileNode.cells = node.cells.map((cell) => toFileCell(cell, node.type));
-        } else {
+        } else if (!isMark(node)) {
             const [cell] = node.cells;
             writeTextStyle(fileNode, cell, node.type);
 
             if (cell.dashed)
                 fileNode.dashed = true;
-        }
 
-        if (!hasGrid(node) && node.cells[0].fill !== DEFAULT_NODE_FILLS[node.type])
-            fileNode.fill = node.cells[0].fill;
+            if (cell.fill !== DEFAULT_NODE_FILLS[node.type])
+                fileNode.fill = cell.fill;
+        }
 
         if (node.summary !== '')
             fileNode.summary = node.summary;
@@ -249,6 +260,7 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         ...(line.start.nodeId === null || !line.start.side ? {} : { fromSide: line.start.side }),
         ...(line.end.nodeId === null ? {} : { to: line.end.nodeId, toCell: getCell(line.end) }),
         ...(line.end.nodeId === null || !line.end.side ? {} : { toSide: line.end.side }),
+        ...toFileLabels(line),
         startMarker: line.startMarker,
         endMarker: line.endMarker,
         ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
@@ -263,6 +275,30 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         nodes: (childrenMap.get(null) ?? []).map(toFileNode),
         lines: diagram.lines.map(toFileLine),
     };
+}
+
+/** Names of the texts of a line's labels in a file. The name of a label's offset adds `Offset`. */
+const LABEL_KEYS = { start: 'startLabel', middle: 'label', end: 'endLabel' } as const satisfies
+    Record<LabelPlace, string>;
+
+function toFileLabels(line: DiagramLine): Partial<FileLine> {
+    const labels: Partial<FileLine> = {};
+
+    // The label in the middle, which most lines have alone, comes first.
+    for (const place of ['middle', 'start', 'end'] as const) {
+        const label = line.labels?.[place];
+        const key = LABEL_KEYS[place];
+
+        if (label === undefined || label.text.trim() === '')
+            continue;
+
+        labels[key] = label.text;
+
+        if (label.offset !== undefined)
+            labels[`${key}Offset`] = [round(label.offset.x), round(label.offset.y)];
+    }
+
+    return labels;
 }
 
 function toSizes(lines: number[], length: number): number[] {
@@ -370,6 +406,8 @@ export function parseDocument(text: string): DiagramDocument {
     };
 }
 
+const NODE_TYPES: readonly NodeType[] = ['box', 'text', 'start', 'end'];
+
 /** Reads the nodes and lines of one canvas. */
 function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
     const nodes: DiagramNode[] = [];
@@ -381,15 +419,16 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             throw new Error(getMessages().fileFormat.invalidNode);
 
         const isTitledBox = value.type === 'titled-box';
-        const type = value.type === 'text' ? 'text' : 'box';
+        const type = NODE_TYPES.includes(value.type as NodeType) ? value.type as NodeType : 'box';
+        const defaultSize = isMarkType(type) ? DEFAULT_NODE_SIZES[type] : DEFAULT_NODE_SIZES.box;
         const node: DiagramNode = {
             id: value.id,
             type,
             parentId,
             x: readNumber(value.x),
             y: readNumber(value.y),
-            width: readNumber(value.width, 120),
-            height: readNumber(value.height, 40),
+            width: readNumber(value.width, defaultSize.width),
+            height: readNumber(value.height, defaultSize.height),
             columnLines: [],
             rowLines: [],
             cells: [],
@@ -405,7 +444,9 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
         if (isPair(value.cell))
             node.parentCell = { row: value.cell[0], column: value.cell[1] };
 
-        if (isTitledBox) {
+        if (isMarkType(type)) {
+            node.cells = createSingleCell(type, '');
+        } else if (isTitledBox) {
             readTitledBox(node, value);
             titledBoxIds.add(node.id);
         } else if (Array.isArray(value.cells)) {
@@ -467,6 +508,11 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             color: readColor(value.color, DEFAULT_LINE_COLOR),
         };
 
+        const labels = readLabels(value);
+
+        if (labels !== undefined)
+            line.labels = labels;
+
         if (value.manualRoute === true && points.length >= 2)
             line.manualRoute = points.map(([x, y]) => ({ x, y }));
 
@@ -486,6 +532,20 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
     }
 
     return diagram;
+}
+
+function readLabels(value: Record<string, unknown>): DiagramLine['labels'] {
+    const labels: NonNullable<DiagramLine['labels']> = {};
+
+    for (const place of LABEL_PLACES) {
+        const text = value[LABEL_KEYS[place]];
+        const offset = value[`${LABEL_KEYS[place]}Offset`];
+
+        if (typeof text === 'string' && text.trim() !== '')
+            labels[place] = { text, ...(isPointPair(offset) ? { offset: { x: offset[0], y: offset[1] } } : {}) };
+    }
+
+    return Object.keys(labels).length === 0 ? undefined : labels;
 }
 
 /** Version 2 titled box: a title row above a body that a divider may split into two cells. */

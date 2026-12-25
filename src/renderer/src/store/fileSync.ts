@@ -3,6 +3,7 @@ import type { OpenedFile } from '../../../shared/desktopApi';
 import {
     getDocument,
     isDirty,
+    isEditingText,
     markSaved,
     reloadDocument,
     setFileNotice,
@@ -49,7 +50,7 @@ export function startFileSync(): () => void {
         const isRelevant = isEdited
             || state.savedDocument !== previous.savedDocument
             || state.gestureBase !== previous.gestureBase
-            || state.editingNodeId !== previous.editingNodeId
+            || isEditingText(state) !== isEditingText(previous)
             || state.filePath !== previous.filePath
             || state.fileNotice !== previous.fileNotice;
 
@@ -92,7 +93,7 @@ function canAutoSave(state: EditorState): boolean {
     return state.filePath !== null
         && isDirty(state)
         && state.gestureBase === null
-        && state.editingNodeId === null
+        && !isEditingText(state)
         && notice !== 'conflict'
         && notice !== 'save-failed';
 }
@@ -114,7 +115,7 @@ function handleFileChanged({ path, content }: OpenedFile): void {
     // Unsaved work in the editor is never replaced without asking.
     const hasOwnWork = isDirty(state)
         || state.gestureBase !== null
-        || state.editingNodeId !== null
+        || isEditingText(state)
         || isSaveInProgress();
 
     if (hasOwnWork)

@@ -19,6 +19,7 @@ import {
     type CellRange,
 } from './grid';
 import { findAttachCell, getCellSides, getSideMiddle, resolveEndCell } from './lineCells';
+import { isMark } from './marks';
 import { joinTextLines, TEXT_STYLE_NAMES, withTextRuns, type TextStyleName } from './richText';
 import { SIDE_DIRECTIONS } from './routing';
 import { fitTextHeight } from './textMeasure';
@@ -727,7 +728,7 @@ export type CellPatch = Partial<Pick<
 
 /**
  * Changes the cells of a block, or every cell when no block is given, in each of the nodes. New plain text replaces
- * the styled text, and a text style applies to the whole text.
+ * the styled text, and a text style applies to the whole text. Marks have no cells to change.
  */
 export function updateCells(diagram: Diagram, nodeIds: Iterable<string>, patch: CellPatch, range?: CellRange): Diagram {
     const idSet = new Set(nodeIds);
@@ -750,7 +751,7 @@ export function updateCells(diagram: Diagram, nodeIds: Iterable<string>, patch: 
     return {
         ...diagram,
         nodes: diagram.nodes.map((node) => {
-            if (!idSet.has(node.id))
+            if (!idSet.has(node.id) || isMark(node))
                 return node;
 
             const indexes = new Set(range === undefined ? node.cells.keys() : getCellIndexesInRange(node, range));
@@ -815,7 +816,7 @@ export function getBoxMerge(diagram: Diagram, firstId: string, secondId: string)
  * the columns of the left box before those of the right box, and the cells along the shared side are divided where
  * either box divides them. The kept box gives the merged box its id, memos and place among its siblings, and takes
  * the link of the other box when it has none. Children, line ends and links of the other box go to the merged box,
- * and lines between the two boxes are removed.
+ * and lines between the two boxes are removed. A line from one of them to itself stays.
  */
 export function mergeBoxes(diagram: Diagram, keptId: string, otherId: string): Diagram {
     const merge = getBoxMerge(diagram, keptId, otherId);
@@ -877,8 +878,8 @@ export function mergeBoxes(diagram: Diagram, keptId: string, otherId: string): D
     const getPlacedCell = (source: DiagramNode, index: number) => placedCells.get(source.id)![index];
 
     // A line between the two boxes would join the merged box to itself.
-    const lines = diagram.lines.filter((line) => {
-        return !(sources.has(line.start.nodeId ?? '') && sources.has(line.end.nodeId ?? ''));
+    const lines = diagram.lines.filter(({ start, end }) => {
+        return start.nodeId === end.nodeId || !sources.has(start.nodeId ?? '') || !sources.has(end.nodeId ?? '');
     });
     const ends = lines.flatMap((line) => [line.start, line.end]).filter((end) => sources.has(end.nodeId ?? ''));
     const endCells = ends.map((end) => {

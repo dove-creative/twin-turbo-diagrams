@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
 import { FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
+import { getMarkEllipses, isMark } from '../model/marks';
 import { DEFAULT_TEXT_COLOR, getTextRuns } from '../model/richText';
 import { getLineHeight } from '../model/textMeasure';
 import type { CellRef, DiagramNode, GridCell, Rect } from '../model/types';
@@ -166,6 +167,16 @@ function NodeBorder({ node }: { node: DiagramNode }) {
     );
 }
 
+function MarkShapes({ node }: { node: DiagramNode }) {
+    return (
+        <svg className="node-border" width={node.width} height={node.height} aria-hidden="true">
+            {getMarkEllipses(node).map(({ isFilled, ...ellipse }, index) => (
+                <ellipse key={index} className={isFilled ? 'mark-dot' : 'mark-ring'} {...ellipse} />
+            ))}
+        </svg>
+    );
+}
+
 export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewProps) {
     const isGrid = hasGrid(node);
     const style: CSSProperties = {
@@ -190,19 +201,19 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
             // Pointing at the node shows its summary, or the detail when it has no summary.
             title={(node.summary || node.detail) || undefined}
         >
-            {isGrid
-                ? node.cells.map((cell) => (
-                    <div key={`${cell.row}-${cell.column}`} className="node-cell" style={getCellStyle(node, cell)}>
-                        <CellLabel cell={cell} isEditing={isEditing(cell)} showsAllLines={false} />
-                    </div>
-                ))
-                : (
-                    <CellLabel
-                        cell={node.cells[0]}
-                        isEditing={isEditing(node.cells[0])}
-                        showsAllLines={node.type === 'text'}
-                    />
-                )}
+            {isGrid && node.cells.map((cell) => (
+                <div key={`${cell.row}-${cell.column}`} className="node-cell" style={getCellStyle(node, cell)}>
+                    <CellLabel cell={cell} isEditing={isEditing(cell)} showsAllLines={false} />
+                </div>
+            ))}
+            {!isGrid && !isMark(node) && (
+                <CellLabel
+                    cell={node.cells[0]}
+                    isEditing={isEditing(node.cells[0])}
+                    showsAllLines={node.type === 'text'}
+                />
+            )}
+            {isMark(node) && <MarkShapes node={node} />}
             {node.type === 'box' && <NodeBorder node={node} />}
             {(hasMemo || node.link !== '') && (
                 <span className="node-badges">

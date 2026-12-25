@@ -27,6 +27,8 @@ export const en: Messages = {
     nodeTypes: {
         box: 'Box',
         text: 'Text',
+        start: 'Start mark',
+        end: 'End mark',
     },
 
     newShapes: {
@@ -115,7 +117,8 @@ export const en: Messages = {
 
     drawioChanges: {
         hiddenLayers: 'Hidden layers or shapes and their content are left out.',
-        lineLabels: 'Labels and shapes attached to lines are left out.',
+        lineShapes: 'Shapes attached to lines are left out.',
+        lineLabelStyles: 'Styles of line labels are set to the default.',
         embeddedObjects: 'Images and HTML objects in text are left out.',
         mixedFontSizes: 'Parts of a text in other sizes take the size of most of the text in the shape.',
         mergedLayers: 'Visible layers are merged into one canvas.',
@@ -123,7 +126,6 @@ export const en: Messages = {
         outerDividers: 'Vertical dividers outside the body are left out.',
         looseLineEnds: 'Line ends without a target become free end points.',
         missingLineEnds: 'Lines whose ends cannot be found are left out.',
-        selfLoops: 'Lines that connect a shape to itself are left out.',
         manualRoutes: 'Curved or hand-drawn routes become the editor\'s automatic routes.',
         lineWidths: 'Line widths are reset to the default.',
         centeredConnections: 'Connection points on a side move to the middle of the side that their cell takes up.',
@@ -146,6 +148,12 @@ export const en: Messages = {
         mergedMemos: 'Memos of touching boxes are combined into one memo, divided by name.',
         mergedLinks: 'Of the links of touching boxes, only the link of the top or left box is kept.',
         ttcCardBodies: 'Shapes drawn on the body of a TTC card are put into the card.',
+    },
+
+    lineLabels: {
+        start: 'Start label',
+        middle: 'Middle label',
+        end: 'End label',
     },
 
     selectionReference: {
@@ -225,6 +233,8 @@ export const en: Messages = {
         text: 'Text without a border',
         line: 'Line',
         lineDescription: 'A horizontal line. Drag its ends to change its length and direction.',
+        start: 'A filled circle where a flow starts',
+        end: 'A circle in a ring where a flow ends',
         shapeTitle: (description, key) => `${description}\nDrag it onto the canvas or click it to add it. `
             + `On the canvas, ${key} adds it at the mouse.`,
         textSample: 'Aa',
@@ -446,6 +456,10 @@ export const en: Messages = {
         pasteStyleTitle: 'Paste style (Ctrl+Shift+V)',
         styleClipboardHint: 'Copies the end markers, marker size, dash and color to paste them onto other lines.',
         copiedStyle: (style) => `Copied style: ${style}`,
+        lineLabels: 'Line labels',
+        labelPlaces: { start: 'Start', middle: 'Middle', end: 'End' },
+        lineLabelsHint: 'Labels move along with the line. A label dragged on the canvas remembers where it was put.',
+        resetLabels: 'Reset label positions',
         startMarker: 'Start marker',
         endMarker: 'End marker',
         style: 'Style',
@@ -517,6 +531,7 @@ export const en: Messages = {
                 title: 'Shapes and tools',
                 rows: [
                     ['Add a box, titled box or line', ['1', '2', '3']],
+                    ['Add a start mark or end mark', ['4', '5']],
                     ['Add a box', ['B']],
                     ['Type a text at the mouse', ['T']],
                     ['Select tool', ['V']],
@@ -535,7 +550,7 @@ export const en: Messages = {
                     ['Copy and paste line style', ['Ctrl+Shift+C', 'Ctrl+Shift+V']],
                     ['Duplicate', ['Ctrl+D']],
                     ['Delete', ['Delete', 'Backspace']],
-                    ['Edit text', ['Enter', 'F2']],
+                    ['Edit the text of a box or line', ['Enter', 'F2']],
                     ['Bold, italic, underline', ['Ctrl+B', 'Ctrl+I', 'Ctrl+U']],
                     ['Larger and smaller text', ['Ctrl+Shift+>', 'Ctrl+Shift+<']],
                     ['Move by a pixel, move by a grid step', ['Arrow keys', 'Shift+Arrow keys']],
@@ -579,6 +594,8 @@ export const en: Messages = {
             'Open the Shapes panel on the left with the Shapes panel button in the top bar, and drag a shape onto the '
                 + 'canvas or click it to add it. On the canvas, `1` `2` `3` add a box, a titled box or a line at the '
                 + 'mouse, and `T` makes a text there to type in right away. `B` also adds a box.',
+            '`4` and `5` add the start mark and the end mark, which show where a flow starts and ends. They move, take '
+                + 'arrows and hold memos as boxes do, and keep their size.',
             'A box dropped inside another box goes into it. Several boxes dropped together keep their arrangement, and '
                 + 'a cell that is too small grows to hold them all.',
             'When you drag boxes from inside and outside a box together, those outside go in only when the box held '
@@ -640,6 +657,10 @@ export const en: Messages = {
                 + 'attaches to the outer cell where it lands, and the side it attaches to depends on where it is.',
             'A selected line shows a dot in the middle of each segment. Drag a dot to move its segment by grid steps. '
                 + 'A moved segment stays where it is when boxes move.',
+            'Drop the end of a line on another connection point of the same box to make a line that comes back to it.',
+            'Double-click a line, or select it and press `Enter`, to write a label at its middle. ‘Line labels’ in the '
+                + 'Properties panel also writes labels at its start and end. Labels stand beside the line in its color '
+                + 'and move along with it. Drag a label to move it, and press ‘Reset label positions’ to put it back.',
             'Double-click an empty spot to add a text.',
             'Double-click a box or cell, or press `Enter`, to edit the text of that cell.',
             'Set bold, italic, underline, text color, horizontal and vertical alignment, font size and line spacing '

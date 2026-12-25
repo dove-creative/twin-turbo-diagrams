@@ -24,6 +24,8 @@ export const ko = {
     nodeTypes: {
         box: '상자',
         text: '텍스트',
+        start: '시작 표시',
+        end: '종료 표시',
     },
 
     /** Text of new shapes. */
@@ -116,7 +118,8 @@ export const ko = {
     /** What an import from draw.io replaced or left out, which the import dialog lists with a count. */
     drawioChanges: {
         hiddenLayers: '숨겨진 레이어 또는 도형과 그 내용을 생략합니다.',
-        lineLabels: '선에 붙은 글자나 하위 도형을 생략합니다.',
+        lineShapes: '선에 붙은 도형을 생략합니다.',
+        lineLabelStyles: '선 글자의 서식을 기본값으로 바꿉니다.',
         embeddedObjects: '글자에 포함된 이미지나 HTML 개체를 생략합니다.',
         mixedFontSizes: '글자 일부의 크기를 도형에서 가장 많은 글자의 크기로 맞춥니다.',
         mergedLayers: '표시된 레이어를 한 캔버스에 합칩니다.',
@@ -124,7 +127,6 @@ export const ko = {
         outerDividers: '본문 밖의 세로 구분선을 생략합니다.',
         looseLineEnds: '연결 대상이 없는 선 끝을 자유 끝점으로 변환합니다.',
         missingLineEnds: '끝점을 찾을 수 없는 선을 생략합니다.',
-        selfLoops: '자기 자신을 잇는 선을 생략합니다.',
         manualRoutes: '곡선 또는 수동 경로를 편집기의 자동 경로로 변환합니다.',
         lineWidths: '선의 두께를 기본값으로 바꿉니다.',
         centeredConnections: '변 위의 연결점을 그 칸이 차지한 변의 가운데로 옮깁니다.',
@@ -150,6 +152,12 @@ export const ko = {
     },
 
     /** Text that tells an agent which shapes the user copied. */
+    lineLabels: {
+        start: '시작 글자',
+        middle: '가운데 글자',
+        end: '끝 글자',
+    },
+
     selectionReference: {
         title: 'Twin Turbo Diagrams 선택 항목',
         file: (path: string) => `파일: ${path}`,
@@ -227,6 +235,8 @@ export const ko = {
         text: '테두리 없는 글자',
         line: '선',
         lineDescription: '가로선. 양 끝을 끌어 길이와 방향을 바꿉니다.',
+        start: '흐름이 시작하는 곳을 나타내는 채운 원',
+        end: '흐름이 끝나는 곳을 나타내는 이중 원',
         shapeTitle: (description: string, key: string) =>
             `${description}\n끌어서 놓거나 눌러서 추가합니다. 캔버스에서 ${key} 키를 누르면 마우스 위치에 추가합니다.`,
         textSample: '가 Aa',
@@ -444,6 +454,10 @@ export const ko = {
         pasteStyleTitle: '스타일 붙여넣기 (Ctrl+Shift+V)',
         styleClipboardHint: '끝 모양, 크기, 점선과 색을 복사해 다른 선에 붙여 넣습니다.',
         copiedStyle: (style: string) => `복사한 스타일: ${style}`,
+        lineLabels: '선 글자',
+        labelPlaces: { start: '시작', middle: '가운데', end: '끝' },
+        lineLabelsHint: '글자는 선을 따라 옮겨집니다. 캔버스에서 글자를 끌면 놓은 자리를 기억합니다.',
+        resetLabels: '글자 위치 되돌리기',
         startMarker: '시작 모양',
         endMarker: '끝 모양',
         style: '스타일',
@@ -513,6 +527,7 @@ export const ko = {
                 title: '도형과 도구',
                 rows: [
                     ['상자, 제목 상자, 선 추가', ['1', '2', '3']],
+                    ['시작 표시, 종료 표시 추가', ['4', '5']],
                     ['상자 추가', ['B']],
                     ['마우스 위치에 텍스트 입력', ['T']],
                     ['선택 도구', ['V']],
@@ -531,7 +546,7 @@ export const ko = {
                     ['선 스타일 복사, 붙여넣기', ['Ctrl+Shift+C', 'Ctrl+Shift+V']],
                     ['복제', ['Ctrl+D']],
                     ['삭제', ['Delete', 'Backspace']],
-                    ['글자 고치기', ['Enter', 'F2']],
+                    ['상자나 선의 글자 고치기', ['Enter', 'F2']],
                     ['굵게, 기울임, 밑줄', ['Ctrl+B', 'Ctrl+I', 'Ctrl+U']],
                     ['글자 크게, 작게', ['Ctrl+Shift+>', 'Ctrl+Shift+<']],
                     ['1픽셀씩 옮기기, 1칸씩 옮기기', ['방향키', 'Shift+방향키']],
@@ -576,6 +591,8 @@ export const ko = {
             '위쪽 막대의 도형 패널 버튼으로 왼쪽 도형 패널을 열고, 도형을 끌어 놓거나 눌러서 추가합니다. 캔버스에서 '
                 + '`1` `2` `3`을 누르면 마우스 위치에 상자, 제목 상자, 선을 추가하고, `T`를 누르면 마우스 위치에 텍스트를 '
                 + '만들어 바로 입력합니다. 상자는 `B`로도 추가합니다.',
+            '`4`와 `5`를 누르면 흐름의 시작과 끝을 나타내는 시작 표시와 종료 표시를 추가합니다. 상자처럼 옮기고 화살표를 '
+                + '이으며 메모를 붙일 수 있고, 크기는 바뀌지 않습니다.',
             '상자를 다른 상자 안에 놓으면 그 안으로 들어갑니다. 여러 상자를 함께 놓으면 배치를 유지한 채 들어가고, '
                 + '칸이 좁으면 모두 담도록 늘어납니다.',
             '안팎에 걸쳐 고른 상자를 함께 끌면, 밖에 있는 상자는 마우스로 잡은 상자가 밖에서 안으로 들어갈 때만 함께 '
@@ -627,6 +644,10 @@ export const ko = {
                 + '안쪽에 놓으면 놓은 곳의 바깥 칸에 붙고, 위치에 따라 붙는 변이 바뀝니다.',
             '선을 선택하면 선분마다 가운데에 점이 나타납니다. 점을 끌면 선분을 격자 단위로 옮깁니다. 옮긴 선분은 상자를 '
                 + '옮겨도 제자리에 있습니다.',
+            '선 끝을 같은 상자의 다른 연결점에 놓으면 자기 자신으로 돌아오는 선이 됩니다.',
+            '선을 두 번 누르거나 선을 고르고 `Enter`를 누르면 선 가운데에 글자를 적습니다. 속성 패널의 ‘선 글자’에서는 '
+                + '시작과 끝에도 글자를 적습니다. 글자는 선과 같은 색으로 선 옆에 놓이고 선을 따라 옮겨집니다. 글자를 끌면 '
+                + '자리를 옮기고, ‘글자 위치 되돌리기’를 누르면 처음 자리로 돌아갑니다.',
             '빈 곳을 두 번 누르면 텍스트를 추가합니다.',
             '상자나 칸을 두 번 누르거나 `Enter`를 누르면 그 칸의 글자를 고칩니다.',
             '속성 패널의 글자 스타일에서 굵게, 기울임, 밑줄, 글자 색과 가로·세로 정렬, 글자 크기, 행간을 정합니다. '

@@ -1,6 +1,7 @@
 import { getBottom, getCenter, getRight } from '../model/geometry';
 import { getColumnCount, getColumnEdges, getRowCount, getRowEdges, isSameCell } from '../model/grid';
 import type { GridAxis } from '../model/gridEditing';
+import { isMark } from '../model/marks';
 import { getCellAnchors, type CellAnchor } from '../model/lineCells';
 import { SIDE_DIRECTIONS } from '../model/routing';
 import type { CellRef, DiagramNode, LineSide, Point, Rect } from '../model/types';
@@ -67,13 +68,16 @@ export function toScreenRect(rect: Rect, viewport: Viewport): Rect {
  * Resize handles of a selected node, in canvas coordinates. A box shows them when it is the only selected item or one
  * of several nodes, and a text only when it is the only selected item. Dragging one of several nodes moves them all,
  * and a text is often as low as one line, so such a node that is small on screen shows only the handles that leave its
- * middle free to grab.
+ * middle free to grab. Marks keep their size, so they show none.
  */
 export function getResizeHandles(
     node: DiagramNode,
     selection: Selection,
     viewport: Viewport,
 ): [ResizeHandle, Point][] {
+    if (isMark(node))
+        return [];
+
     const isText = node.type === 'text';
     const isAlone = selection.nodeIds.length === 1;
 

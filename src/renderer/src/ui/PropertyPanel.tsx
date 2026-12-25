@@ -6,6 +6,7 @@ import { joinClassNames } from '../dom';
 import {
     DEFAULT_LINE_COLOR,
     FILL_SWATCHES,
+    LABEL_PLACES,
     LINE_MARKERS,
     MARKER_SIZE_RANGE,
     MARKER_SIZES,
@@ -20,6 +21,8 @@ import {
     hasGrid,
     type CellRange,
 } from '../model/grid';
+import { withoutLabelOffsets } from '../model/lineLabels';
+import { isMark } from '../model/marks';
 import {
     DEFAULT_TEXT_COLOR,
     FONT_SIZES,
@@ -36,6 +39,7 @@ import {
     beginGesture,
     copyLineStyle,
     endGesture,
+    endLineLabelEdit,
     fitTextSize,
     getCommonLineStyle,
     getSelectedBoxPair,
@@ -70,6 +74,7 @@ import {
     stepFontSize,
     togglePropertyPanel,
     updateGesture,
+    updateLineLabel,
     updateLineProperties,
     useEditorStore,
 } from '../store/editorStore';
@@ -201,6 +206,17 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
 
             <LinkSection node={node} nodes={nodes} editLive={editLive} />
 
+            {/* A mark has no text, cells or background to style. */}
+            {!isMark(node) && <NodeStyleSections node={node} range={range} />}
+        </>
+    );
+}
+
+function NodeStyleSections({ node, range }: { node: DiagramNode; range: CellRange | null }) {
+    const messages = useMessages();
+
+    return (
+        <>
             {node.type === 'box' ? <CellSection node={node} range={range} /> : <TextSizeSection node={node} />}
 
             <section className="panel-section">
@@ -536,6 +552,43 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
     );
 }
 
+/** Texts at the start, the middle and the end of a line. */
+function LineLabelSection({ line }: { line: DiagramLine }) {
+    const messages = useMessages();
+
+    return (
+        <section className="panel-section">
+            <h3 className="panel-section-title">{messages.propertyPanel.lineLabels}</h3>
+            {LABEL_PLACES.map((place) => (
+                <label key={`${line.id}-${place}`} className="line-label-row">
+                    <span>{messages.propertyPanel.labelPlaces[place]}</span>
+                    <textarea
+                        className="text-input"
+                        rows={1}
+                        aria-label={messages.lineLabels[place]}
+                        value={line.labels?.[place]?.text ?? ''}
+                        spellCheck={false}
+                        onFocus={beginGesture}
+                        onBlur={() => endLineLabelEdit(line.id, place)}
+                        onChange={(event) => updateLineLabel(line.id, place, event.target.value)}
+                    />
+                </label>
+            ))}
+            <p className="hint">{messages.propertyPanel.lineLabelsHint}</p>
+            <div className="button-row">
+                <button
+                    type="button"
+                    className="button"
+                    disabled={LABEL_PLACES.every((place) => line.labels?.[place]?.offset === undefined)}
+                    onClick={() => updateLineProperties([line.id], withoutLabelOffsets(line))}
+                >
+                    {messages.propertyPanel.resetLabels}
+                </button>
+            </div>
+        </section>
+    );
+}
+
 function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: DiagramNode[] }) {
     const messages = useMessages();
     const lineIds = lines.map((line) => line.id);
@@ -559,6 +612,7 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                     {messages.propertyPanel.lineEnd}{describeEnd(lines[0].end.nodeId)}
                 </p>
             )}
+            {lines.length === 1 && <LineLabelSection line={lines[0]} />}
             <LineStyleSections lines={lines} />
             <section className="panel-section">
                 <h3 className="panel-section-title">{messages.propertyPanel.route}</h3>
@@ -585,27 +639,35 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
 function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: DiagramLine[] }) {
     const messages = useMessages();
     const arrows = lines.filter(isArrow);
+    // Marks have no text, cells or background to style.
+    const styledNodes = nodes.filter((node) => !isMark(node));
 
     return (
         <>
             <div className="node-identity">
                 <span className="node-type">{messages.propertyPanel.selectedCount(nodes.length + lines.length)}</span>
             </div>
-            {nodes.length === 2 && lines.length === 0 && <BoxMergeSection />}
-            <section className="panel-section">
-                <h3 className="panel-section-title">{messages.propertyPanel.textStyle}</h3>
-                <TextStyleControls />
-            </section>
-            <section className="panel-section">
-                <h3 className="panel-section-title">
-                    {lines.length > 0 ? messages.propertyPanel.cellAndLineStyle : messages.propertyPanel.cellStyle}
-                </h3>
-                <CellStyleControls />
-            </section>
-            <section className="panel-section">
-                <h3 className="panel-section-title">{messages.propertyPanel.background}</h3>
-                <FillPicker nodes={nodes} />
-            </section>
+            {styledNodes.length === 2 && nodes.length === 2 && lines.length === 0 && <BoxMergeSection />}
+            {styledNodes.length > 0 && (
+                <>
+                    <section className="panel-section">
+                        <h3 className="panel-section-title">{messages.propertyPanel.textStyle}</h3>
+                        <TextStyleControls />
+                    </section>
+                    <section className="panel-section">
+                        <h3 className="panel-section-title">
+                            {lines.length > 0
+                                ? messages.propertyPanel.cellAndLineStyle
+                                : messages.propertyPanel.cellStyle}
+                        </h3>
+                        <CellStyleControls />
+                    </section>
+                    <section className="panel-section">
+                        <h3 className="panel-section-title">{messages.propertyPanel.background}</h3>
+                        <FillPicker nodes={styledNodes} />
+                    </section>
+                </>
+            )}
             {arrows.length > 0 && (
                 <>
                     <div className="node-identity arrow-identity">

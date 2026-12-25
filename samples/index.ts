@@ -12,6 +12,7 @@ import { FILE_EXTENSION } from '../src/shared/diagramFile';
 
 const HELP = [
     'class  도서 대출 클래스 다이어그램 읽기',
+    'state  소장본 상태 다이어그램 읽기',
     'ttc    도서 대출 TTC 다이어그램을 Rack 구획과 관계로 읽기',
     'help   명령 목록 보기',
     'exit   종료',
@@ -19,30 +20,27 @@ const HELP = [
 
 const INDENT = '    ';
 
-/** Names of line end markers. The sample writes Korean, whatever the language of the system. */
-const MARKER_NAMES = getMessages('ko').lineMarkers;
+/** Names of line end markers and of the kinds of boxes. The sample writes Korean, whatever the system's language. */
+const { lineMarkers: MARKER_NAMES, nodeTypes: NODE_TYPE_NAMES } = getMessages('ko');
 
 /** Reads a sample. Each sample has one page, and a page is read on its own like a separate diagram. */
-function readSample(name: 'class' | 'ttc'): { file: string; diagram: Diagram } {
+function readSample(name: 'class' | 'state' | 'ttc'): { file: string; diagram: Diagram } {
     const file = join('samples', `${name}${FILE_EXTENSION}`);
     return { file, diagram: parseDocument(readFileSync(file, 'utf8')).pages[0].diagram };
 }
 
 /** Prints the boxes in their containment tree and the lines between boxes, without reading their meaning. */
-function showStructure(): void {
-    const { file, diagram } = readSample('class');
+function showStructure(sample: 'class' | 'state'): void {
+    const { file, diagram } = readSample(sample);
     const children = buildChildrenMap(diagram);
     const paths = new Map<string, string>();
 
     // Keep the parent path so that boxes with the same name can be told apart.
     const printNodes = (parentId: string | null, indent: string): void => {
         for (const node of children.get(parentId) ?? []) {
-            // Standalone labels such as UML multiplicities need their canvas positions.
-            if (parentId === null && node.type === 'text')
-                continue;
-
             const prefix = parentId === null ? '' : `${paths.get(parentId)} / `;
-            const name = getNodeName(node);
+            // Marks where a flow starts and ends have no text.
+            const name = getNodeName(node) || NODE_TYPE_NAMES[node.type];
             paths.set(node.id, prefix + name);
             console.log(indent + name.replaceAll('\n', '\n' + indent));
             printNodes(node.id, indent + INDENT);
@@ -53,13 +51,20 @@ function showStructure(): void {
     printNodes(null, '');
     console.log('\n상자 사이의 연결');
 
-    for (const { start, end, endMarker } of diagram.lines) {
+    for (const { start, end, endMarker, labels } of diagram.lines) {
         if (start.nodeId === null || end.nodeId === null)
             continue;
 
-        const symbol = endMarker === 'none' ? '─' : '→';
+        const connection = [
+            paths.get(start.nodeId),
+            labels?.start?.text,
+            endMarker === 'none' ? '─' : '→',
+            labels?.end?.text,
+            paths.get(end.nodeId),
+        ].filter((part) => part !== undefined).join(' ');
+        const label = labels?.middle === undefined ? '' : `: ${labels.middle.text}`;
         const marker = endMarker === 'none' ? '' : ` (${MARKER_NAMES[endMarker]})`;
-        console.log(`${paths.get(start.nodeId)} ${symbol} ${paths.get(end.nodeId)}${marker}`);
+        console.log(connection + label + marker);
     }
 }
 
@@ -81,7 +86,7 @@ function showComposition(): void {
     const getName = (node: DiagramNode): string => units.get(node.id)?.names.at(-1)!.text ?? getNodeName(node);
 
     // A Rack boundary is a free horizontal line outside every box. Sections are counted from the top.
-    const isInsideBox = (x: number, y: number): boolean => diagram.nodes.some((node) => node.type !== 'text'
+    const isInsideBox = (x: number, y: number): boolean => diagram.nodes.some((node) => node.type === 'box'
         && x > node.x && x < getRight(node) && y > node.y && y < getBottom(node));
     const boundaries = diagram.lines
         .filter(({ start, end }) => start.nodeId === null && end.nodeId === null && start.y === end.y)
@@ -261,8 +266,8 @@ function runCommand([command, ...args]: string[]): number {
         if (args.length > 0)
             throw new Error(`추가 인자를 받지 않는 명령입니다.\n${HELP}`);
 
-        if (command === 'class')
-            showStructure();
+        if (command === 'class' || command === 'state')
+            showStructure(command);
         else if (command === 'ttc')
             showComposition();
         else if (command === 'help')

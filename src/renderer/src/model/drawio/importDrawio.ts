@@ -1,10 +1,11 @@
 import { getMessages } from '../../i18n/messages';
-import { DEFAULT_LINE_COLOR, FONT_SIZE, TITLE_HEIGHT } from '../constants';
+import { DEFAULT_LINE_COLOR, DEFAULT_NODE_SIZES, FONT_SIZE, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
 import {
     compareCells,
     createCell,
+    createSingleCell,
     findCellIndex,
     getCellIndexAt,
     getCellRect,
@@ -15,6 +16,7 @@ import {
 import { normalizeColor } from '../htmlText';
 import { assignLineCells, getSideMiddle, resolveEndCell } from '../lineCells';
 import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
+import type { MarkType } from '../marks';
 import { getManualRoute, routeLine } from '../routing';
 import { measureWidestWord } from '../textMeasure';
 import type {
@@ -41,9 +43,13 @@ import {
     type DrawioChange,
     type Report,
 } from './cells';
+import { readEdgeLabels } from './edgeLabels';
 import { mergeTouchingBoxes } from './mergeBoxes';
 import { restoreTtc } from './restoreTtc';
 import { A4, DRAWIO_MARKER_SIZE, fromDrawioMarkerSize, numberAttribute } from './xml';
+
+/** Shapes of draw.io's state diagrams that become marks. */
+const MARK_TYPES: Partial<Record<string, MarkType>> = { startState: 'start', endState: 'end' };
 
 export interface DrawioImport {
     diagram: Diagram;
@@ -123,7 +129,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
             report('missingLinkTarget');
     }
 
-    for (const { cell: item, position: base } of edges) {
+    for (const { cell: item, position: base, labels: labelCells } of edges) {
         const parent = item.parent === null ? undefined : nodes.get(item.parent);
 
         if (item.data.getAttribute('ttdDivider') === '1' && parent !== undefined && swimlaneIds.has(parent.id)) {
@@ -168,8 +174,8 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         const start = endPoint('source');
         const end = endPoint('target');
 
-        if (!start || !end || (start.nodeId !== null && start.nodeId === end.nodeId)) {
-            report(!start || !end ? 'missingLineEnds' : 'selfLoops');
+        if (!start || !end) {
+            report('missingLineEnds');
             continue;
         }
 
@@ -200,6 +206,11 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
 
         if (style.strokeWidth !== undefined && Number(style.strokeWidth) !== 1)
             report('lineWidths');
+
+        const labels = readEdgeLabels(item, labelCells, line, routeLine(line, nodes), report);
+
+        if (labels !== undefined)
+            line.labels = labels;
 
         diagram.lines.push(line);
     }
@@ -523,6 +534,22 @@ function readNode(
     report: Report,
 ): DiagramNode {
     const { id, geometry, data, style } = item;
+    const markType = MARK_TYPES[style.shape ?? ''];
+
+    // A mark has no text, so one with a label becomes a box as other shapes do.
+    if (markType !== undefined && item.label === '') {
+        const size = DEFAULT_NODE_SIZES[markType];
+        return {
+            id, type: markType, parentId, ...position,
+            width: Math.max(1, numberAttribute(geometry, 'width', size.width)),
+            height: Math.max(1, numberAttribute(geometry, 'height', size.height)),
+            columnLines: [],
+            rowLines: [],
+            cells: createSingleCell(markType, ''),
+            ...readNotes(data, report),
+        };
+    }
+
     const shape = style.shape ?? (style.strokeColor === 'none' && style.fillColor === 'none' ? 'text' : 'rectangle');
     const type = shape === 'text' ? 'text' : isTitledBox(item) ? 'titled-box' : 'box';
     const shift = getTitleShift(item);
@@ -550,13 +577,6 @@ function readNode(
     const fill = type === 'titled-box' ? color(style.swimlaneFillColor, 'none', report) : title;
     const width = Math.max(1, numberAttribute(geometry, 'width', 120));
     const height = Math.max(type === 'titled-box' ? TITLE_HEIGHT : 1, numberAttribute(geometry, 'height', 40) + shift);
-    let link = data.getAttribute('link') ?? data.getAttribute('ttdLink') ?? '';
-
-    if (/^(javascript|data|vbscript):/i.test(link.trim())) {
-        link = '';
-        report('unsupportedLinks');
-    }
-
     // A swimlane is a box with a title row above its body row. One without a body has only the title.
     const dashed = style.dashed === '1';
     const label: GridCell = { ...createCell(0, 0, '', title, dashed), ...readLabel(item, report) };
@@ -577,6 +597,19 @@ function readNode(
         columnLines: [],
         rowLines: hasBody ? [TITLE_HEIGHT] : [],
         cells: hasBody ? [label, { ...createCell(1, 0, '', fill, dashed), fontSize: bodyFontSize }] : [label],
+        ...readNotes(data, report),
+    };
+}
+
+function readNotes(data: Element, report: Report): Pick<DiagramNode, 'summary' | 'detail' | 'link'> {
+    let link = data.getAttribute('link') ?? data.getAttribute('ttdLink') ?? '';
+
+    if (/^(javascript|data|vbscript):/i.test(link.trim())) {
+        link = '';
+        report('unsupportedLinks');
+    }
+
+    return {
         // A tooltip written in draw.io is a short note, as a summary is.
         summary: data.getAttribute('ttdSummary') ?? data.getAttribute('tooltip') ?? '',
         detail: data.getAttribute('ttdDetail') ?? '',

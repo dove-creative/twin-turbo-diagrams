@@ -1,16 +1,19 @@
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { getMessages } from '../i18n/messages';
-import { FONT_FAMILY, FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
+import { FONT_FAMILY, FONT_SIZE, LABEL_FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { buildNodeMap, getRenderOrder } from '../model/diagram';
 import { hasGrid } from '../model/grid';
+import { getMarkEllipses, isMark } from '../model/marks';
 import { getTextRuns } from '../model/richText';
+import { layOutLabels, type LabelLayout } from '../model/lineLabels';
 import { routeLine } from '../model/routing';
+import { getFontMetrics, type FontMetrics } from '../model/textMeasure';
 import type { Diagram, DiagramLine, DiagramNode, Point, Rect, TextRun } from '../model/types';
 import {
     getMarkerCorners, getMarkerPath, getMarkerTransform, INK, isFilledMarker, MARKER_STROKE_WIDTH, type RouteEnd,
 } from './lineMarkers';
-import { getLineShape, LINE_DASH_ARRAY, type LineShape } from './LinesLayer';
+import { getLineShape, LABEL_TEXT_ANCHORS, LINE_DASH_ARRAY, type LineShape } from './LinesLayer';
 import { BORDER_DASH_ARRAY, getBorderLines, getCellBox, NodeView } from './NodeView';
 
 // Pictures of the whole diagram. The nodes are laid out off screen by the same elements as on the canvas, and each
@@ -38,11 +41,7 @@ export interface DiagramImage {
 
 interface DrawnLine extends LineShape {
     line: DiagramLine;
-}
-
-interface FontMetrics {
-    ascent: number;
-    height: number;
+    labels: LabelLayout[];
 }
 
 /** Text of a cell, in its size. */
@@ -73,9 +72,17 @@ type Attributes = Record<string, string | number | undefined>;
 export function drawDiagram(diagram: Diagram): DiagramImage | null {
     const nodeMap = buildNodeMap(diagram);
     const nodes = getRenderOrder(diagram);
-    const lines = diagram.lines.map((line): DrawnLine => ({ line, ...getLineShape(line, routeLine(line, nodeMap)) }));
+    const lines = diagram.lines.map((line): DrawnLine => {
+        const route = routeLine(line, nodeMap);
+        return { line, ...getLineShape(line, route), labels: layOutLabels(line, route) };
+    });
     const texts = layOutTexts(nodes);
-    const bounds = getBounds([...nodes, ...texts.flatMap((text) => text.labels)], lines);
+    const boxes = [
+        ...nodes,
+        ...texts.flatMap((text) => text.labels),
+        ...lines.flatMap((line) => line.labels.map((label) => label.rect)),
+    ];
+    const bounds = getBounds(boxes, lines);
 
     if (bounds === null)
         return null;
@@ -173,20 +180,18 @@ function layOutTexts(nodes: DiagramNode[]): NodeText[] {
         ))));
 
         const origin = host.getBoundingClientRect();
-        const metrics = new Map<number, FontMetrics>();
-        const getMetrics = (fontSize: number): FontMetrics => {
-            const known = metrics.get(fontSize) ?? getFontMetrics(fontSize);
-            metrics.set(fontSize, known);
-            return known;
-        };
         let clipCount = 0;
         const nextClipId = (): string => `clip-${++clipCount}`;
 
         return nodes.map((node, index) => {
             const labels = [...host.children[index].querySelectorAll<HTMLElement>('.node-label')];
-            const cells = hasGrid(node) ? node.cells : node.cells.slice(0, 1);
+            const cells = hasGrid(node) ? node.cells : isMark(node) ? [] : node.cells.slice(0, 1);
             const markup = cells.map((cell, cellIndex) => {
-                const text = { runs: getTextRuns(cell), fontSize: cell.fontSize, metrics: getMetrics(cell.fontSize) };
+                const text = {
+                    runs: getTextRuns(cell),
+                    fontSize: cell.fontSize,
+                    metrics: getFontMetrics(cell.fontSize),
+                };
                 return writeLabel(labels[cellIndex], text, origin, nextClipId);
             }).join('');
             return {
@@ -201,13 +206,6 @@ function layOutTexts(nodes: DiagramNode[]): NodeText[] {
         root.unmount();
         host.remove();
     }
-}
-
-function getFontMetrics(fontSize: number): FontMetrics {
-    const context = document.createElement('canvas').getContext('2d')!;
-    context.font = `${fontSize}px ${FONT_FAMILY}`;
-    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = context.measureText('');
-    return { ascent, height: ascent + descent };
 }
 
 /** Writes the visible text of a label, line by line, at the places that the browser laid it out. */
@@ -337,6 +335,19 @@ function drawNode(node: DiagramNode, text: string): string {
         }));
     }
 
+    if (isMark(node)) {
+        for (const { cx, cy, rx, ry, isFilled } of getMarkEllipses(node)) {
+            parts.push(element('ellipse', {
+                cx: node.x + cx,
+                cy: node.y + cy,
+                rx,
+                ry,
+                fill: isFilled ? INK : BACKGROUND,
+                stroke: isFilled ? undefined : INK,
+            }));
+        }
+    }
+
     parts.push(text);
 
     if (node.type === 'box') {
@@ -355,7 +366,7 @@ function drawNode(node: DiagramNode, text: string): string {
     return parts.join('');
 }
 
-function drawLine({ line, points, start, end }: DrawnLine): string {
+function drawLine({ line, points, start, end, labels }: DrawnLine): string {
     if (points.length < 2)
         return '';
 
@@ -386,6 +397,18 @@ function drawLine({ line, points, start, end }: DrawnLine): string {
 
     drawMarker(line.startMarker, start);
     drawMarker(line.endMarker, end);
+
+    for (const { align, lines } of labels) {
+        parts.push(...lines.filter(({ text }) => text.trim() !== '').map(({ text, x, y }) => element('text', {
+            x,
+            y,
+            'xml:space': 'preserve',
+            'font-size': LABEL_FONT_SIZE,
+            'text-anchor': LABEL_TEXT_ANCHORS[align],
+            fill: line.color,
+        }, escapeXml(text))));
+    }
+
     return parts.join('');
 }
 

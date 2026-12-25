@@ -1,7 +1,7 @@
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 7,
+  "version": 8,
   "summary": "회원이 책 한 권을 빌리는 도서 대출에 연결되는 클래스를 그린 클래스 다이어그램이다.",
   "pages": [
     {
@@ -188,42 +188,6 @@
               "height": 30
             }
           ]
-        },
-        {
-          "id": "member-count",
-          "type": "text",
-          "text": "1",
-          "x": 160,
-          "y": 200,
-          "width": 40,
-          "height": 30
-        },
-        {
-          "id": "member-loans",
-          "type": "text",
-          "text": "0..*",
-          "x": 160,
-          "y": 290,
-          "width": 40,
-          "height": 30
-        },
-        {
-          "id": "copy-loans",
-          "type": "text",
-          "text": "0..*",
-          "x": 280,
-          "y": 310,
-          "width": 40,
-          "height": 30
-        },
-        {
-          "id": "copy-count",
-          "type": "text",
-          "text": "1",
-          "x": 400,
-          "y": 310,
-          "width": 40,
-          "height": 30
         }
       ],
       "lines": [
@@ -269,6 +233,8 @@
           "fromCell": [1, 0],
           "to": "loan",
           "toCell": [0, 0],
+          "startLabel": "1",
+          "endLabel": "0..*",
           "startMarker": "none",
           "endMarker": "none",
           "points": [
@@ -282,6 +248,8 @@
           "fromCell": [0, 0],
           "to": "book-copy",
           "toCell": [0, 0],
+          "startLabel": "0..*",
+          "endLabel": "1",
           "startMarker": "none",
           "endMarker": "none",
           "points": [

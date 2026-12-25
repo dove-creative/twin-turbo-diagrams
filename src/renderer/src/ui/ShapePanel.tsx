@@ -5,7 +5,6 @@ import {
     getViewportCenter,
     insertLine,
     insertNode,
-    PALETTE_ITEMS,
     PALETTE_KEYS,
     toggleShapePanel,
     type PaletteItem,
@@ -26,11 +25,19 @@ function getShapeTexts(item: PaletteItem, messages: Messages): { label: string; 
             return { label: nodeTypes.text, description: shapePanel.text };
         case 'line':
             return { label: shapePanel.line, description: shapePanel.lineDescription };
+        case 'start':
+            return { label: nodeTypes.start, description: shapePanel.start };
+        case 'end':
+            return { label: nodeTypes.end, description: shapePanel.end };
     }
 }
 
-/** Items in the upper group of the panel. The text has a row of its own below them. */
-const SHAPE_ITEMS = PALETTE_ITEMS.filter((item) => item !== 'text');
+/** Groups of the panel from the top: the shapes, the marks that start and end a flow, and the text. */
+const ITEM_GROUPS: readonly (readonly PaletteItem[])[] = [
+    ['box', 'titled-box', 'line'],
+    ['start', 'end'],
+    ['text'],
+];
 
 function insertShape(item: PaletteItem): void {
     if (item === 'line')
@@ -50,12 +57,11 @@ export function ShapePanel() {
                 </IconButton>
             </div>
             <div className="panel-body">
-                <div className="shape-grid">
-                    {SHAPE_ITEMS.map((item) => <ShapeItem key={item} item={item} />)}
-                </div>
-                <div className="shape-grid">
-                    <ShapeItem item="text" />
-                </div>
+                {ITEM_GROUPS.map((items, index) => (
+                    <div key={index} className="shape-grid">
+                        {items.map((item) => <ShapeItem key={item} item={item} />)}
+                    </div>
+                ))}
             </div>
         </aside>
     );
@@ -101,6 +107,13 @@ function ShapePreview({ item }: { item: PaletteItem }) {
             )}
             {item === 'box' && <rect x="4.5" y="9.5" width="47" height="17" fill="#fff" stroke="#111" />}
             {item === 'line' && <line x1="4" y1="18.5" x2="52" y2="18.5" stroke="#111" />}
+            {item === 'start' && <circle cx="28" cy="18" r="8" fill="#111" />}
+            {item === 'end' && (
+                <>
+                    <circle cx="28" cy="18" r="8.5" fill="#fff" stroke="#111" />
+                    <circle cx="28" cy="18" r="5" fill="#111" />
+                </>
+            )}
             {item === 'text' && (
                 <text x="28" y="23" textAnchor="middle" fontSize="13" fill="#111">
                     {messages.shapePanel.textSample}

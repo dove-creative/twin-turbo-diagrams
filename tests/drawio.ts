@@ -1,5 +1,6 @@
 import resources from '../guidelines/blackthunder-conventions/conventions/resources/resources.drawio?raw';
 import classSample from '../samples/class.ttd?raw';
+import stateSample from '../samples/state.ttd?raw';
 import ttcSample from '../samples/ttc.ttd?raw';
 import type {
     DesktopApi, ExportFormat, ExportRequest, FolderEntry, OpenedFile, OpenFileSource, TextFileResult,
@@ -23,7 +24,7 @@ import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio
 import { parseDocument, serializeDocument } from '../src/renderer/src/model/fileFormat';
 import { createDocument, createPage, EMPTY_MEMO } from '../src/renderer/src/model/pages';
 import { CONTAINER_MARGIN, growContainers } from '../src/renderer/src/model/containment';
-import { containsRect, getCenter, inflateRect } from '../src/renderer/src/model/geometry';
+import { containsRect, getBottom, getCenter, getRight, inflateRect } from '../src/renderer/src/model/geometry';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
 import {
     DEFAULT_TEXT_COLOR, getNextFontSize, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
@@ -33,15 +34,17 @@ import {
     createCell, getBorderSegments, getCellRect, getColumnCount, getNodeName, getRowCount,
 } from '../src/renderer/src/model/grid';
 import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
+import { crossesRect, layOutLabels } from '../src/renderer/src/model/lineLabels';
 import { searchBoxes } from '../src/renderer/src/model/boxSearch';
+import { describeSelection } from '../src/renderer/src/model/selectionReference';
 import {
     canSeparateGridLines, getBoxMerge, insertCellBeside, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine,
     removeGridLines, resizeBox, separateGridLines, splitGridCells, updateCells, type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
-import { moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
+import { getManualRoute, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
-    CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, GridCell, LineEnd, LineMarker, LineSide, NodeType,
-    Point, TextRun, TextStyle,
+    CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, GridCell, LabelPlace, LineEnd, LineMarker, LineSide,
+    NodeType, Point, TextRun, TextStyle,
 } from '../src/renderer/src/model/types';
 import {
     addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
@@ -236,6 +239,385 @@ tests.set('Fixed sides keep their anchors wherever the boxes move', async () => 
     }
 });
 
+/** Shows the canvas of a diagram at 100%, and drags the mouse over it from point to point. */
+async function openCanvas(diagram: Diagram) {
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; inset: 0; width: 800px; height: 600px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    loadDocument(toDocument(diagram), null);
+    root.render(createElement(Canvas));
+    await settle();
+    setViewport({ x: 0, y: 0, zoom: 1 });
+    await settle();
+    const canvas = container.querySelector('.canvas') as HTMLElement;
+    canvas.setPointerCapture = () => undefined;
+    const origin = canvas.getBoundingClientRect();
+    const at = ({ x, y }: Point) => ({ clientX: origin.left + x, clientY: origin.top + y, bubbles: true });
+    const send = (type: string, point: Point) => {
+        canvas.dispatchEvent(new PointerEvent(type, { ...at(point), pointerId: 1, button: 0 }));
+    };
+
+    return {
+        container,
+        settle,
+        /** Presses at the first point, moves over the others and lets go at the last one. */
+        drag: async (...points: Point[]) => {
+            send('pointermove', points[0]);
+            await settle();
+            send('pointerdown', points[0]);
+            points.slice(1).forEach((point) => send('pointermove', point));
+            await settle();
+            const anchors = container.querySelectorAll('.overlay-anchor').length;
+            send('pointerup', points.at(-1)!);
+            await settle();
+            return { anchors };
+        },
+        doubleClick: async (point: Point) => {
+            canvas.dispatchEvent(new MouseEvent('dblclick', at(point)));
+            await settle();
+        },
+        close: () => {
+            root.unmount();
+            container.remove();
+        },
+    };
+}
+
+tests.set('Marks have no text, keep their size and take lines at the middle of their sides', async () => {
+    const mark = (id: string, type: 'start' | 'end', x: number, y: number) => {
+        return { ...createNode(type, { x, y }, null), id };
+    };
+    const nodes = [mark('s', 'start', 0, 10), box('a', 100, 0), mark('e', 'end', 300, 200)];
+    const lines = [link('sa', 's', undefined, 'a', undefined), link('ae', 'a', 'right', 'e', 'top')];
+    const diagram = { nodes, lines };
+    const text = serializeDiagram(diagram);
+    check(nodes[0].width === 20 && nodes[0].height === 20, 'size');
+    const saved = JSON.parse(text).pages[0].nodes[0];
+    check(JSON.stringify(saved) === '{"id":"s","type":"start","x":0,"y":10,"width":20,"height":20}', 'saved mark');
+    check(serializeDiagram(parseDiagram(text)) === text, 'saved again');
+
+    // A file may leave out the size of a mark. Text and cells written into one are not read.
+    const file = JSON.parse(text);
+    file.pages[0].nodes = [{ id: 's', type: 'end', x: 0, y: 0, text: 'x', cells: [{ row: 0, column: 0 }] }];
+    const [read] = parseDiagram(JSON.stringify(file)).nodes;
+    check(read.type === 'end' && read.width === 20 && read.height === 20 && getNodeName(read) === '', 'read mark');
+
+    const getRoute = (y: number) => {
+        const moved = { ...diagram, nodes: [mark('s', 'start', 0, y), nodes[1]] };
+        return formatRoute(checkRoute(diagram.lines[0], moved, `mark at ${y}`));
+    };
+    check(getRoute(10) === '20,20 100,20', 'straight ' + getRoute(10));
+    check(getRoute(0) === '20,10 100,10', 'straight through the middle of the mark ' + getRoute(0));
+    check(getRoute(-10) === '20,0 60,0 60,20 100,20', 'not at the corner of the box ' + getRoute(-10));
+    const free = { ...diagram.lines[0], end: { nodeId: null, x: 100, y: 15 } };
+    check(formatRoute(routeLine(free, buildNodeMap(diagram))) === '20,20 100,20 100,15', 'free end');
+
+    loadDocument(toDocument(diagram), null);
+    const get = useEditorStore.getState;
+    setSelection({ nodeIds: ['s'], lineIds: [] });
+    const before = get().diagram.nodes[0];
+    toggleStyle('bold');
+    setNodeFill(['s'], '#dae8fc');
+    startEditing('s');
+    check(get().diagram.nodes[0].cells === before.cells && get().editingNodeId === null, 'nothing to style or edit');
+    check(getTargetCells(get().diagram, get().selection).length === 0, 'no cells');
+    check(getResizeHandles(before, get().selection, get().viewport).length === 0, 'no resize handles');
+
+    // A mark goes into the box under it, and holds nothing itself.
+    insertPaletteItem('end', { x: 160, y: 20 });
+    const inner = get().diagram.nodes.at(-1)!;
+    check(inner.type === 'end' && inner.parentId === 'a', 'in the box');
+    insertPaletteItem('text', getCenter(get().diagram.nodes.find((node) => node.id === 'e')!));
+    check(get().diagram.nodes.at(-1)!.parentId === null, 'no container');
+
+    const svg = readSvg(drawDiagram(diagram)!.toSvg());
+    check(svg.querySelectorAll('ellipse').length === 3, 'a dot, and a ring around a dot');
+});
+
+tests.set('A line loops from a box to another anchor of it, goes along with the box and keeps its shape', async () => {
+    const nodes = [box('a', 100, 100)];
+    const diagram: Diagram = { nodes, lines: [] };
+
+    for (const from of LINE_SIDES) {
+        for (const to of [...LINE_SIDES, undefined])
+            checkRoute(link('l', 'a', from, 'a', from === to ? undefined : to), diagram, `loop ${from}-${to}`);
+    }
+
+    const automatic = link('l', 'a', undefined, 'a', undefined);
+    const corner = formatRoute(checkRoute(automatic, diagram, 'automatic loop'));
+    check(corner === '160,100 160,80 240,80 240,120 220,120', 'around the corner ' + corner);
+    // With only one anchor to attach to, the loop comes back beside it.
+    const side = formatRoute(routeLine(link('l', 'a', 'top', 'a', 'top'), buildNodeMap(diagram)));
+    check(side === '160,100 160,80 180,80 180,100', 'on one side ' + side);
+
+    // Rows of a stack have an anchor each on the left, and a loop between them stays there.
+    const stack = insertGridLine(diagram, 'a', 'row', 1);
+    const rows = link('l', 'a', 'left', 'a', 'left');
+    rows.start = { ...rows.start, cell: { row: 0, column: 0 } } as LineEnd;
+    rows.end = { ...rows.end, cell: { row: 1, column: 0 } } as LineEnd;
+    const between = formatRoute(checkRoute(rows, stack, 'rows'));
+    check(between === '100,110 80,110 80,130 100,130', 'between the rows ' + between);
+
+    // A segment moves, and the shaped loop goes along with the box and survives saves.
+    const nodeMap = buildNodeMap(diagram);
+    const manualRoute = moveSegment(routeLine(automatic, nodeMap), 1, 40, automatic, nodeMap);
+    const shaped = { ...automatic, manualRoute };
+    check(formatRoute(routeLine(shaped, nodeMap)) === '160,100 160,40 240,40 240,120 220,120', 'higher loop');
+    const moved = moveItems({ nodes, lines: [shaped] }, ['a'], [], 10, 20);
+    check(formatRoute(routeLine(moved.lines[0], buildNodeMap(moved))) === '170,120 170,60 250,60 250,140 230,140',
+        'moved with the box');
+    const text = serializeDiagram({ nodes, lines: [shaped] });
+    check(serializeDiagram(parseDiagram(text)) === text && text.includes('"manualRoute": true'), 'saved');
+    const straight = { ...automatic, manualRoute: [{ x: 160, y: 100 }, { x: 160, y: 140 }] };
+    check(getManualRoute(straight, nodeMap) === null, 'never through the box');
+
+    // Merging boxes drops the lines between them and keeps their loops.
+    const pair = { nodes: [box('a', 0, 0), box('b', 0, 40)], lines: [
+        automatic, { ...link('ab', 'a', 'left', 'b', 'left') }, link('bb', 'b', 'right', 'b', 'bottom'),
+    ] };
+    const merged = mergeBoxes(pair, 'a', 'b');
+    check(merged.lines.map((line) => line.id).join() === 'l,bb', 'loops kept');
+    check(merged.lines[1].start.nodeId === 'a' && merged.lines[1].start.cell?.row === 1, 'loop of the other box');
+});
+
+tests.set('Dragging a line end to another anchor of its own box makes a loop', async () => {
+    const get = useEditorStore.getState;
+    const canvas = await openCanvas({ nodes: [box('a', 200, 200)], lines: [] });
+
+    try {
+        // From the right anchor, out and around to the top anchor.
+        await canvas.drag({ x: 320, y: 220 }, { x: 360, y: 180 }, { x: 262, y: 202 });
+        const [loop] = get().diagram.lines;
+        check(get().diagram.lines.length === 1 && loop.start.nodeId === 'a' && loop.end.nodeId === 'a', 'loop');
+        check(loop.start.side === 'right' && loop.end.side === 'top', `${loop.start.side} ${loop.end.side}`);
+        check(get().selection.lineIds.join() === loop.id, 'selected');
+
+        // Let go on its own anchor, a new line goes away. Over the box, its anchors show where the line can end.
+        setSelection({ nodeIds: [], lineIds: [] });
+        await canvas.settle();
+        await canvas.drag({ x: 320, y: 220 }, { x: 322, y: 221 });
+        check(get().diagram.lines.length === 1, 'no line back to the same anchor');
+        const { anchors } = await canvas.drag({ x: 200, y: 220 }, { x: 150, y: 220 }, { x: 240, y: 222 });
+        check(anchors === 4 && get().diagram.lines[1].end.nodeId === null, `${anchors} anchors, no accidental loop`);
+    } finally {
+        canvas.close();
+    }
+});
+
+/** Puts labels on a line, each as a text or as a text and its offset. */
+function withLabels(line: DiagramLine, labels: Partial<Record<LabelPlace, string | [string, number, number]>>) {
+    const entries = Object.entries(labels).map(([place, label]) => [place, typeof label === 'string'
+        ? { text: label }
+        : { text: label[0], offset: { x: label[1], y: label[2] } }]);
+    return { ...line, labels: Object.fromEntries(entries) } as DiagramLine;
+}
+
+tests.set('Labels stand beside their line, clear of its markers, and go along with it', async () => {
+    const nodes = [box('a', 0, 0), box('b', 300, 0), box('c', 0, 200)];
+    const nodeMap = buildNodeMap({ nodes, lines: [] });
+    const layOut = (line: DiagramLine) => layOutLabels(line, routeLine(line, nodeMap));
+    const right = withLabels(link('ab', 'a', 'right', 'b', 'left'), { start: '1', middle: 'submit', end: '0..*' });
+    const [start, middle, end] = layOut(right);
+    check([start, middle, end].map((label) => label.place).join() === 'start,middle,end', 'places');
+    const isNear = (value: number, expected: number) => Math.abs(value - expected) < 0.01;
+    const center = getCenter(middle.rect);
+    check(isNear(center.x, 210) && isNear(getBottom(middle.rect), 16) && middle.align === 'center', 'over the middle');
+    check(isNear(start.rect.x, 124) && isNear(getBottom(start.rect), 16), 'beside the start');
+    // The arrow at the end reaches 10 pixels to the side.
+    check(isNear(getRight(end.rect), 296) && isNear(getBottom(end.rect), 8), 'over the arrow');
+    check(isNear(getBottom(layOut({ ...right, markerSize: 50 })[2].rect), 13), 'over a smaller arrow');
+
+    // A text that reaches the arrow stands clear of it, as it does beside the end.
+    const long = layOut(withLabels(right, { middle: 'submit the form and wait a while' }))[0];
+    check(long.rect.width > 140 && isNear(getBottom(long.rect), 8), 'a long label over the arrow');
+
+    const down = withLabels(link('ac', 'a', 'bottom', 'c', 'top'), { middle: 'on key\n/ submit', end: 'x' });
+    const [side, tip] = layOut(down);
+    check(isNear(side.rect.x, 64) && side.align === 'left' && isNear(getCenter(side.rect).y, 120), 'on the right');
+    check(side.lines.map((line) => line.text).join() === 'on key,/ submit', 'two lines');
+    check(side.lines[1].y > side.lines[0].y + 15 && isNear(side.lines[0].x, 64), 'one under the other');
+    check(isNear(tip.rect.x, 72) && isNear(getBottom(tip.rect), 196), 'above the box, right of the arrow');
+
+    // A loop keeps its label away from the box, on whichever side it runs.
+    for (const side of LINE_SIDES) {
+        const loop = withLabels(link('aa', 'a', side, 'a', undefined), { middle: 'again' });
+        const { rect } = layOut(loop)[0];
+        const overlapsBox = rect.x < 120 && rect.x + rect.width > 0 && rect.y < 40 && rect.y + rect.height > 0;
+        check(!overlapsBox && !crossesRect(routeLine(loop, nodeMap), rect), `loop from the ${side}`);
+    }
+
+    const dragged = layOut(withLabels(right, { middle: ['submit', 30, -12], start: ' ' }));
+    check(dragged.length === 1 && isNear(dragged[0].rect.x, middle.rect.x + 30), 'offset, and no blank label');
+    check(isNear(dragged[0].rect.y, middle.rect.y - 12), 'offset up');
+
+    // The labels go along when the box moves, and their text is part of the picture and of the copied reference.
+    const moved = moveItems({ nodes, lines: [right] }, ['b'], [], 100, 0);
+    const movedLabel = layOutLabels(moved.lines[0], routeLine(moved.lines[0], buildNodeMap(moved)))[1];
+    check(isNear(getCenter(movedLabel.rect).x, 260), 'moved with the line');
+
+    const diagram = { nodes, lines: [{ ...right, color: '#dc2626' }, withLabels(down, { middle: ['far', 0, 400] })] };
+    const image = drawDiagram(diagram)!;
+    const texts = [...readSvg(image.toSvg()).querySelectorAll('text')];
+    const text = texts.find((element) => element.textContent === 'submit')!;
+    check(text.getAttribute('fill') === '#dc2626' && text.getAttribute('text-anchor') === 'middle', 'drawn');
+    check(Number(text.getAttribute('x')) === 210 && image.height > 500, `picture ${image.height} high`);
+
+    const reference = describeSelection({
+        filePath: null, page: { id: 'p', name: '1' }, diagram, nodeIds: [], lineIds: ['ab', 'ac'],
+    });
+    check(reference.includes('(시작 글자: 1, 가운데 글자: submit, 끝 글자: 0..*)'), reference);
+});
+
+tests.set('Labels, loops and marks survive TTD saves and draw.io round trips', async () => {
+    const mark = (id: string, type: 'start' | 'end', x: number, y: number) => {
+        return { ...createNode(type, { x, y }, null), id, summary: `${id} memo` };
+    };
+    const nodes = [
+        mark('s', 'start', 40, -100), box('a', 0, 0), box('b', 300, 200, 'titled-box'), mark('e', 'end', 100, 400),
+    ];
+    const lines = [
+        withLabels(link('sa', 's', undefined, 'a', undefined), { middle: 'begin' }),
+        withLabels(link('ab', 'a', 'right', 'b', 'top'), {
+            start: '1', middle: ['submit\n[valid] & <ok>', 24, -9], end: ['0..*', -3, 40],
+        }),
+        withLabels(link('aa', 'a', 'left', 'a', 'top'), { middle: 'again', end: 'x' }),
+        withLabels({ ...link('be', 'b', undefined, 'e', undefined), color: '#2563eb' }, { end: 'done' }),
+        // Moved onto the line by hand, which an import must not take for a place that draw.io chose.
+        withLabels(link('ba', 'b', 'left', 'a', 'bottom'), { middle: ['on it', 0, 12] }),
+        link('plain', 'a', 'bottom', 'b', 'left'),
+    ];
+    const diagram: Diagram = { nodes, lines };
+    const text = serializeDiagram(diagram);
+    const [begin, submit, , , , plain] = JSON.parse(text).pages[0].lines;
+    check(begin.label === 'begin' && begin.labelOffset === undefined && !('startLabel' in begin), 'saved label');
+    check(submit.startLabel === '1' && submit.labelOffset.join() === '24,-9', 'saved offset');
+    check(submit.endLabel === '0..*' && submit.endLabelOffset.join() === '-3,40', 'saved end label');
+    check(!Object.keys(plain).some((key) => /label/i.test(key)), 'nothing about missing labels');
+    check(serializeDiagram(parseDiagram(text)) === text, 'saved again');
+
+    const model = await roundTrip(diagram);
+    const cells = [...model.querySelectorAll('mxCell')];
+    const find = (id: string) => cells.find((cell) => cell.getAttribute('id') === id)!;
+    check(find('ab').getAttribute('value') === 'submit\n[valid] & <ok>', 'label of the edge');
+    check(cells.filter((cell) => cell.getAttribute('style')?.startsWith('edgeLabel;')).length === 4, 'labels at ends');
+    check(find('aa').getAttribute('source') === find('aa').getAttribute('target'), 'loop');
+    check(model.querySelector('[id="s"] mxCell')!.getAttribute('style')!.includes('shape=startState;'), 'start state');
+});
+
+tests.set('Labels, loops and state symbols drawn in draw.io', async () => {
+    const vertex = (id: string, x: number, y: number, style = '', value = '') => `<mxCell id="${id}" value="${value}"
+        style="${style}" vertex="1" parent="1"><mxGeometry x="${x}" y="${y}" width="120" height="40" as="geometry"/>
+        </mxCell>`;
+    const label = (id: string, edge: string, position: number, value: string, style = 'edgeLabel;html=1;') => {
+        return `<mxCell id="${id}" value="${value}" style="${style}" vertex="1" connectable="0" parent="${edge}">
+            <mxGeometry x="${position}" relative="1" as="geometry"/></mxCell>`;
+    };
+    const edge = (id: string, from: string, to: string, value = '', geometry = '') => `<mxCell id="${id}" edge="1"
+        value="${value}" source="${from}" target="${to}" parent="1" style="html=1;"><mxGeometry relative="1"
+        ${geometry} as="geometry"/></mxCell>`;
+    const model = await read(`<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        ${vertex('s', 0, -100, 'ellipse;html=1;shape=startState;fillColor=#111111;')}
+        ${vertex('n', 0, -200, 'ellipse;html=1;shape=endState;fillColor=#111111;', 'named')}
+        ${vertex('a', 0, 0)}${vertex('b', 320, 0)}
+        ${edge('over', 'a', 'b', '&lt;b&gt;go&lt;/b&gt;')}${label('one', 'over', -0.9, '1')}
+        ${label('two', 'over', 0.7, 'more')}${label('three', 'over', 0.9, 'text')}
+        ${edge('apart', 'a', 'b', 'below', 'y="-40"')}${label('icon', 'apart', 0, '', 'ellipse;')}
+        ${edge('loop', 'a', 'a', 'again')}
+    </root></mxGraphModel>`);
+    const { diagram, changes } = importDrawio(model, IMPORT);
+    const [over, apart, loop] = diagram.lines;
+    const show = (line: DiagramLine) => JSON.stringify(line.labels);
+    // draw.io writes over the line, and the editor beside it. Labels at the same end are joined.
+    const joined = '{"middle":{"text":"go"},"start":{"text":"1"},"end":{"text":"more\\ntext"}}';
+    check(show(over) === joined, 'labels ' + show(over));
+    const { x, y } = getCenter(layOutLabels(apart, routeLine(apart, buildNodeMap(diagram)))[0].rect);
+    check(Math.hypot(x - 220, y - 60) < 0.1, `a label off the line keeps its place ${x} ${y}`);
+    check(loop.start.nodeId === 'a' && loop.end.nodeId === 'a' && loop.labels?.middle?.text === 'again', 'loop');
+    check(diagram.nodes.map((node) => node.type).join() === 'start,box,box,box', 'a symbol with text is a box');
+    const reported = [...changes.keys()].sort().join();
+    check(reported === 'lineLabelStyles,lineShapes,unsupportedShapes', reported);
+});
+
+tests.set('Labels are typed on the line, dragged beside it and edited in the panel', async () => {
+    const get = useEditorStore.getState;
+    const canvas = await openCanvas({ nodes: [box('a', 100, 100), box('b', 400, 100)], lines: [
+        link('ab', 'a', 'right', 'b', 'left'),
+    ] });
+    const panel = document.createElement('div');
+    document.body.append(panel);
+    const root = createRoot(panel);
+    root.render(createElement(PropertyPanel));
+    const labels = () => JSON.stringify(get().diagram.lines[0].labels);
+    const editor = () => canvas.container.querySelector<HTMLTextAreaElement>('.label-editor');
+    const type = async (field: HTMLTextAreaElement, text: string) => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        await canvas.settle();
+    };
+    const press = async (key: string) => {
+        editor()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        await canvas.settle();
+    };
+    const shown = () => [...canvas.container.querySelectorAll('.line-label')].map((text) => text.textContent).join();
+
+    try {
+        await canvas.doubleClick({ x: 280, y: 121 });
+        check(document.activeElement === editor() && get().selection.lineIds.join() === 'ab', 'editor');
+        await type(editor()!, 'submit');
+        const box = editor()!.getBoundingClientRect();
+        check(Math.abs((box.left + box.right) / 2 - 310) < 1 && box.bottom < 120, 'over the middle of the line');
+        await press('Escape');
+        check(editor() === null && labels() === '{"middle":{"text":"submit"}}' && shown() === 'submit', labels());
+        check(get().past.length === 1, 'one step');
+
+        // Dragging the label moves it alone. Back near its own place, it stays there again.
+        await canvas.drag({ x: 310, y: 108 }, { x: 330, y: 90 }, { x: 350, y: 160 });
+        check(labels() === '{"middle":{"text":"submit","offset":{"x":40,"y":52}}}', 'dragged ' + labels());
+        const { start, end } = get().diagram.lines[0];
+        check(start.nodeId === 'a' && end.nodeId === 'b' && get().past.length === 2, 'the line stays');
+        await canvas.drag({ x: 350, y: 160 }, { x: 330, y: 120 }, { x: 312, y: 109 });
+        check(labels() === '{"middle":{"text":"submit"}}', 'back in its place ' + labels());
+
+        // A click on the label selects its line, and a double click edits it.
+        setSelection({ nodeIds: [], lineIds: [] });
+        await canvas.drag({ x: 310, y: 108 });
+        check(get().selection.lineIds.join() === 'ab' && get().past.length === 3, 'click');
+        await canvas.doubleClick({ x: 310, y: 108 });
+        check(shown() === '' && editor()!.value === 'submit', 'the editor shows the text instead');
+        await type(editor()!, ' ');
+        // A hidden window reports no change of focus, so the test does.
+        editor()!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await canvas.settle();
+        check(labels() === undefined && get().past.length === 4, 'an empty text removes the label');
+
+        // The panel writes labels at the ends as well.
+        const fields = () => [...panel.querySelectorAll<HTMLTextAreaElement>('.line-label-row textarea')];
+        check(fields().length === 3 && fields()[2].getAttribute('aria-label') === '끝 글자', 'fields');
+        fields()[2].dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        await type(fields()[2], '0..');
+        await type(fields()[2], '0..*');
+        check(shown() === '0..*' && get().past.length === 4, 'shown while typing');
+        fields()[2].dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        check(labels() === '{"end":{"text":"0..*"}}' && get().past.length === 5, 'one step for the field ' + labels());
+
+        const reset = () => [...panel.querySelectorAll<HTMLButtonElement>('.button')]
+            .find((button) => button.textContent === '글자 위치 되돌리기')!;
+        check(reset().disabled, 'nothing to reset');
+        commitDiagram({ ...get().diagram, lines: [withLabels(get().diagram.lines[0], { end: ['0..*', 5, 30] })] });
+        await canvas.settle();
+        reset().click();
+        check(labels() === '{"end":{"text":"0..*"}}', 'reset ' + labels());
+        undo();
+        check(labels().includes('offset'), 'undo');
+    } finally {
+        root.unmount();
+        panel.remove();
+        canvas.close();
+    }
+});
+
 tests.set('Fixed sides survive TTD saves and draw.io round trips', async () => {
     const nodes = [box('a', 0, 0), box('b', 300, 200, 'titled-box'), box('c', -300, 300)];
     const lines = [link('ab', 'a', 'right', 'b', 'left'), link('ac', 'a', undefined, 'c', 'top')];
@@ -364,7 +746,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 7') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 8') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -531,7 +913,9 @@ tests.set('draw.io waypoints on right angles stay as a shaped route', async () =
 });
 
 tests.set('Page-free TTD samples, fitted size, origin and complete model round trip', async () => {
-    for (const [source, width, height] of [[classSample, 760, 560], [ttcSample, 1260, 1000]] as const) {
+    const samples = [[classSample, 760, 560], [stateSample, 830, 390], [ttcSample, 1260, 1000]] as const;
+
+    for (const [source, width, height] of samples) {
         const diagram = parseDiagram(source);
         check(serializeDocument(parseDocument(source)) === source, 'sample written as the editor saves it');
         const model = await roundTrip(diagram);
@@ -563,7 +947,8 @@ tests.set('Page selection, Rack and TTC defaults, optional TTC restoration, labe
     check(allCells.some((cell) => cell.text === 'Melee\nRanged\nMagic'), 'line breaks');
     check(allCells.some((cell) => cell.text === 'String' && !cell.bold), 'HTML override');
     check(allCells.some((cell) => cell.text === 'GameManager' && cell.underline), 'underline');
-    check(diagram.lines.length === 25 && changes.size > 0, 'self loop report');
+    const loops = diagram.lines.filter(({ start, end }) => start.nodeId !== null && start.nodeId === end.nodeId);
+    check(diagram.lines.length === 26 && loops.length === 1, `${diagram.lines.length} lines, ${loops.length} loops`);
     await roundTrip(diagram);
     const restored = importDrawio(model, TTC_IMPORT).diagram;
     const attached = restored.nodes.find((node) => names(node) === 'IWeapon / Weapon');
@@ -833,7 +1218,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 7') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 8') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -3663,7 +4048,7 @@ tests.set('The property panel and the memo box resize by dragging their edges an
     }
 });
 
-tests.set('The shape panel shows the shapes on keys 1 to 3 and the text in a row below them', async () => {
+tests.set('The shape panel shows the shapes on keys 1 to 3, the marks on 4 and 5, and the text in rows', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -3675,7 +4060,7 @@ tests.set('The shape panel shows the shapes on keys 1 to 3 and the text in a row
         .map((grid) => [...grid.querySelectorAll('.shape-item')].map(describe).join(', '));
     root.unmount();
     container.remove();
-    check(groups.join(' / ') === '1 상자, 2 제목 상자, 3 선 / T 텍스트', groups.join(' / '));
+    check(groups.join(' / ') === '1 상자, 2 제목 상자, 3 선 / 4 시작 표시, 5 종료 표시 / T 텍스트', groups.join(' / '));
 });
 
 tests.set('Opening and closing the shape panel keeps the diagram where it is on screen', async () => {
@@ -4102,7 +4487,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 41, `focused search over ${allRows} rows`);
+        check(document.activeElement === input && allRows === 42, `focused search over ${allRows} rows`);
         check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기,'
             + '파일 경로 복사 (아무것도 고르지 않았을 때)', 'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
@@ -4115,7 +4500,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await settle();
         const rows = container.querySelectorAll('.shortcut-table tr').length;
-        check(input.value === '' && rows === 41 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+        check(input.value === '' && rows === 42 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
     } finally {
         root.unmount();
         container.remove();
@@ -4136,7 +4521,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 7 && file.pages.length === 3 && !('nodes' in file), 'version 7 with pages');
+    check(file.version === 8 && file.pages.length === 3 && !('nodes' in file), 'version 8 with pages');
     check(Object.keys(file).join() === 'about,format,version,summary,detail,pages', 'memo ahead of the pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');

@@ -209,7 +209,7 @@ export function findTopmostNodeAt(
         if (options.excludedIds?.has(node.id))
             continue;
 
-        if (options.containersOnly && node.type === 'text')
+        if (options.containersOnly && node.type !== 'box')
             continue;
 
         if (containsPoint(node, point))

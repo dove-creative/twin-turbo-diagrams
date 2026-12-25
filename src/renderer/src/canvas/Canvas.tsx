@@ -40,8 +40,19 @@ import {
 import { findCellIndex, getCellIndexAt, hasGrid } from '../model/grid';
 import { moveGridLine, resizeBox, type GridAxis } from '../model/gridEditing';
 import { findAttachCell, type CellAnchor } from '../model/lineCells';
+import { layOutLabels, withLineLabel } from '../model/lineLabels';
+import { isMark } from '../model/marks';
 import { moveSegment, routeLine } from '../model/routing';
-import type { CellRef, Diagram, DiagramNode, LineEnd, LineSide, Point, Rect } from '../model/types';
+import type {
+    CellRef,
+    Diagram,
+    DiagramNode,
+    LabelRef,
+    LineEnd,
+    LineSide,
+    Point,
+    Rect,
+} from '../model/types';
 import { isTypingTarget } from '../dom';
 import {
     addCellBeside,
@@ -56,6 +67,7 @@ import {
     endGesture,
     getSelectedCells,
     insertPaletteItem,
+    isEditingText,
     joinSelectionSteps,
     openNodeLink,
     PALETTE_ITEMS,
@@ -66,6 +78,7 @@ import {
     setTool,
     setViewport,
     startEditing,
+    startEditingLabel,
     updateGesture,
     useEditorStore,
     zoomAt,
@@ -85,11 +98,13 @@ import {
     getSegmentHandlePoints,
     getShapedLineId,
     hasResizeHandles,
+    isSameAnchor,
     RESIZE_CURSORS,
     toScreen,
     type AnchorRef,
     type ResizeHandle,
 } from './canvasGeometry';
+import { LabelEditor } from './LabelEditor';
 import { LinesLayer } from './LinesLayer';
 import { NodeView } from './NodeView';
 import { EMPTY_OVERLAY, Overlay, type OverlayState } from './Overlay';
@@ -109,6 +124,8 @@ const ANCHOR_HIT_DISTANCE = 10;
 /** Screen distance within which pressing an anchor starts a fixed line. It is smaller, so a small box still moves. */
 const ANCHOR_START_DISTANCE = 6;
 const LINE_HIT_DISTANCE = 5;
+/** Screen distance within which a dragged label goes back to the place that it finds by itself. */
+const LABEL_SNAP_DISTANCE = 5;
 const GRID_LINE_HIT_DISTANCE = 4;
 const MIN_LINE_LENGTH = 6;
 
@@ -230,7 +247,8 @@ type Gesture =
     | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
     | { kind: 'line-end'; lineId: string; which: 'start' | 'end'; isNew: boolean }
-    | { kind: 'segment'; lineId: string; index: number; baseRoute: Point[]; startClient: Point; hasMoved: boolean };
+    | { kind: 'segment'; lineId: string; index: number; baseRoute: Point[]; startClient: Point; hasMoved: boolean }
+    | { kind: 'label'; label: LabelRef; baseOffset: Point; startClient: Point; startWorld: Point; hasMoved: boolean };
 
 /** Cell that a line end attaches to, and the side it stays on, or `null` for an automatic side. */
 interface Attachment {
@@ -302,6 +320,7 @@ export function Canvas() {
     const tool = useEditorStore((state) => state.tool);
     const editingNodeId = useEditorStore((state) => state.editingNodeId);
     const editingCell = useEditorStore((state) => state.editingCell);
+    const editingLabel = useEditorStore((state) => state.editingLabel);
     const linkPickSourceId = useEditorStore((state) => state.linkPickSourceId);
     const isShapePanelOpen = useEditorStore((state) => state.isShapePanelOpen);
 
@@ -312,6 +331,9 @@ export function Canvas() {
         [diagram.lines, nodeMap],
     );
     const editingNode = editingNodeId === null ? null : nodeMap.get(editingNodeId) ?? null;
+    const editingLine = editingLabel === null
+        ? undefined
+        : diagram.lines.find((line) => line.id === editingLabel.lineId);
     const hoveredNode = hoveredNodeId === null ? null : nodeMap.get(hoveredNodeId) ?? null;
 
     // Coordinates
@@ -413,9 +435,9 @@ export function Canvas() {
         return anchor === null ? null : { node, cell: anchor.cell, side: anchor.side };
     };
 
-    /** Anchor on the outline of a node, like a draw.io connection point. */
+    /** Anchor on the outline of a node, like a draw.io connection point. A mark is too small to move beside them. */
     const hitTestAnchor = (state: EditorState, node: DiagramNode, screen: Point): AnchorRef | null => {
-        if (hasResizeHandles(node, state.selection, state.viewport))
+        if (isMark(node) || hasResizeHandles(node, state.selection, state.viewport))
             return null;
 
         const hit = findNearestAnchor(getAnchorPoints(node, state.viewport), screen, ANCHOR_START_DISTANCE);
@@ -424,26 +446,41 @@ export function Canvas() {
 
     /**
      * A point near an anchor fixes the end on that side of its cell. Elsewhere on a node, the end attaches to the outer
-     * cell under the point, or the nearest one, and the route picks the side.
+     * cell under the point, or the nearest one, and the route picks the side. The anchors of a mark lie close to its
+     * middle, so they reach only half of the way there.
+     *
+     * `otherEnd` is the other end of the line. The node that it attaches to takes this end only at another anchor, so
+     * that a line dragged over its own node, or let go on it, does not loop by accident. The containers of that node
+     * take no end.
      */
     const hitTestAttachment = (
         state: EditorState,
         screen: Point,
         world: Point,
-        excludedIds: ReadonlySet<string>,
+        otherEnd: LineEnd | null = null,
     ): Attachment | null => {
+        const otherId = otherEnd?.nodeId ?? null;
+        const excludedIds = otherId === null ? new Set<string>() : getAncestorIds(state.diagram, otherId).add(otherId);
+        const otherAnchor = otherEnd?.cell === undefined || otherEnd.side === undefined
+            ? null
+            : { cell: otherEnd.cell, side: otherEnd.side };
         let nearest: Attachment | null = null;
         let nearestDistance = ANCHOR_HIT_DISTANCE;
 
         // Later nodes are drawn above earlier ones, so they win a tie.
         for (const node of getRenderOrder(state.diagram)) {
-            if (excludedIds.has(node.id))
+            if (excludedIds.has(node.id) && node.id !== otherId)
                 continue;
 
+            const reach = isMark(node) ? node.width * state.viewport.zoom / 4 : ANCHOR_HIT_DISTANCE;
+
             for (const { cell, side, point } of getAnchorPoints(node, state.viewport)) {
+                if (node.id === otherId && isSameAnchor({ cell, side }, otherAnchor))
+                    continue;
+
                 const distance = Math.hypot(point.x - screen.x, point.y - screen.y);
 
-                if (distance <= nearestDistance) {
+                if (distance <= Math.min(reach, nearestDistance)) {
                     nearest = { node, cell, side };
                     nearestDistance = distance;
                 }
@@ -471,6 +508,25 @@ export function Canvas() {
 
             if (distanceToPolyline(world, routeLine(line, currentNodeMap)) <= threshold)
                 return line.id;
+        }
+
+        return null;
+    };
+
+    const hitTestLabel = (state: EditorState, world: Point): LabelRef | null => {
+        const currentNodeMap = buildNodeMap(state.diagram);
+
+        for (let index = state.diagram.lines.length - 1; index >= 0; index--) {
+            const line = state.diagram.lines[index];
+
+            if (line.labels === undefined)
+                continue;
+
+            const label = layOutLabels(line, routeLine(line, currentNodeMap))
+                .find(({ rect }) => containsPoint(rect, world));
+
+            if (label !== undefined)
+                return { lineId: line.id, place: label.place };
         }
 
         return null;
@@ -578,7 +634,7 @@ export function Canvas() {
 
         if (state.tool === 'arrow' || state.tool === 'line') {
             const kind = state.tool === 'arrow' ? 'arrow' : 'line';
-            startNewLine(event, hitTestAttachment(state, screen, world, new Set()), world, kind);
+            startNewLine(event, hitTestAttachment(state, screen, world), world, kind);
             return;
         }
 
@@ -636,7 +692,27 @@ export function Canvas() {
             return;
         }
 
-        const lineId = hitTestLine(state, world);
+        const label = hitTestLabel(state, world);
+        const isInGroup = label !== null && state.selection.lineIds.includes(label.lineId)
+            && state.selection.nodeIds.length + state.selection.lineIds.length > 1;
+
+        // A label moves alone, unless its line is selected with other items, which it then moves along with.
+        if (label !== null && !event.shiftKey && !isInGroup) {
+            const line = state.diagram.lines.find((candidate) => candidate.id === label.lineId)!;
+            setSelection({ nodeIds: [], lineIds: [label.lineId] });
+            beginGesture();
+            startGesture(event, {
+                kind: 'label',
+                label,
+                baseOffset: line.labels?.[label.place]?.offset ?? { x: 0, y: 0 },
+                startClient: { x: event.clientX, y: event.clientY },
+                startWorld: world,
+                hasMoved: false,
+            });
+            return;
+        }
+
+        const lineId = label?.lineId ?? hitTestLine(state, world);
 
         if (lineId !== null) {
             const wasSelected = state.selection.lineIds.includes(lineId);
@@ -813,11 +889,9 @@ export function Canvas() {
                     return;
 
                 const otherEnd = gesture.which === 'end' ? line.start : line.end;
-                const excludedIds = otherEnd.nodeId === null
-                    ? new Set<string>()
-                    : new Set([otherEnd.nodeId, ...getAncestorIds(state.diagram, otherEnd.nodeId)]);
+                const otherNode = state.diagram.nodes.find((node) => node.id === otherEnd.nodeId);
                 const screen = toLocal(event.clientX, event.clientY);
-                const target = hitTestAttachment(state, screen, world, excludedIds);
+                const target = hitTestAttachment(state, screen, world, otherEnd);
                 let end: LineEnd;
 
                 if (target !== null) {
@@ -840,10 +914,12 @@ export function Canvas() {
                 // A line end that moves gives up the route the user shaped.
                 const patch = gesture.which === 'end' ? { end } : { start: end };
                 updateGesture(updateLine(state.diagram, line.id, { ...patch, manualRoute: undefined }));
+                // Back over the node at the other end, its anchors show where a loop can end.
+                const isOverOtherNode = otherNode !== undefined && containsPoint(otherNode, world);
                 setOverlay({
                     ...EMPTY_OVERLAY,
                     highlightId: target?.node.id ?? null,
-                    showsAnchors: true,
+                    anchorNodeId: target?.node.id ?? (isOverOtherNode ? otherNode.id : null),
                     anchor: target === null || target.side === null ? null : { cell: target.cell, side: target.side },
                 });
                 break;
@@ -879,6 +955,33 @@ export function Canvas() {
                     start: followRoute(line.start, route[0]),
                     end: followRoute(line.end, route[route.length - 1]),
                 }));
+                break;
+            }
+
+            case 'label': {
+                const { lineId, place } = gesture.label;
+                const line = state.diagram.lines.find((candidate) => candidate.id === lineId);
+                const text = line?.labels?.[place]?.text;
+                const distance = Math.hypot(
+                    event.clientX - gesture.startClient.x,
+                    event.clientY - gesture.startClient.y,
+                );
+
+                if (line === undefined || text === undefined || (!gesture.hasMoved && distance < DRAG_THRESHOLD))
+                    return;
+
+                gesture.hasMoved = true;
+
+                // A label finds its place off the grid, so it moves in pixels instead of grid steps.
+                const offset = {
+                    x: Math.round(gesture.baseOffset.x + world.x - gesture.startWorld.x),
+                    y: Math.round(gesture.baseOffset.y + world.y - gesture.startWorld.y),
+                };
+                const isAtOwnPlace = Math.hypot(offset.x, offset.y) * state.viewport.zoom <= LABEL_SNAP_DISTANCE;
+                updateGesture(updateLine(state.diagram, lineId, withLineLabel(line, place, {
+                    text,
+                    ...(isAtOwnPlace ? {} : { offset }),
+                })));
                 break;
             }
         }
@@ -935,6 +1038,15 @@ export function Canvas() {
                 return;
             }
 
+            case 'label': {
+                if (gesture.hasMoved)
+                    endGesture();
+                else
+                    cancelGesture();
+
+                return;
+            }
+
             case 'line-end': {
                 if (!gesture.isNew) {
                     endGesture();
@@ -946,9 +1058,8 @@ export function Canvas() {
                 const length = points.length < 2
                     ? 0
                     : Math.hypot(points[points.length - 1].x - points[0].x, points[points.length - 1].y - points[0].y);
-                const isLoop = line?.start.nodeId !== null && line?.start.nodeId === line?.end.nodeId;
 
-                if (line === undefined || isLoop || (length < MIN_LINE_LENGTH && line.end.nodeId === null)) {
+                if (line === undefined || (length < MIN_LINE_LENGTH && line.end.nodeId === null)) {
                     cancelGesture();
                     return;
                 }
@@ -1022,7 +1133,7 @@ export function Canvas() {
     // Hover and cursor
 
     const updateHover = (state: EditorState, screen: Point, world: Point): void => {
-        const canHover = state.linkPickSourceId !== null || (state.tool === 'select' && state.editingNodeId === null);
+        const canHover = state.linkPickSourceId !== null || (state.tool === 'select' && !isEditingText(state));
         let hovered = canHover ? findTopmostNodeAt(state.diagram, world) : null;
         const previous = hoveredNodeIdRef.current === null
             ? undefined
@@ -1073,6 +1184,9 @@ export function Canvas() {
         if (handleHit?.kind === 'line-end' || hitTestConnectionHandle(state, screen) !== null)
             return 'crosshair';
 
+        if (hitTestLabel(state, world) !== null)
+            return 'move';
+
         if (hitTestLine(state, world) !== null)
             return 'pointer';
 
@@ -1091,6 +1205,15 @@ export function Canvas() {
             return;
 
         const world = toWorld(event.clientX, event.clientY);
+        const label = hitTestLabel(state, world);
+        const lineId = label?.lineId ?? hitTestLine(state, world);
+
+        // Double-clicking a line edits the label under the pointer, or else the one at the middle of the line.
+        if (lineId !== null) {
+            startEditingLabel(lineId, label?.place);
+            return;
+        }
+
         const node = findTopmostNodeAt(state.diagram, world);
 
         if (node === null) {
@@ -1235,6 +1358,9 @@ export function Canvas() {
         };
     }, []);
 
+    const showsControls = tool === 'select' && !isGestureActive && editingNodeId === null && editingLabel === null
+        && linkPickSourceId === null;
+
     return (
         <>
             <div
@@ -1270,7 +1396,7 @@ export function Canvas() {
                             editingCell={node.id === editingNodeId ? editingCell : null}
                         />
                     ))}
-                    <LinesLayer lines={diagram.lines} routes={routes} />
+                    <LinesLayer lines={diagram.lines} routes={routes} editingLabel={editingLabel} />
                 </div>
                 <Overlay
                     nodeMap={nodeMap}
@@ -1280,21 +1406,26 @@ export function Canvas() {
                     overlay={overlay}
                     hoveredNode={hoveredNode}
                     editingNodeId={editingNodeId}
-                    showConnectionHandles={
-                        tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
-                    }
+                    showConnectionHandles={showsControls}
                     hoveredAnchor={hoveredAnchor}
                     isPickingLink={linkPickSourceId !== null}
                     cellRange={getSelectedCells(diagram, selection)?.range ?? null}
-                    showsGridControls={
-                        tool === 'select' && !isGestureActive && editingNodeId === null && linkPickSourceId === null
-                    }
+                    showsGridControls={showsControls}
                 />
                 {editingNode !== null && editingCell !== null && (
                     <TextEditor
                         key={`${editingNode.id}-${editingCell.row}-${editingCell.column}`}
                         node={editingNode}
                         cellRef={editingCell}
+                        viewport={viewport}
+                    />
+                )}
+                {editingLine !== undefined && editingLabel !== null && (
+                    <LabelEditor
+                        key={`${editingLine.id}-${editingLabel.place}`}
+                        line={editingLine}
+                        place={editingLabel.place}
+                        route={routes.get(editingLine.id)!}
                         viewport={viewport}
                     />
                 )}
