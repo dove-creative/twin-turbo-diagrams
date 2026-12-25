@@ -28,7 +28,7 @@ import {
     keepEndPlaces,
     resolveEndCell,
 } from './lineCells';
-import { isMark } from './marks';
+import { holdsText } from './pictures';
 import { joinTextLines, TEXT_STYLE_NAMES, withTextRuns, type TextStyleName } from './richText';
 import { SIDE_DIRECTIONS } from './routing';
 import { fitTextHeight } from './textMeasure';
@@ -399,7 +399,10 @@ export function removeGridLines(diagram: Diagram, nodeId: string, axis: GridAxis
     });
 }
 
-/** Merges the cells of a block into its top left cell. The texts of the merged cells join in reading order. */
+/**
+ * Merges the cells of a block into its top left cell. The texts of the merged cells join in reading order, and the
+ * first picture among them stays.
+ */
 export function mergeGridCells(diagram: Diagram, nodeId: string, range: CellRange): Diagram {
     return editGrid(diagram, nodeId, 'column', (node, childCells) => {
         const indexes = getCellIndexesInRange(node, range);
@@ -415,7 +418,8 @@ export function mergeGridCells(diagram: Diagram, nodeId: string, range: CellRang
         );
         const cells = node.cells.filter((_, index) => !indexes.includes(index) || node.cells[index] === merged[0]);
         const anchorIndex = cells.indexOf(merged[0]);
-        cells[anchorIndex] = anchor;
+        const picture = merged.find((cell) => cell.picture !== undefined)?.picture;
+        cells[anchorIndex] = picture === undefined ? anchor : { ...anchor, picture };
 
         const plans = childCells.map((cellIndex): ChildPlan => {
             const isMerged = indexes.includes(cellIndex);
@@ -762,12 +766,13 @@ export function resizeBox(
 
 export type CellPatch = Partial<Pick<
     GridCell,
-    'text' | TextStyleName | 'color' | 'align' | 'verticalAlign' | 'fontSize' | 'lineSpacing' | 'fill' | 'dashed'
+    'text' | TextStyleName | 'color' | 'align' | 'verticalAlign' | 'fontSize' | 'lineSpacing' | 'fill' | 'picture'
+    | 'dashed'
 >>;
 
 /**
  * Changes the cells of a block, or every cell when no block is given, in each of the nodes. New plain text replaces
- * the styled text, and a text style applies to the whole text. Marks have no cells to change.
+ * the styled text, and a text style applies to the whole text. Images and marks have no cells to change.
  */
 export function updateCells(diagram: Diagram, nodeIds: Iterable<string>, patch: CellPatch, range?: CellRange): Diagram {
     const idSet = new Set(nodeIds);
@@ -790,7 +795,7 @@ export function updateCells(diagram: Diagram, nodeIds: Iterable<string>, patch: 
     return {
         ...diagram,
         nodes: diagram.nodes.map((node) => {
-            if (!idSet.has(node.id) || isMark(node))
+            if (!idSet.has(node.id) || !holdsText(node))
                 return node;
 
             const indexes = new Set(range === undefined ? node.cells.keys() : getCellIndexesInRange(node, range));

@@ -82,7 +82,8 @@ export function toScreenRect(rect: Rect, viewport: Viewport): Rect {
  * Resize handles of a selected node, in canvas coordinates. A box shows them when it is the only selected item or one
  * of several nodes, and a text only when it is the only selected item. Dragging one of several nodes moves them all,
  * and a text is often as low as one line, so such a node that is small on screen shows only the handles that leave its
- * middle free to grab. Marks keep their size, so they show none.
+ * middle free to grab. An image keeps its proportions, so it shows only its corners, and only when it is the only
+ * selected item. Marks keep their size, so they show none.
  */
 export function getResizeHandles(
     node: DiagramNode,
@@ -95,10 +96,10 @@ export function getResizeHandles(
     const isText = node.type === 'text';
     const isAlone = selection.nodeIds.length === 1;
 
-    if (isAlone ? selection.lineIds.length > 0 : isText)
+    if (isAlone ? selection.lineIds.length > 0 : node.type !== 'box')
         return [];
 
-    const handles = getResizeHandlePoints(node);
+    const handles = getResizeHandlePoints(node).filter(([handle]) => node.type !== 'image' || handle.length === 2);
 
     if (isAlone && !isText)
         return handles;

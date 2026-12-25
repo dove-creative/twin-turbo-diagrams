@@ -1,6 +1,7 @@
 import { getMessages } from '../i18n/messages';
 import { LABEL_PLACES } from './constants';
 import { getCellIndexesInRange, getNodeName, type CellRange } from './grid';
+import { getPictureName } from './pictures';
 import type { Diagram, DiagramLine, DiagramNode } from './types';
 
 // Text that tells an agent which shapes the user copied. It names the file and page to open, and the ids that find
@@ -21,9 +22,12 @@ export interface SelectionSource {
     cellRange?: CellRange;
 }
 
-/** Name of a node on one line: the text of its first cell with text, or its type and id. */
+/** Name of a node on one line: the text of its first cell with text, the file of an image, or its type and id. */
 export function describeNode(node: DiagramNode): string {
-    const text = collapseSpaces(getNodeName(node));
+    const [{ picture }] = node.cells;
+    const text = node.type === 'image' && picture !== undefined
+        ? getPictureName(picture)
+        : collapseSpaces(getNodeName(node));
     return text === '' ? `${getMessages().nodeTypes[node.type]} ${node.id}` : text;
 }
 
@@ -74,7 +78,11 @@ export function describeSelection(source: SelectionSource): string {
 
         for (const index of getCellIndexesInRange(node, cellRange)) {
             const cell = node.cells[index];
-            text.push(`  - ${reference.cell(cell.row, cell.column, collapseSpaces(cell.text) || reference.emptyCell)}`);
+            const content = [
+                collapseSpaces(cell.text),
+                cell.picture === undefined ? '' : reference.picture(cell.picture.path),
+            ].filter((part) => part !== '').join(', ');
+            text.push(`  - ${reference.cell(cell.row, cell.column, content || reference.emptyCell)}`);
         }
     }
 

@@ -5,11 +5,12 @@ import { FONT_FAMILY, FONT_SIZE, LABEL_FONT_SIZE, TRANSPARENT_FILL } from '../mo
 import { buildNodeMap, getRenderOrder } from '../model/diagram';
 import { hasGrid } from '../model/grid';
 import { getMarkShapes, isMark } from '../model/marks';
+import { holdsText, type EmbeddedPictures } from '../model/pictures';
 import { getTextRuns } from '../model/richText';
 import { layOutLabels, type LabelLayout } from '../model/lineLabels';
 import { routeLine } from '../model/routing';
 import { getFontMetrics, type FontMetrics } from '../model/textMeasure';
-import type { Diagram, DiagramLine, DiagramNode, Point, Rect, TextRun } from '../model/types';
+import type { Diagram, DiagramLine, DiagramNode, GridCell, Point, Rect, TextRun } from '../model/types';
 import {
     getMarkerCorners, getMarkerPath, getMarkerTransform, INK, isFilledMarker, MARKER_STROKE_WIDTH, type RouteEnd,
 } from './lineMarkers';
@@ -22,6 +23,8 @@ import { BORDER_DASH_ARRAY, getBorderLines, getCellBox, NodeView } from './NodeV
 /** Space around the drawing. */
 const MARGIN = 20;
 const BACKGROUND = '#ffffff';
+/** Color in place of a picture whose file is missing, as on the canvas. */
+const MISSING_PICTURE_FILL = '#f3f4f6';
 /** Close to the dashed CSS border of a text node on the canvas. */
 const TEXT_BORDER_DASH_ARRAY = '3 3';
 /** A PNG image has twice the pixels of the canvas at 100% for sharp text, unless that makes it too large. */
@@ -68,8 +71,8 @@ interface NodeText {
 
 type Attributes = Record<string, string | number | undefined>;
 
-/** Draws the diagram, or returns `null` when it has nothing to draw. */
-export function drawDiagram(diagram: Diagram): DiagramImage | null {
+/** Draws the diagram with the given pictures, or returns `null` when it has nothing to draw. */
+export function drawDiagram(diagram: Diagram, pictures: EmbeddedPictures = new Map()): DiagramImage | null {
     const nodeMap = buildNodeMap(diagram);
     const nodes = getRenderOrder(diagram);
     const lines = diagram.lines.map((line): DrawnLine => {
@@ -89,7 +92,7 @@ export function drawDiagram(diagram: Diagram): DiagramImage | null {
 
     const content = [
         element('rect', { ...bounds, fill: BACKGROUND }),
-        ...nodes.map((node, index) => drawNode(node, texts[index].markup)),
+        ...nodes.map((node, index) => drawNode(node, texts[index].markup, pictures)),
         ...lines.map(drawLine),
     ].join('');
 
@@ -185,7 +188,7 @@ function layOutTexts(nodes: DiagramNode[]): NodeText[] {
 
         return nodes.map((node, index) => {
             const labels = [...host.children[index].querySelectorAll<HTMLElement>('.node-label')];
-            const cells = hasGrid(node) ? node.cells : isMark(node) ? [] : node.cells.slice(0, 1);
+            const cells = holdsText(node) ? node.cells : [];
             const markup = cells.map((cell, cellIndex) => {
                 const text = {
                     runs: getTextRuns(cell),
@@ -305,7 +308,25 @@ function contains(bounds: DOMRect, rect: DOMRect): boolean {
         && rect.top >= bounds.top - tolerance && rect.bottom <= bounds.bottom + tolerance;
 }
 
-function drawNode(node: DiagramNode, text: string): string {
+/** Pictures lie inside the border of a box, which is one pixel wide. An image has none. */
+function drawPicture(node: DiagramNode, cell: GridCell, pictures: EmbeddedPictures): string {
+    if (cell.picture === undefined)
+        return '';
+
+    const box = getCellBox(node, cell);
+    const { x, y, width, height } = node.type === 'image'
+        ? node
+        : { ...box, x: node.x + 1 + box.x, y: node.y + 1 + box.y };
+    const embedded = pictures.get(cell.picture.path);
+
+    if (embedded === undefined)
+        return element('rect', { x, y, width, height, fill: MISSING_PICTURE_FILL });
+
+    const preserveAspectRatio = `xMidYMid ${cell.picture.fit === 'cover' ? 'slice' : 'meet'}`;
+    return element('image', { x, y, width, height, preserveAspectRatio, href: embedded.address });
+}
+
+function drawNode(node: DiagramNode, text: string, pictures: EmbeddedPictures): string {
     const parts: string[] = [];
 
     const fill = (box: Rect, color: string): void => {
@@ -322,6 +343,8 @@ function drawNode(node: DiagramNode, text: string): string {
     } else {
         fill(node, node.cells[0].fill);
     }
+
+    parts.push(...node.cells.map((cell) => drawPicture(node, cell, pictures)));
 
     if (node.type === 'text' && node.cells[0].dashed) {
         parts.push(element('rect', {

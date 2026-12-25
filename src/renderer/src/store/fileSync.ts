@@ -11,6 +11,7 @@ import {
     type EditorState,
 } from './editorStore';
 import { autoSaveDocument, getErrorMessage, isSaveInProgress, settleUnsavedChanges } from './fileActions';
+import { refreshPictures } from './pictureFiles';
 
 // Keeps the editor and its file in step, as an editor with auto save does: changes are saved a moment after the last
 // edit, and changes that another program makes to the file show up at once.
@@ -61,11 +62,15 @@ export function startFileSync(): () => void {
     schedule();
     const stopFileChanges = window.desktopApi.onFileChanged(handleFileChanged);
     const stopCloseRequests = window.desktopApi.onCloseRequested(() => void closeWindow());
+    // Files of pictures are not followed one by one, so the editor looks at them when the user comes back to it.
+    const refresh = (): void => void refreshPictures();
+    window.addEventListener('focus', refresh);
 
     return () => {
         unsubscribe();
         stopFileChanges();
         stopCloseRequests();
+        window.removeEventListener('focus', refresh);
 
         if (timer !== null)
             clearTimeout(timer);
@@ -85,6 +90,8 @@ export function reloadFromDisk(content: string): boolean {
 
     reloadDocument(document);
     window.desktopApi.acceptFileChange(content);
+    // A program that changes the file may have changed or added pictures with it.
+    void refreshPictures();
     return true;
 }
 

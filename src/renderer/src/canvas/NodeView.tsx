@@ -4,9 +4,11 @@ import { FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
 import { getMarkShapes, isMark } from '../model/marks';
 import { hasMemo } from '../model/pages';
+import { holdsText } from '../model/pictures';
 import { DEFAULT_TEXT_COLOR, getTextRuns } from '../model/richText';
 import { getLineHeight } from '../model/textMeasure';
-import type { CellRef, DiagramNode, GridCell, Rect } from '../model/types';
+import type { CellRef, DiagramNode, GridCell, Picture, Rect } from '../model/types';
+import { usePicture } from '../store/pictureFiles';
 import { LinkIcon, MemoIcon } from '../ui/icons';
 
 export const BORDER_DASH_ARRAY = '4 3';
@@ -115,6 +117,29 @@ function CellLabel({ cell, isEditing, showsAllLines }: CellLabelProps) {
     );
 }
 
+/** Picture of a cell or an image, or the path of its file while the file is missing. */
+function CellPicture({ path, fit }: Picture) {
+    const picture = usePicture(path);
+
+    switch (picture.status) {
+        case 'loading':
+            return null;
+
+        case 'missing':
+            return <span className="missing-picture">{path}</span>;
+
+        case 'ready':
+            return (
+                <img
+                    className={joinClassNames('cell-picture', fit === 'cover' && 'is-cover')}
+                    src={picture.url}
+                    alt=""
+                    draggable={false}
+                />
+            );
+    }
+}
+
 /** Box of a cell, relative to the inner edge of the node's border, which is one pixel wide. */
 export function getCellBox(node: DiagramNode, cell: GridCell): Rect {
     const columns = [0, ...node.columnLines, node.width];
@@ -204,10 +229,12 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
         >
             {isGrid && node.cells.map((cell) => (
                 <div key={`${cell.row}-${cell.column}`} className="node-cell" style={getCellStyle(node, cell)}>
+                    {cell.picture !== undefined && <CellPicture {...cell.picture} />}
                     <CellLabel cell={cell} isEditing={isEditing(cell)} showsAllLines={false} />
                 </div>
             ))}
-            {!isGrid && !isMark(node) && (
+            {!isGrid && node.cells[0].picture !== undefined && <CellPicture {...node.cells[0].picture} />}
+            {!isGrid && holdsText(node) && (
                 <CellLabel
                     cell={node.cells[0]}
                     isEditing={isEditing(node.cells[0])}

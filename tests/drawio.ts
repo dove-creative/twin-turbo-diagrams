@@ -37,6 +37,7 @@ import {
     findAttachCell, getCellAnchors, getEndPosition, getSidePoint, resolveEndCell, snapToSide,
 } from '../src/renderer/src/model/lineCells';
 import type { MarkType } from '../src/renderer/src/model/marks';
+import { createImage, resizeImage } from '../src/renderer/src/model/pictures';
 import { crossesRect, layOutLabels } from '../src/renderer/src/model/lineLabels';
 import { searchBoxes } from '../src/renderer/src/model/boxSearch';
 import { describeSelection } from '../src/renderer/src/model/selectionReference';
@@ -47,7 +48,7 @@ import {
 import { getManualRoute, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
     CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, GridCell, LabelPlace, LineEnd, LineMarker, LineSide,
-    NodeType, Point, TextRun, TextStyle,
+    NodeType, PictureFit, Point, TextRun, TextStyle,
 } from '../src/renderer/src/model/types';
 import {
     addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
@@ -60,17 +61,21 @@ import {
     useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
     pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells, openBoxSearch,
     closeBoxSearch, setBoxSearchQuery, startEditing, stepBoxSearch, setLanguagePreference, type Selection,
+    removeCellPictures, setPictureFit, splitSelectedCells,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
     writeExport,
 } from '../src/renderer/src/store/fileActions';
 import { reloadFromDisk, startFileSync } from '../src/renderer/src/store/fileSync';
+import { bringPagePictures, paste } from '../src/renderer/src/store/pictureActions';
+import { embedPictures, refreshPictures } from '../src/renderer/src/store/pictureFiles';
 import {
     BOTTOM_PANEL_HEIGHT, DEFAULT_LINE_STYLE, DEFAULT_PLAIN_LINE_STYLE, FILE_EXPLORER_WIDTH, loadPreferences,
     PROPERTY_PANEL_WIDTH,
 } from '../src/renderer/src/store/preferences';
 import { getParentFolder, isInsideFolder } from '../src/renderer/src/ui/FileExplorer';
+import { FileDropOverlay } from '../src/renderer/src/ui/FileDropOverlay';
 import { BoxSearch } from '../src/renderer/src/ui/BoxSearch';
 import { MergeMemoDialog } from '../src/renderer/src/ui/MergeMemoDialog';
 import { HelpDialog } from '../src/renderer/src/ui/HelpDialog';
@@ -1064,7 +1069,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 9') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 10') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -1478,9 +1483,10 @@ tests.set('Import cancellation, dirty state, standalone export, no autosave and 
         ...exports.api,
         askUnsavedChanges: async () => discard ? 'discard' : 'cancel',
         closeFile: () => { closed = true; },
-        saveFile: async ({ suggestedPath }) => {
-            saved = suggestedPath;
-            return { status: 'saved', path: saved };
+        chooseSaveFile: async (suggestedPath) => suggestedPath,
+        saveFile: async ({ path }) => {
+            saved = path;
+            return { status: 'saved', path };
         },
     } as Partial<Window['desktopApi']> as Window['desktopApi'];
 
@@ -1536,7 +1542,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 9') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 10') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -2588,9 +2594,11 @@ tests.set('Copying puts the file, the page and the names and ids of the selected
     const written: string[] = [];
     // A function, so that one check of the count does not narrow its type for the next.
     const writes = () => written.length;
+    let cleared = 0;
     const desktopApi = window.desktopApi;
     window.desktopApi = {
         writeClipboardText: (text: string) => written.push(text),
+        clearClipboardPicture: () => { cleared++; },
     } as Partial<DesktopApi> as Window['desktopApi'];
     const named = (node: DiagramNode, text: string, parentId: string | null = null): DiagramNode => {
         return { ...node, parentId, cells: [{ ...node.cells[0], text }] };
@@ -2652,9 +2660,11 @@ tests.set('Copying puts the file, the page and the names and ids of the selected
         const listed = `상자 1개\n- r0 (id: table)\n  - 칸 [1, 0]: r1\n  - 칸 [2, 0]: (빈 칸)\n${rule}`;
         check(cells === listed, 'cells\n' + cells);
 
-        // Cutting deletes the shapes, so the clipboard keeps its text. Nothing selected copies nothing.
+        // Cutting deletes the shapes, so the clipboard keeps its text but no picture, which would paste instead of the
+        // shapes. Nothing selected copies nothing.
         setSelection({ nodeIds: ['blank'], lineIds: [] });
         cutSelection();
+        check(cleared === 1, 'picture cleared');
         check(writes() === 2 && !get().diagram.nodes.some((node) => node.id === 'blank'), 'cut');
         undo();
         setSelection({ nodeIds: [], lineIds: [] });
@@ -4840,7 +4850,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 9 && file.pages.length === 3 && !('nodes' in file), 'version 9 with pages');
+    check(file.version === 10 && file.pages.length === 3 && !('nodes' in file), 'version 10 with pages');
     check(Object.keys(file).join() === 'about,format,version,summary,detail,pages', 'memo ahead of the pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
@@ -5085,6 +5095,422 @@ tests.set('Images of several pages ask for the pages, skip empty ones, and draw.
     check(drawioPages.map((page) => page.name).join() === '개요,빈 페이지,세부/구성', 'draw.io pages');
     const model = await readPageModel(drawioPages[2]);
     check(importDrawio(model, IMPORT).diagram.nodes.length === pages[2].diagram.nodes.length, 'draw.io content');
+});
+
+/** A picture whose left half is red and right half blue. */
+async function createTestPicture(width: number, height: number, name = 'shot.png'): Promise<File> {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#ff0000';
+    context.fillRect(0, 0, width / 2, height);
+    context.fillStyle = '#0000ff';
+    context.fillRect(width / 2, 0, width / 2, height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return new File([blob!], name, { type: 'image/png' });
+}
+
+/** Stubs the files of documents and their pictures, by their full paths. */
+function stubPictureFiles(files = new Map<string, Uint8Array>(), errors: string[] = []) {
+    const toFull = (path: string, documentPath: string) => `${documentPath.replace(/\/[^/]*$/, '')}/${path}`;
+    const store = (name: string, content: Uint8Array, documentPath: string): string => {
+        const path = `${documentPath.replace(/^.*\/|\.ttd$/g, '')}.images/${name}`;
+        files.set(toFull(path, documentPath), content);
+        return path;
+    };
+    const saves: { path: string; content: string }[] = [];
+    const asked: { path: string; isForPicture: boolean }[] = [];
+    const answers: (string | null)[] = [];
+    const api: Partial<DesktopApi> = {
+        addPicture: async (_file, name, content, documentPath) => store(name, content, documentPath),
+        copyPictures: async (paths, from, to) => paths.flatMap((path): [string, string][] => {
+            const content = files.get(toFull(path, from));
+            return content === undefined ? [] : [[path, store(path.split('/').pop()!, content, to)]];
+        }),
+        readPicture: async (path, documentPath, knownVersion) => {
+            const content = files.get(toFull(path, documentPath));
+            const version = String(content?.length);
+
+            if (content === undefined)
+                return { status: 'missing' };
+
+            return version === knownVersion ? { status: 'unchanged' } : { status: 'read', content, version };
+        },
+        chooseSaveFile: async (path, isForPicture) => {
+            asked.push({ path, isForPicture });
+            return answers.shift() ?? null;
+        },
+        saveFile: async ({ path, content }) => {
+            saves.push({ path, content });
+            return { status: 'saved', path };
+        },
+        writeClipboardText: () => undefined,
+        clearClipboardPicture: () => undefined,
+        showError: async (message) => { errors.push(message); },
+    };
+    window.desktopApi = api as DesktopApi;
+    return { files, saves, asked, answers, errors };
+}
+
+function toTransfer(...files: File[]): DataTransfer {
+    const transfer = new DataTransfer();
+    files.forEach((file) => transfer.items.add(file));
+    return transfer;
+}
+
+/** Waits until a condition holds, for up to two seconds. */
+async function waitFor(condition: () => boolean, message: string): Promise<void> {
+    for (let attempt = 0; attempt < 100 && !condition(); attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+    check(condition(), message);
+}
+
+const withPicture = (cell: GridCell, path: string, fit: PictureFit = 'contain'): GridCell => {
+    return { ...cell, picture: { path, fit } };
+};
+
+tests.set('Files name pictures by their paths, in images and in the cells of boxes', async () => {
+    const image = { ...createImage('a.images/shot.png', { width: 400, height: 200 }, { x: 0, y: 0 }), id: 'image' };
+    const plain = box('plain', 0, 300);
+    const titled = box('titled', 300, 300, 'titled-box');
+    const nodes = [
+        { ...image, summary: '첫 화면' },
+        { ...plain, cells: [withPicture(plain.cells[0], 'icon.svg', 'cover')] },
+        { ...titled, cells: [titled.cells[0], withPicture(titled.cells[1], 'a.images/shot.png')] },
+    ];
+    const text = serializeDiagram({ nodes, lines: [] });
+    const [savedImage, savedPlain, savedTitled] = JSON.parse(text).pages[0].nodes;
+    check(JSON.parse(text).version === 10, 'version');
+    check(JSON.stringify(savedImage) === '{"id":"image","type":"image","image":"a.images/shot.png","x":0,"y":0,'
+        + '"width":400,"height":200,"summary":"첫 화면"}', JSON.stringify(savedImage));
+    check(savedPlain.image === 'icon.svg' && savedPlain.imageFit === 'cover', 'picture of a plain box');
+    const [title, body] = savedTitled.cells;
+    check(!('image' in title) && body.image === 'a.images/shot.png' && !('imageFit' in body), 'picture of a cell');
+    check(serializeDiagram(parseDiagram(text)) === text, 'saved again');
+
+    // A file may leave out the size and the picture of an image, and write text that an image does not have.
+    const file = JSON.parse(text);
+    file.pages[0].nodes = [
+        { id: 'i', type: 'image', x: 0, y: 0, text: 'x', cells: [] },
+        { id: 't', type: 'text', x: 0, y: 200, text: 'x', image: 'a.png' },
+    ];
+    const [bare, note] = parseDiagram(JSON.stringify(file)).nodes;
+    check(bare.type === 'image' && bare.width === 160 && bare.height === 120, 'default size');
+    check(bare.cells.length === 1 && getNodeName(bare) === '' && !bare.cells[0].picture, 'no picture');
+    check(!note.cells[0].picture, 'no picture in a text');
+
+    // A selection names an image by its file and a cell by its text and its picture.
+    const source = { filePath: 'C:/a.ttd', page: { id: 'p', name: 'P' }, diagram: { nodes, lines: [] }, lineIds: [] };
+    check(describeSelection({ ...source, nodeIds: ['image'] }).includes('- shot.png (사진, id: image)'), 'image name');
+    const cellRange = { row: 1, column: 0, rowEnd: 2, columnEnd: 1 };
+    const cells = describeSelection({ ...source, nodeIds: ['titled'], cellRange });
+    check(cells.includes('칸 [1, 0]: 사진 a.images/shot.png'), 'cell with a picture ' + cells);
+});
+
+tests.set('Cells keep, share and lose pictures, and an image takes no cell styles', async () => {
+    stubPictureFiles();
+    const table = box('table', 0, 0, 'titled-box');
+    const image = { ...createImage('b.png', { width: 100, height: 100 }, { x: 300, y: 0 }), id: 'image' };
+    const cells = [createCell(0, 0, '이름'), withPicture(createCell(0, 1), 'a.png'), createCell(1, 0),
+        withPicture(createCell(1, 1), 'c.png')];
+    const nodes = [{ ...table, width: 200, height: 100, columnLines: [100], rowLines: [50], cells }, image];
+    loadDocument(toDocument({ nodes, lines: [] }), 'C:/work/a.ttd');
+    const get = useEditorStore.getState;
+    const pictures = () => get().diagram.nodes[0].cells.map(({ picture }) => {
+        return picture === undefined ? '-' : `${picture.path} ${picture.fit}`;
+    }).join();
+
+    setPictureFit('table', 'cover', { row: 0, column: 0, rowEnd: 1, columnEnd: 2 });
+    check(pictures() === '-,a.png cover,-,c.png contain', 'fit ' + pictures());
+    removeCellPictures('table', { row: 1, column: 0, rowEnd: 2, columnEnd: 2 });
+    check(pictures() === '-,a.png cover,-,-', 'removed ' + pictures());
+    undo();
+
+    // Merged cells keep the first picture among them, and splitting leaves it in the first cell.
+    selectCells('table', { row: 0, column: 0 }, { row: 0, column: 1 });
+    mergeSelectedCells();
+    check(pictures() === 'a.png cover,-,c.png contain', 'merged ' + pictures());
+    splitSelectedCells();
+    check(pictures() === 'a.png cover,-,-,c.png contain', 'split ' + pictures());
+
+    // Delete clears the picture with the text.
+    selectCells('table', { row: 0, column: 0 });
+    deleteSelection();
+    check(pictures() === '-,-,-,c.png contain' && get().diagram.nodes[0].cells[0].text === '', 'cleared');
+
+    // Styles for a selection with an image go to the boxes only, and an image has no text to edit.
+    const before = get().diagram.nodes[1];
+    selectAll();
+    toggleStyle('bold');
+    setNodeFill(['table', 'image'], '#dae8fc');
+    check(get().diagram.nodes[1].cells[0] === before.cells[0], 'image kept');
+    check(getTargetCells(get().diagram, get().selection).length === 4, 'cells of the box only');
+    startEditing('image');
+    check(get().editingNodeId === null, 'no text editor');
+});
+
+tests.set('An image keeps the proportions of its picture when a corner is dragged', async () => {
+    const image = { ...createImage('a.png', { width: 1920, height: 1080 }, { x: 100, y: 100 }), id: 'image' };
+    check(image.width === 480 && image.height === 270, `starts smaller ${image.width}x${image.height}`);
+    const small = createImage('a.png', { width: 60, height: 30 }, { x: 0, y: 0 });
+    check(small.width === 60 && small.height === 30, 'small picture keeps its size');
+
+    const size = { width: 1920, height: 1080 };
+    const diagram = { nodes: [image], lines: [] };
+    const resize = (handle: string, point: Point, symmetric = false, known: typeof size | null = size) => {
+        const [{ x, y, width, height }] = resizeImage(diagram, 'image', handle, point, symmetric, known).nodes;
+        return [x, y, width, height].join();
+    };
+    check(resize('se', { x: 740, y: 300 }) === '100,100,640,360', 'wider ' + resize('se', { x: 740, y: 300 }));
+    check(resize('nw', { x: 340, y: 235 }) === '340,235,240,135', 'smaller ' + resize('nw', { x: 340, y: 235 }));
+    check(resize('se', { x: 660, y: 100 }, true) === '20,55,640,360', 'centered');
+    check(resize('se', { x: 0, y: 0 }) === '100,100,36,20', 'smallest ' + resize('se', { x: 0, y: 0 }));
+    check(resize('se', { x: 740, y: 300 }, false, null) === '100,100,640,360', 'own proportions');
+
+    // Only the corners have handles, and only while the image is selected alone.
+    const viewport = { x: 0, y: 0, zoom: 1 };
+    const handles = getResizeHandles(image, { nodeIds: ['image'], lineIds: [] }, viewport).map(([handle]) => handle);
+    check(handles.join() === 'nw,ne,se,sw', 'handles ' + handles);
+    check(getResizeHandles(image, { nodeIds: ['image', 'b'], lineIds: [] }, viewport).length === 0, 'none together');
+
+    // A container grows to hold the image.
+    const container = { ...box('box', 90, 90), width: 500, height: 300 };
+    const inside = { nodes: [container, { ...image, parentId: 'box' }], lines: [] };
+    const [grown] = resizeImage(inside, 'image', 'se', { x: 740, y: 460 }, false, size).nodes;
+    check(getRight(grown) === 750 && getBottom(grown) === 470, `container ${getRight(grown)},${getBottom(grown)}`);
+});
+
+tests.set('Pasted and dropped pictures become images or fill a cell, beside a saved document', async () => {
+    const { files, asked, answers, errors } = stubPictureFiles();
+    const shot = await createTestPicture(200, 100);
+    const icon = await createTestPicture(40, 40, 'icon.png');
+    const titled = { ...box('titled', 100, 100, 'titled-box'), width: 200, height: 200 };
+    const plain = { ...box('plain', 500, 100), height: 100 };
+    const diagram = { nodes: [titled, plain], lines: [] };
+    const { container, settle, close } = await openCanvas(diagram);
+    const shortcuts = document.createElement('div');
+    const root = createRoot(shortcuts);
+    root.render(createElement(() => {
+        useShortcuts();
+        return createElement(FileDropOverlay);
+    }));
+    await settle();
+    const get = useEditorStore.getState;
+    const count = () => get().diagram.nodes.length;
+    const press = (transfer: DataTransfer) => {
+        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true }));
+    };
+    const canvas = container.querySelector('.canvas')!;
+    const origin = canvas.getBoundingClientRect();
+    const send = (type: string, transfer: DataTransfer, { x, y }: Point, target: Element = canvas) => {
+        const event = new DragEvent(type, {
+            dataTransfer: transfer, bubbles: true, cancelable: true, clientX: origin.left + x, clientY: origin.top + y,
+        });
+        target.dispatchEvent(event);
+        return event;
+    };
+
+    try {
+        // A document without a file asks for one first, and giving none adds nothing.
+        press(toTransfer(shot));
+        await waitFor(() => asked.length === 1, 'asked for a file');
+        await settle();
+        check(asked[0].isForPicture && count() === 2 && files.size === 0, 'canceled');
+        answers.push('C:/work/plan.ttd');
+        setCanvasPointer({ x: 400, y: 400 });
+        press(toTransfer(shot));
+        await waitFor(() => count() === 3, 'pasted');
+        const pasted = get().diagram.nodes[2];
+        check(get().filePath === 'C:/work/plan.ttd' && files.has('C:/work/plan.images/shot.png'), 'kept beside');
+        check(pasted.type === 'image' && pasted.cells[0].picture?.path === 'plan.images/shot.png', 'image');
+        check([pasted.x, pasted.y, pasted.width, pasted.height].join() === '400,400,200,100', 'at the pointer');
+        check(get().selection.nodeIds.join() === pasted.id, 'selected');
+        await waitFor(() => container.querySelector('.node-image img.cell-picture') !== null, 'shown');
+        const shown = container.querySelector('.node-image img')!.getBoundingClientRect();
+        check(shown.width === 200 && shown.height === 100, `fills the image ${shown.width}x${shown.height}`);
+        undo();
+
+        // A selected cell takes the picture, and so does a box of one cell.
+        selectCells('titled', { row: 1, column: 0 });
+        press(toTransfer(shot));
+        await waitFor(() => Boolean(get().diagram.nodes[0].cells[1].picture), 'cell filled');
+        check(count() === 2 && !get().diagram.nodes[0].cells[0].picture, 'only that cell');
+        check(get().diagram.nodes[0].width === 200 && get().diagram.nodes[0].height === 200, 'size kept');
+        setSelection({ nodeIds: ['plain'], lineIds: [] });
+        press(toTransfer(icon));
+        await waitFor(() => get().diagram.nodes[1].cells[0].picture?.path === 'plan.images/icon.png', 'plain box');
+
+        // Over the canvas, a picture marks the cell that takes it, and the overlay for files stays away.
+        clearPictures();
+        const over = send('dragover', toTransfer(shot), { x: 150, y: 250 });
+        await settle();
+        const highlight = container.querySelector('.overlay-highlight');
+        check(over.defaultPrevented && shortcuts.querySelector('.file-drop-overlay') === null, 'taken by the canvas');
+        check(highlight?.getAttribute('y') === '130' && highlight.getAttribute('height') === '170', 'cell marked');
+        send('drop', toTransfer(shot), { x: 150, y: 250 });
+        await waitFor(() => Boolean(get().diagram.nodes[0].cells[1].picture), 'dropped on the cell');
+        check(container.querySelector('.overlay-highlight') === null, 'mark gone');
+
+        // Away from the boxes, it becomes an image centered where it was dropped.
+        send('drop', toTransfer(shot), { x: 500, y: 500 });
+        await waitFor(() => count() === 3, 'dropped on the canvas');
+        check(get().diagram.nodes[2].x === 400 && get().diagram.nodes[2].y === 450, 'centered');
+        undo();
+
+        // Several pictures become images in a row, inside the box where they were dropped.
+        clearPictures();
+        send('drop', toTransfer(shot, icon), { x: 200, y: 200 });
+        await waitFor(() => count() === 4, 'several dropped');
+        const [first, second] = get().diagram.nodes.slice(2);
+        check(first.parentId === 'titled' && second.parentId === 'titled', 'in the box');
+        check(second.x === getRight(first) + 20 && second.y === first.y, 'side by side');
+        check(!get().diagram.nodes[0].cells.some((cell) => cell.picture), 'not in the cell');
+        undo();
+
+        // A file that is no picture is refused, and so is a drop outside the canvas.
+        press(toTransfer(new File(['text'], 'fake.png', { type: 'image/png' })));
+        await waitFor(() => errors.length === 1, 'refused');
+        check(errors[0].includes('fake.png') && count() === 2, errors[0]);
+        const outside = send('dragover', toTransfer(shot), { x: 0, y: 0 }, document.body);
+        check(outside.defaultPrevented && outside.dataTransfer!.dropEffect === 'none', 'nothing outside the canvas');
+
+        // Nothing is pasted behind an open dialog. Without a picture on the clipboard, the copied shapes paste.
+        setSelection({ nodeIds: ['plain'], lineIds: [] });
+        copySelection();
+        const dialog = document.createElement('dialog');
+        document.body.append(dialog);
+        dialog.showModal();
+        press(toTransfer());
+        check(count() === 2, 'nothing behind a dialog');
+        dialog.remove();
+        press(toTransfer());
+        check(count() === 3 && get().diagram.nodes[2].type === 'box', 'shapes pasted');
+    } finally {
+        root.unmount();
+        close();
+        setCanvasPointer(null);
+    }
+
+    function clearPictures(): void {
+        removeCellPictures('titled');
+        removeCellPictures('plain');
+    }
+});
+
+tests.set('Pictures follow the document, copied shapes and imported pages to another folder', async () => {
+    const content = new Uint8Array(await (await createTestPicture(40, 20)).arrayBuffer());
+    const { files, saves, answers, asked } = stubPictureFiles(new Map([['C:/work/a.images/shot.png', content]]));
+    const plain = box('plain', 0, 300);
+    const image = { ...createImage('a.images/shot.png', { width: 40, height: 20 }, { x: 0, y: 0 }), id: 'image' };
+    const lost = { ...plain, id: 'lost', cells: [withPicture(plain.cells[0], 'gone.png')] };
+    const diagram = { nodes: [image, plain, lost], lines: [] };
+    const other = createPage('다른 페이지', createEmptyDiagram());
+    const get = useEditorStore.getState;
+    const pathOf = (id: string) => get().diagram.nodes.find((node) => node.id === id)?.cells[0].picture?.path;
+    loadDocument({ ...EMPTY_MEMO, pages: [...toDocument(diagram).pages, other] }, 'C:/work/a.ttd');
+    setNodeFill(['plain'], '#dae8fc');
+
+    // A copy in the same folder shares the pictures.
+    answers.push('C:/work/b.ttd');
+    check(await saveDocument(true) && pathOf('image') === 'a.images/shot.png' && files.size === 1, 'same folder');
+
+    // A copy in another folder has its own. Undo keeps the new paths, and nothing is left to save.
+    setSelection({ nodeIds: ['image'], lineIds: [] });
+    copySelection();
+    answers.push('D:/share/c.ttd');
+    check(await saveDocument(true) && !isDirty(get()), 'saved as another file');
+    check(saves.at(-1)!.path === 'D:/share/c.ttd' && saves.at(-1)!.content.includes('"c.images/shot.png"'), 'saved');
+    check(files.has('D:/share/c.images/shot.png') && pathOf('image') === 'c.images/shot.png', 'copied');
+    check(pathOf('lost') === 'gone.png', 'a missing picture keeps its path');
+    undo();
+    check(pathOf('image') === 'c.images/shot.png' && get().diagram.nodes[1].cells[0].fill === '#ffffff', 'undone');
+    redo();
+    check(!isDirty(get()), 'saved state again');
+
+    // Shapes copied from a document in another folder bring their pictures.
+    loadDocument(createDocument(), 'C:/notes/d.ttd');
+    await paste(null);
+    const [pasted] = get().diagram.nodes;
+    check(pasted.cells[0].picture?.path === 'd.images/shot.png' && files.has('C:/notes/d.images/shot.png'), 'pasted');
+
+    // Pages of another file bring theirs, for which a document without a file needs one.
+    const pages = [{ name: 'A', diagram }];
+    loadDocument(createDocument(), null);
+    check(await bringPagePictures(pages, 'C:/work/a.ttd') === null && asked.at(-1)!.isForPicture, 'canceled');
+    answers.push('C:/notes/e.ttd');
+    const brought = await bringPagePictures(pages, 'C:/work/a.ttd');
+    check(brought?.[0].diagram.nodes[0].cells[0].picture?.path === 'e.images/shot.png', 'imported');
+    check(diagram.nodes[0] === image, 'source kept');
+    const plainPages = [{ name: 'B', diagram: { nodes: [plain], lines: [] } }];
+    check(await bringPagePictures(plainPages, 'C:/x/f.ttd') === plainPages, 'nothing to bring');
+});
+
+tests.set('Exports hold the pictures, and draw.io keeps them in their shapes', async () => {
+    const content = new Uint8Array(await (await createTestPicture(200, 100)).arrayBuffer());
+    const files = new Map([['C:/work/a.images/shot.png', content]]);
+    const { errors } = stubPictureFiles(files);
+    const path = 'a.images/shot.png';
+    const square = (id: string, x: number, fit: PictureFit, picture = path): DiagramNode => {
+        const node = { ...box(id, x, 0), width: 102, height: 102 };
+        return { ...node, cells: [withPicture(node.cells[0], picture, fit)] };
+    };
+    const titled = { ...box('titled', 700, 0, 'titled-box'), width: 100, height: 130 };
+    const nodes: DiagramNode[] = [
+        { ...createImage(path, { width: 200, height: 100 }, { x: 0, y: 0 }), id: 'image' },
+        square('contain', 220, 'contain'),
+        square('cover', 340, 'cover'),
+        square('lost', 460, 'contain', 'gone.png'),
+        { ...titled, cells: [titled.cells[0], withPicture(titled.cells[1], path)] },
+    ];
+    const diagram = { nodes, lines: [] };
+    loadDocument(toDocument(diagram), 'C:/work/a.ttd');
+    const pictures = await embedPictures(nodes);
+    check(pictures.size === 1 && pictures.get(path)!.address.startsWith('data:image/png;base64,'), 'embedded');
+
+    const drawn = drawDiagram(diagram, pictures)!;
+    const png = await toPng(drawn);
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    // The image has a margin of 20 pixels and two pixels for each one of the canvas.
+    const colorAt = (x: number, y: number) => {
+        return [...context.getImageData((x + 20) * 2, (y + 20) * 2, 1, 1).data.slice(0, 3)].join();
+    };
+    check(colorAt(2, 2) === '255,0,0' && colorAt(198, 98) === '0,0,255', 'image reaches its corners');
+    check(colorAt(230, 50) === '255,0,0' && colorAt(312, 50) === '0,0,255', 'whole picture');
+    check(colorAt(230, 10) === '255,255,255', 'space above it ' + colorAt(230, 10));
+    check(colorAt(345, 5) === '255,0,0' && colorAt(437, 97) === '0,0,255', 'covers its cell');
+    check(colorAt(510, 50) === '243,244,246', 'missing picture ' + colorAt(510, 50));
+
+    // The styles of draw.io end at a semicolon, so the address of a picture has none.
+    const text = exportDrawio([{ name: 'A', diagram }], pictures);
+    const model = await read(text);
+    const styleOf = (id: string) => {
+        const cell = model.querySelector(`[id="${id}"]`)!;
+        return (cell.querySelector('mxCell') ?? cell).getAttribute('style')!;
+    };
+    check(/^shape=image;.*image=data:image\/png,[^;]+;$/.test(styleOf('image')), 'draw.io image');
+    check(styleOf('contain').includes('shape=label;') && styleOf('contain').includes('imageWidth=102;imageHeight=51;'),
+        'draw.io label');
+    check(styleOf('titled-cell-1-0').includes('image=data:image/png,'), 'draw.io cell');
+    check(!styleOf('lost').includes('image='), 'missing picture has no address');
+
+    // Coming back, the shapes are boxes without their pictures, which the import tells.
+    const back = importDrawio(model, IMPORT);
+    const types = back.diagram.nodes.map((node) => `${node.type}${node.cells.length}`).join();
+    check(types === 'box1,box1,box1,box1,box2', 'boxes ' + types);
+    check(back.diagram.nodes.every((node) => node.cells.every((cell) => !cell.picture)), 'no pictures');
+    check(back.changes.get('unsupportedShapes') === 4, 'told ' + back.changes.get('unsupportedShapes'));
+
+    // A picture that appears or changes shows after a refresh.
+    files.set('C:/work/gone.png', content);
+    await refreshPictures();
+    check((await embedPictures(nodes)).size === 2 && errors.length === 0, 'found again');
 });
 
 async function run() {

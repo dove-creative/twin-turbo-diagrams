@@ -20,7 +20,6 @@ import {
     openHelp,
     PALETTE_ITEMS,
     PALETTE_KEYS,
-    pasteClipboard,
     pasteLineStyle,
     redo,
     resetZoom,
@@ -41,6 +40,7 @@ import {
     zoomBy,
 } from './store/editorStore';
 import { copyFilePath, newDocument, openDocument, saveDocument } from './store/fileActions';
+import { paste } from './store/pictureActions';
 
 const ZOOM_STEP = 1.2;
 
@@ -113,8 +113,25 @@ export function useShortcuts(): void {
             event.preventDefault();
         };
 
+        // Ctrl+V comes as a paste event, which alone gives the pictures on the clipboard. An open dialog covers the
+        // canvas, so nothing is pasted behind it.
+        const handlePaste = (event: ClipboardEvent): void => {
+            const state = useEditorStore.getState();
+            const hasDialog = state.helpTopic !== null || document.querySelector('dialog[open]') !== null;
+
+            if (hasDialog || isTypingTarget(event.target) || isEditingText(state))
+                return;
+
+            event.preventDefault();
+            void paste(event.clipboardData);
+        };
+
         window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        window.addEventListener('paste', handlePaste);
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('paste', handlePaste);
+        };
     }, []);
 }
 
@@ -153,11 +170,11 @@ function runModifierShortcut(event: KeyboardEvent): boolean {
             cutSelection();
             return true;
         case 'KeyV':
-            if (event.shiftKey)
-                pasteLineStyle();
-            else
-                pasteClipboard();
+            // Without Shift, the browser goes on to send the paste event.
+            if (!event.shiftKey)
+                return false;
 
+            pasteLineStyle();
             return true;
         case 'KeyD':
             duplicateSelection();

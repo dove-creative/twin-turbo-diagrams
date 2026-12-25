@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
-import { IpcChannel, type DesktopApi, type OpenedFile } from '../shared/desktopApi';
+import { IpcChannel, type DesktopApi, type NewPicture, type OpenedFile } from '../shared/desktopApi';
 
 function listen<T extends unknown[]>(channel: string, listener: (...args: T) => void): () => void {
     const handler = (_event: IpcRendererEvent, ...args: unknown[]): void => listener(...(args as T));
@@ -17,7 +17,21 @@ const desktopApi: DesktopApi = {
     confirmOpened: (path) => ipcRenderer.send(IpcChannel.ConfirmOpened, path),
     getRecentFiles: () => ipcRenderer.invoke(IpcChannel.GetRecentFiles),
     removeRecentFile: (id) => ipcRenderer.invoke(IpcChannel.RemoveRecentFile, id),
+    chooseSaveFile: (suggestedPath, isForPicture) => {
+        return ipcRenderer.invoke(IpcChannel.ChooseSaveFile, suggestedPath, isForPicture);
+    },
     saveFile: (request) => ipcRenderer.invoke(IpcChannel.SaveFile, request),
+    addPicture: (file, name, content, documentPath) => {
+        const picture: NewPicture = { name, content, sourcePath: webUtils.getPathForFile(file) };
+        return ipcRenderer.invoke(IpcChannel.AddPicture, picture, documentPath);
+    },
+    copyPictures: (paths, fromDocument, toDocument) => {
+        return ipcRenderer.invoke(IpcChannel.CopyPictures, paths, fromDocument, toDocument);
+    },
+    readPicture: (path, documentPath, knownVersion) => {
+        return ipcRenderer.invoke(IpcChannel.ReadPicture, path, documentPath, knownVersion);
+    },
+    clearClipboardPicture: () => ipcRenderer.send(IpcChannel.ClearClipboardPicture),
     closeFile: () => ipcRenderer.send(IpcChannel.CloseFile),
     acceptFileChange: (content) => ipcRenderer.send(IpcChannel.AcceptFileChange, content),
     onFileChanged: (listener) => listen<[OpenedFile]>(IpcChannel.FileChanged, listener),

@@ -32,19 +32,31 @@ export interface RecentFile {
     path: string;
 }
 
+/** A picture to keep beside a document. */
+export interface NewPicture {
+    /** Name of the file with its extension. */
+    name: string;
+    content: Uint8Array;
+    /** Path of the file that the picture comes from, or an empty string for one that is not on the disk. */
+    sourcePath: string;
+}
+
+export type PictureResult =
+    /** `version` changes when the file does. */
+    | { status: 'read'; content: Uint8Array; version: string }
+    /** The file is still the version that the editor knows. */
+    | { status: 'unchanged' }
+    | { status: 'missing' };
+
 export interface SaveRequest {
-    /** Target path. `null` asks the user for a path. */
-    path: string | null;
+    path: string;
     content: string;
-    /** Default path or file name shown in the save dialog. */
-    suggestedPath: string;
     /** Writes even when another program changed the file since the editor last read or wrote it. */
     overwrite: boolean;
 }
 
 export type SaveResult =
     | { status: 'saved'; path: string }
-    | { status: 'canceled' }
     /** Another program changed the file since the editor last read or wrote it. `content` is the file's text. */
     | { status: 'conflict'; content: string };
 
@@ -100,7 +112,26 @@ export interface DesktopApi {
     getRecentFiles(): Promise<RecentFile[]>;
     /** A null id clears the history. Files on disk are never deleted. */
     removeRecentFile(id: string | null): Promise<RecentFile[]>;
+    /**
+     * Asks for the file to save the document to, starting at a path or a file name. `isForPicture` tells the user that
+     * the document needs a file before it takes a picture. Resolves to `null` when canceled.
+     */
+    chooseSaveFile(suggestedPath: string, isForPicture: boolean): Promise<string | null>;
     saveFile(request: SaveRequest): Promise<SaveResult>;
+    /**
+     * Keeps a pasted or dropped picture beside a document and resolves to its path from the folder of the document.
+     * Only the preload takes the path that the file comes from, from the file itself.
+     */
+    addPicture(file: File, name: string, content: Uint8Array, documentPath: string): Promise<string>;
+    /**
+     * Copies pictures of one document beside another one, and resolves to the old and the new path of each. Pictures
+     * that cannot be read are left out.
+     */
+    copyPictures(paths: string[], fromDocument: string, toDocument: string): Promise<[string, string][]>;
+    /** Reads a picture by its path from the folder of a document, unless it is still the version `knownVersion`. */
+    readPicture(path: string, documentPath: string, knownVersion: string | null): Promise<PictureResult>;
+    /** Empties the clipboard if it holds a picture or files, so that cut shapes paste instead of them. */
+    clearClipboardPicture(): void;
     /** Stops following the open file, as for a new document. */
     closeFile(): void;
     /** Tells that the editor now shows the file's text after another program changed it. */
@@ -145,7 +176,12 @@ export const IpcChannel = {
     ConfirmOpened: 'file:opened',
     GetRecentFiles: 'recent:list',
     RemoveRecentFile: 'recent:remove',
+    ChooseSaveFile: 'file:choose-save',
     SaveFile: 'file:save',
+    AddPicture: 'picture:add',
+    CopyPictures: 'picture:copy',
+    ReadPicture: 'picture:read',
+    ClearClipboardPicture: 'clipboard:clear-picture',
     CloseFile: 'file:close',
     AcceptFileChange: 'file:accept-change',
     FileChanged: 'file:changed',

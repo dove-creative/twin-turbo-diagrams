@@ -378,6 +378,11 @@ function readExportedGrid(box: Cell, children: Cell[], report: Report): Grid | n
     const cells = parts.map((part): GridCell => {
         const [row, column, rowSpan, columnSpan] = (part.data.getAttribute('ttdCell') ?? '').split(',').map(Number);
         const fill = color(part.style.fillColor, '#ffffff', report);
+
+        // The picture of a cell stays behind, as an image becomes a box.
+        if (part.style.image)
+            report('unsupportedShapes');
+
         return { ...createCell(row, column, '', fill, part.style.dashed === '1'), rowSpan, columnSpan,
             ...readLabel(part, report) };
     });

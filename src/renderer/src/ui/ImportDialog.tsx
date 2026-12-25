@@ -13,6 +13,7 @@ import {
     type ImportSource,
 } from '../store/editorStore';
 import { getErrorMessage, importDrawioDocument } from '../store/fileActions';
+import { bringPagePictures } from '../store/pictureActions';
 import { IconButton } from './IconButton';
 import { CloseIcon } from './icons';
 
@@ -114,13 +115,20 @@ export function ImportDialog({ request, onClose }: Props) {
                 if (await importDrawioDocument({ ...EMPTY_MEMO, pages }, source.path))
                     onClose();
             } else {
+                const pages = await bringPagePictures(chosenPreviews, source.path);
+
+                if (pages === null)
+                    return;
+
                 if (willPaste)
-                    pastePage(chosenPreviews[0]);
+                    pastePage(pages[0]);
                 else
-                    importPages(chosenPreviews);
+                    importPages(pages);
 
                 onClose();
             }
+        } catch (reason) {
+            setError(getErrorMessage(reason));
         } finally {
             setBusy(false);
         }

@@ -17,8 +17,10 @@ import {
     type FolderEntry,
     type ExportRequest,
     type ExportTarget,
+    type NewPicture,
     type OpenedFile,
     type OpenFileSource,
+    type PictureResult,
     type SaveRequest,
     type SaveResult,
     type TextFileResult,
@@ -26,8 +28,11 @@ import {
 } from '../shared/desktopApi';
 import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../shared/diagramFile';
 import { isLanguage } from '../shared/language';
+import { getPictureType } from '../shared/pictures';
 import { DocumentFile } from './documentFile';
+import { toFileName } from './fileName';
 import { getMessages, setLanguage } from './messages';
+import { addPicture, copyPictures, readPicture } from './pictures';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
 import { moveLocalStorage, registerRendererScheme, RENDERER_URL, serveRenderer } from './rendererPage';
 import { readTextFile, TextFileWatch } from './textFile';
@@ -62,9 +67,6 @@ function getExportFilter(format: ExportFormat): FileFilter {
         ? DRAWIO_FILTER
         : { name: getMessages().imageFormats[format], extensions: [EXPORT_EXTENSIONS[format].slice(1)] };
 }
-
-/** Characters that Windows does not allow in a file name. */
-const INVALID_FILE_NAME_PATTERN = /[\\/:*?"<>|\u0000-\u001f]/g;
 
 /** File that each window chose to export to, by the id of its web contents, until it writes there. */
 const exportTargets = new Map<number, ExportTarget>();
@@ -261,8 +263,7 @@ function registerIpcHandlers(): void {
         const usedNames = new Set<string>();
 
         for (const [index, page] of request.pages.entries()) {
-            const base = page.name.replace(INVALID_FILE_NAME_PATTERN, '_').trim().replace(/[. ]+$/, '')
-                || getMessages().defaultPageName(index + 1);
+            const base = toFileName(page.name) || getMessages().defaultPageName(index + 1);
             let name = base;
 
             for (let count = 2; usedNames.has(name.toLowerCase()); count++)
@@ -345,22 +346,26 @@ function registerIpcHandlers(): void {
     ipcMain.on(IpcChannel.CloseFile, () => documentFile.follow(null, null));
     ipcMain.on(IpcChannel.AcceptFileChange, (_, content: string) => documentFile.acceptChange(content));
 
-    ipcMain.handle(IpcChannel.SaveFile, async (event, request: SaveRequest): Promise<SaveResult> => {
-        let path = request.path;
+    ipcMain.handle(IpcChannel.ChooseSaveFile, async (event, suggestedPath: string, isForPicture: boolean) => {
+        const result = await dialog.showSaveDialog(getWindow(event), {
+            ...(isForPicture ? { title: getMessages().saveForPictureTitle } : {}),
+            defaultPath: suggestedPath,
+            filters: [FILE_FILTER],
+        });
 
-        if (path === null) {
-            const result = await dialog.showSaveDialog(getWindow(event), {
-                defaultPath: request.suggestedPath,
-                filters: [FILE_FILTER],
-            });
+        if (result.canceled || !result.filePath)
+            return null;
 
-            if (result.canceled || !result.filePath)
-                return { status: 'canceled' };
+        if (!hasDiagramExtension(result.filePath))
+            throw new Error(getMessages().missingFileExtension(FILE_EXTENSION));
 
-            path = result.filePath;
-        }
+        return result.filePath;
+    });
 
-        if (!hasDiagramExtension(path))
+    ipcMain.handle(IpcChannel.SaveFile, async (_event, request: SaveRequest): Promise<SaveResult> => {
+        const { path } = request;
+
+        if (typeof path !== 'string' || !isAbsolute(path) || !hasDiagramExtension(path))
             throw new Error(getMessages().missingFileExtension(FILE_EXTENSION));
 
         const result = await documentFile.write(path, request.content, request.overwrite);
@@ -370,6 +375,40 @@ function registerIpcHandlers(): void {
 
         rememberFile(path);
         return { status: 'saved', path };
+    });
+
+    const isDocumentPath = (path: unknown): path is string => {
+        return typeof path === 'string' && isAbsolute(path) && hasDiagramExtension(path);
+    };
+
+    ipcMain.handle(IpcChannel.AddPicture, async (_event, picture: NewPicture, documentPath: unknown) => {
+        const isValid = typeof picture?.name === 'string' && getPictureType(picture.name) !== null
+            && picture.content instanceof Uint8Array && typeof picture.sourcePath === 'string';
+
+        if (!isValid || !isDocumentPath(documentPath))
+            throw new Error(getMessages().invalidPicture);
+
+        return addPicture(picture, documentPath);
+    });
+
+    ipcMain.handle(IpcChannel.CopyPictures, async (_event, paths: unknown, from: unknown, to: unknown) => {
+        const isValid = Array.isArray(paths) && paths.every((path) => typeof path === 'string');
+
+        if (!isValid || !isDocumentPath(from) || !isDocumentPath(to))
+            throw new Error(getMessages().invalidPicture);
+
+        return copyPictures(paths, from, to);
+    });
+
+    ipcMain.handle(IpcChannel.ReadPicture, async (
+        _event,
+        path: unknown,
+        documentPath: unknown,
+        knownVersion: string | null,
+    ): Promise<PictureResult> => {
+        return typeof path === 'string' && isDocumentPath(documentPath)
+            ? readPicture(path, documentPath, knownVersion)
+            : { status: 'missing' };
     });
 
     ipcMain.handle(IpcChannel.AskUnsavedChanges, async (event, isConflict: boolean): Promise<UnsavedChoice> => {
@@ -445,6 +484,12 @@ function registerIpcHandlers(): void {
             clipboard.writeText(text);
     });
 
+    // Copied files come without text, and a picture may come with text, such as cells copied from a spreadsheet.
+    ipcMain.on(IpcChannel.ClearClipboardPicture, async () => {
+        if (await clipboard.has('image/png') || !await clipboard.has('text/plain'))
+            clipboard.clear();
+    });
+
     ipcMain.on(IpcChannel.ShowInFolder, async (_event, path: unknown) => {
         if (typeof path !== 'string' || !isAbsolute(path))
             return;
@@ -494,7 +539,8 @@ async function printSvgPages(images: string[]): Promise<Buffer> {
 
         await writeFile(page, [
             '<!DOCTYPE html><html><head><meta charset="utf-8">',
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; '
+                + 'style-src \'unsafe-inline\'">',
             `<style>@page { margin: 0 } ${pageRules.join(' ')} html, body { margin: 0 }`,
             ' .page { overflow: hidden; break-after: page } .page:last-child { break-after: auto }',
             ' svg { display: block }</style>',

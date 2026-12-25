@@ -16,6 +16,7 @@ import {
     isDirty,
     loadDocument,
     markSaved,
+    movePictures,
     openExportDialog,
     openImportDialog,
     setFileNotice,
@@ -23,6 +24,7 @@ import {
     useEditorStore,
     type ImportSource,
 } from './editorStore';
+import { bringPictures, embedPictures } from './pictureFiles';
 
 /** Pages that an image export takes: the active page, or every page with something on it. */
 export type ExportScope = 'page' | 'all';
@@ -209,11 +211,13 @@ export async function writeExport(format: ExportFormat, scope: ExportScope): Pro
 }
 
 async function createExport(format: ExportFormat, pages: DiagramPage[]): Promise<ExportPage[]> {
+    const pictures = await embedPictures(pages.flatMap((page) => page.diagram.nodes));
+
     if (format === 'drawio')
-        return [{ name: '', content: exportDrawio(pages) }];
+        return [{ name: '', content: exportDrawio(pages, pictures) }];
 
     const images = pages.flatMap((page) => {
-        const image = drawDiagram(page.diagram);
+        const image = drawDiagram(page.diagram, pictures);
         return image === null ? [] : [{ name: page.name, image }];
     });
 
@@ -251,6 +255,17 @@ export function autoSaveDocument(): Promise<boolean> {
 export function overwriteDocument(): Promise<boolean> {
     commitActiveField();
     return writeDocument({ asNewFile: false, overwrite: true, isAuto: false });
+}
+
+/**
+ * File of the document, which a document without one asks for, because the pictures that are coming into it go beside
+ * its file. Resolves to `null` when the user gives none.
+ */
+export async function requireDocumentFile(): Promise<string | null> {
+    if (useEditorStore.getState().filePath === null)
+        await writeDocument({ asNewFile: false, overwrite: false, isAuto: false, isForPicture: true });
+
+    return useEditorStore.getState().filePath;
 }
 
 export function isSaveInProgress(): boolean {
@@ -292,6 +307,8 @@ interface WriteOptions {
     overwrite: boolean;
     /** An automatic save neither asks for a path nor shows errors in a dialog. */
     isAuto: boolean;
+    /** The document needs a file before it takes a picture, which the dialog that asks for a path tells. */
+    isForPicture?: boolean;
 }
 
 async function writeDocument(options: WriteOptions): Promise<boolean> {
@@ -302,7 +319,7 @@ async function writeDocument(options: WriteOptions): Promise<boolean> {
     return pendingSave;
 }
 
-async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Promise<boolean> {
+async function saveSnapshot({ asNewFile, overwrite, isAuto, isForPicture = false }: WriteOptions): Promise<boolean> {
     const state = useEditorStore.getState();
     const { filePath, suggestedPath } = state;
     const document = getDocument(state);
@@ -311,23 +328,30 @@ async function saveSnapshot({ asNewFile, overwrite, isAuto }: WriteOptions): Pro
         return false;
 
     try {
-        const result = await window.desktopApi.saveFile({
-            path: asNewFile ? null : filePath,
-            content: serializeDocument(document),
-            suggestedPath: filePath ?? suggestedPath ?? `${getMessages().document.untitled}${FILE_EXTENSION}`,
-            overwrite,
-        });
+        const defaultPath = filePath ?? suggestedPath ?? `${getMessages().document.untitled}${FILE_EXTENSION}`;
+        const path = asNewFile || filePath === null
+            ? await window.desktopApi.chooseSaveFile(defaultPath, isForPicture)
+            : filePath;
+
+        if (path === null)
+            return false;
+
+        // A copy in another folder takes the pictures along, and its paths follow them once it is saved.
+        const nodes = document.pages.flatMap((page) => page.diagram.nodes);
+        const move = await bringPictures(nodes, filePath, path);
+        const saved = move === null ? document : move.moveDocument(document);
+        const result = await window.desktopApi.saveFile({ path, content: serializeDocument(saved), overwrite });
 
         switch (result.status) {
             case 'saved':
-                markSaved(document, result.path);
+                if (move !== null)
+                    movePictures(move);
+
+                markSaved(saved, result.path);
                 return true;
 
             case 'conflict':
                 setFileNotice({ kind: 'conflict', content: result.content });
-                return false;
-
-            case 'canceled':
                 return false;
         }
     } catch (error) {
@@ -348,6 +372,6 @@ function commitActiveField(): void {
         active.blur();
 }
 
-async function reportError(message: string, error: unknown): Promise<void> {
+export async function reportError(message: string, error: unknown): Promise<void> {
     await window.desktopApi.showError(`${message}\n${getErrorMessage(error)}`);
 }

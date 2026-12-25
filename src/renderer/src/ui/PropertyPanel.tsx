@@ -22,7 +22,7 @@ import {
     type CellRange,
 } from '../model/grid';
 import { withoutLabelOffsets } from '../model/lineLabels';
-import { isMark } from '../model/marks';
+import { getPicturePaths, holdsText } from '../model/pictures';
 import {
     DEFAULT_TEXT_COLOR,
     FONT_SIZES,
@@ -33,7 +33,15 @@ import {
 } from '../model/richText';
 import { describeNode } from '../model/selectionReference';
 import { measureTextNode } from '../model/textMeasure';
-import type { DiagramLine, DiagramNode, LineMarker, LineStyle, TextAlign, VerticalAlign } from '../model/types';
+import type {
+    DiagramLine,
+    DiagramNode,
+    LineMarker,
+    LineStyle,
+    PictureFit,
+    TextAlign,
+    VerticalAlign,
+} from '../model/types';
 import {
     addGridLine,
     beginGesture,
@@ -57,6 +65,7 @@ import {
     previewLineColor,
     previewNodeFill,
     previewTextColor,
+    removeCellPictures,
     removeSelectedGridLines,
     removesEveryLine,
     separateSelectedCells,
@@ -64,6 +73,7 @@ import {
     setDefaultLineStyle,
     setLineSpacing,
     setNodeFill,
+    setPictureFit,
     setPropertyPanelWidth,
     setStyle,
     setTextAlign,
@@ -206,9 +216,62 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
 
             <LinkSection node={node} nodes={nodes} editLive={editLive} />
 
-            {/* A mark has no text, cells or background to style. */}
-            {!isMark(node) && <NodeStyleSections node={node} range={range} />}
+            <PictureSection node={node} range={range} />
+
+            {/* Images and marks have no text, cells or background to style. */}
+            {holdsText(node) && <NodeStyleSections node={node} range={range} />}
         </>
+    );
+}
+
+const PICTURE_FITS: readonly PictureFit[] = ['contain', 'cover'];
+
+/**
+ * Files of the pictures in the selected cells or in the whole node, and how they fill their cells. An image shows its
+ * picture whole, and deleting the image is what removes it.
+ */
+function PictureSection({ node, range }: { node: DiagramNode; range: CellRange | null }) {
+    const messages = useMessages();
+    const indexes = range === null ? [...node.cells.keys()] : getCellIndexesInRange(node, range);
+    const cells = indexes.map((index) => node.cells[index]).filter((cell) => cell.picture !== undefined);
+
+    if (cells.length === 0)
+        return null;
+
+    const fit = getCommonValue(cells.map((cell) => cell.picture!.fit));
+
+    return (
+        <section className="panel-section">
+            <h3 className="panel-section-title">{messages.propertyPanel.picture}</h3>
+            {getPicturePaths([{ ...node, cells }]).map((path) => <p key={path} className="picture-path">{path}</p>)}
+            {node.type === 'box' && (
+                <>
+                    <div className="toggle-row">
+                        {PICTURE_FITS.map((option) => (
+                            <button
+                                key={option}
+                                type="button"
+                                className={joinClassNames('button', fit === option && 'is-active')}
+                                title={messages.propertyPanel.pictureFitTitles[option]}
+                                aria-pressed={fit === option}
+                                onClick={() => setPictureFit(node.id, option, range ?? undefined)}
+                            >
+                                {messages.propertyPanel.pictureFits[option]}
+                            </button>
+                        ))}
+                    </div>
+                    <div className="button-row">
+                        <button
+                            type="button"
+                            className="button"
+                            onClick={() => removeCellPictures(node.id, range ?? undefined)}
+                        >
+                            {messages.propertyPanel.removePicture}
+                        </button>
+                    </div>
+                </>
+            )}
+        </section>
     );
 }
 
@@ -642,8 +705,8 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
 function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: DiagramLine[] }) {
     const messages = useMessages();
     const arrows = lines.filter(isArrow);
-    // Marks have no text, cells or background to style.
-    const styledNodes = nodes.filter((node) => !isMark(node));
+    // Images and marks have no text, cells or background to style.
+    const styledNodes = nodes.filter(holdsText);
 
     return (
         <>

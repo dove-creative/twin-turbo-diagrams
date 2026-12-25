@@ -1,6 +1,6 @@
-import { getRangeRect, type CellRange } from '../model/grid';
+import { findCellIndex, getCellRect, getRangeRect, type CellRange } from '../model/grid';
 import { isMark } from '../model/marks';
-import type { DiagramNode, Point, Rect } from '../model/types';
+import type { CellRef, DiagramNode, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 import {
     getAnchorKey,
@@ -23,13 +23,21 @@ export interface OverlayState {
     marquee: Rect | null;
     /** Container that receives a drop, or node that a dragged line end attaches to. */
     highlightId: string | null;
+    /** Cell of that container that receives a picture, or `null` for the whole node. */
+    highlightCell: CellRef | null;
     /** Node whose side anchors show while a line end is dragged. */
     anchorNodeId: string | null;
     /** Place on a side that the dragged line end stays on, or `null` for an automatic side. */
     anchor: AnchorRef | null;
 }
 
-export const EMPTY_OVERLAY: OverlayState = { marquee: null, highlightId: null, anchorNodeId: null, anchor: null };
+export const EMPTY_OVERLAY: OverlayState = {
+    marquee: null,
+    highlightId: null,
+    highlightCell: null,
+    anchorNodeId: null,
+    anchor: null,
+};
 
 interface OverlayProps {
     nodeMap: ReadonlyMap<string, DiagramNode>;
@@ -61,6 +69,9 @@ export function Overlay(props: OverlayProps) {
     const selectedNodes = selection.nodeIds.flatMap((id) => nodeMap.get(id) ?? []);
     const singleNode = selectedNodes.length === 1 && selection.lineIds.length === 0 ? selectedNodes[0] : null;
     const highlighted = overlay.highlightId === null ? null : nodeMap.get(overlay.highlightId) ?? null;
+    const highlightedCell = highlighted === null || overlay.highlightCell === null
+        ? undefined
+        : highlighted.cells[findCellIndex(highlighted, overlay.highlightCell)];
     const anchorNode = overlay.anchorNodeId === null ? null : nodeMap.get(overlay.anchorNodeId) ?? null;
     const resizeHandles = selectedNodes.flatMap((node) => {
         // The editor of a text grows past the size that the handles would mark.
@@ -184,7 +195,10 @@ export function Overlay(props: OverlayProps) {
                 );
             })}
 
-            {highlighted !== null && renderRect(highlighted, 'overlay-highlight')}
+            {highlighted !== null && renderRect(
+                highlightedCell === undefined ? highlighted : getCellRect(highlighted, highlightedCell),
+                'overlay-highlight',
+            )}
 
             {anchorNode !== null && renderAnchors(anchorNode, overlay.anchor)}
 

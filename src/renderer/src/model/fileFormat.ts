@@ -26,8 +26,9 @@ import {
     VERTICAL_ALIGNS,
 } from './richText';
 import { assignLineCells, getEndPosition, resolveEndCell } from './lineCells';
-import { isMark, isMarkType } from './marks';
+import { isMarkType } from './marks';
 import { createDocument } from './pages';
+import { holdsText } from './pictures';
 import { getManualRoute, routeLine } from './routing';
 import type {
     CellRef,
@@ -42,6 +43,8 @@ import type {
     LineSide,
     NodeType,
     Paper,
+    Picture,
+    PictureFit,
     TextAlign,
     TextRun,
     TextStyle,
@@ -52,7 +55,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 9;
+export const FILE_VERSION = 10;
 
 /** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
 export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
@@ -85,7 +88,14 @@ interface FileTextStyle extends FileCharacterStyle {
     lineSpacing?: number;
 }
 
-interface FileCell extends FileTextStyle {
+/** Picture of a cell or an image: the path of its file from the folder of the document. */
+interface FilePicture {
+    image?: string;
+    /** Left out for a picture that shows whole. An image always does. */
+    imageFit?: PictureFit;
+}
+
+interface FileCell extends FileTextStyle, FilePicture {
     row: number;
     column: number;
     rowSpan?: number;
@@ -95,7 +105,7 @@ interface FileCell extends FileTextStyle {
     fill?: string;
 }
 
-interface FileNode extends FileTextStyle {
+interface FileNode extends FileTextStyle, FilePicture {
     id: string;
     type: NodeType;
     /** Cell of the container that holds this node, as `[row, column]`, when the container has several cells. */
@@ -202,7 +212,9 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
             fileNode.cell = [cell.row, cell.column];
         }
 
-        if (!hasGrid(node) && !isMark(node))
+        if (node.type === 'image')
+            writePicture(fileNode, node.cells[0], node.type);
+        else if (!hasGrid(node) && holdsText(node))
             fileNode.text = node.cells[0].text;
 
         Object.assign(fileNode, {
@@ -223,7 +235,7 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
                 fileNode.rows = toSizes(node.rowLines, node.height);
 
             fileNode.cells = node.cells.map((cell) => toFileCell(cell, node.type));
-        } else if (!isMark(node)) {
+        } else if (holdsText(node)) {
             const [cell] = node.cells;
             writeTextStyle(fileNode, cell, node.type);
 
@@ -232,6 +244,8 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
 
             if (cell.fill !== DEFAULT_NODE_FILLS[node.type])
                 fileNode.fill = cell.fill;
+
+            writePicture(fileNode, cell, node.type);
         }
 
         if (node.summary !== '')
@@ -355,6 +369,16 @@ function writeTextStyle(target: FileTextStyle, cell: GridCell, type: NodeType): 
         target.lineSpacing = cell.lineSpacing;
 }
 
+function writePicture(target: FilePicture, { picture }: GridCell, type: NodeType): void {
+    if (picture === undefined)
+        return;
+
+    target.image = picture.path;
+
+    if (type !== 'image' && picture.fit !== 'contain')
+        target.imageFit = picture.fit;
+}
+
 function toFileCell(cell: GridCell, type: NodeType): FileCell {
     const defaultFill = DEFAULT_NODE_FILLS[type];
     const fileCell: FileCell = { row: cell.row, column: cell.column };
@@ -376,6 +400,7 @@ function toFileCell(cell: GridCell, type: NodeType): FileCell {
     if (cell.fill !== defaultFill)
         fileCell.fill = cell.fill;
 
+    writePicture(fileCell, cell, type);
     return fileCell;
 }
 
@@ -421,7 +446,7 @@ export function parseDocument(text: string): DiagramDocument {
     };
 }
 
-const NODE_TYPES: readonly NodeType[] = ['box', 'text', 'start', 'end', 'choice'];
+const NODE_TYPES: readonly NodeType[] = ['box', 'text', 'image', 'start', 'end', 'choice'];
 
 /** Reads the nodes and lines of one canvas. */
 function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
@@ -435,7 +460,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
 
         const isTitledBox = value.type === 'titled-box';
         const type = NODE_TYPES.includes(value.type as NodeType) ? value.type as NodeType : 'box';
-        const defaultSize = isMarkType(type) ? DEFAULT_NODE_SIZES[type] : DEFAULT_NODE_SIZES.box;
+        const defaultSize = DEFAULT_NODE_SIZES[isMarkType(type) || type === 'image' ? type : 'box'];
         const node: DiagramNode = {
             id: value.id,
             type,
@@ -461,6 +486,9 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
 
         if (isMarkType(type)) {
             node.cells = createSingleCell(type, '');
+        } else if (type === 'image') {
+            const picture = readPicture({ image: value.image });
+            node.cells = createSingleCell(type, '').map((cell) => (picture === null ? cell : { ...cell, picture }));
         } else if (isTitledBox) {
             readTitledBox(node, value);
             titledBoxIds.add(node.id);
@@ -666,13 +694,24 @@ function readCell(value: Record<string, unknown>, defaultFill: string, type: Nod
         fill: readFill(value.fill, defaultFill),
         dashed: value.dashed === true,
     };
+    const picture = type === 'box' ? readPicture(value) : null;
     const runs = readRuns(value.runs);
+
+    if (picture !== null)
+        cell.picture = picture;
 
     // Pieces that no longer join to the text, such as after another program changed only the text, are left out.
     if (runs !== null && runs.map((run) => run.text).join('') === cell.text)
         Object.assign(cell, joinTextRuns(runs, getTextStyle(cell)));
 
     return cell;
+}
+
+function readPicture(value: Record<string, unknown>): Picture | null {
+    if (typeof value.image !== 'string' || value.image.trim() === '')
+        return null;
+
+    return { path: value.image, fit: value.imageFit === 'cover' ? 'cover' : 'contain' };
 }
 
 function readRuns(value: unknown): TextRun[] | null {

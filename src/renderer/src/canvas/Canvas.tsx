@@ -42,6 +42,7 @@ import { moveGridLine, resizeBox, type GridAxis } from '../model/gridEditing';
 import { findAttachCell, getEndPosition, type CellAnchor } from '../model/lineCells';
 import { layOutLabels, withLineLabel } from '../model/lineLabels';
 import { isMark } from '../model/marks';
+import { resizeImage } from '../model/pictures';
 import { moveSegment, routeLine } from '../model/routing';
 import type {
     CellRef,
@@ -65,6 +66,7 @@ import {
     createTextAndEdit,
     EMPTY_SELECTION,
     endGesture,
+    findPictureCell,
     getSelectedCells,
     insertPaletteItem,
     isEditingText,
@@ -87,6 +89,8 @@ import {
     type Selection,
     type Viewport,
 } from '../store/editorStore';
+import { countPictures, dropPictures } from '../store/pictureActions';
+import { getPictureSize } from '../store/pictureFiles';
 import { ContextMenu } from '../ui/ContextMenu';
 import {
     CONNECTION_HANDLE_OFFSET,
@@ -884,7 +888,16 @@ export function Canvas() {
                 // selected boxes change by the same amount.
                 const { baseDiagram, nodeId, boxIds, handle } = gesture;
                 const mode = { symmetric: event.altKey, proportional: event.shiftKey };
-                updateGesture(resizeBox(baseDiagram, nodeId, handle, snapPointToGrid(world), mode, boxIds));
+                const point = snapPointToGrid(world);
+                const node = baseDiagram.nodes.find((candidate) => candidate.id === nodeId);
+
+                if (node?.type === 'image') {
+                    const size = getPictureSize(node.cells[0].picture?.path);
+                    updateGesture(resizeImage(baseDiagram, nodeId, handle, point, mode.symmetric, size));
+                    break;
+                }
+
+                updateGesture(resizeBox(baseDiagram, nodeId, handle, point, mode, boxIds));
                 break;
             }
 
@@ -1304,6 +1317,25 @@ export function Canvas() {
     };
 
     const handleDragOver = (event: DragEvent<HTMLDivElement>): void => {
+        const pictureCount = countPictures(event.dataTransfer);
+
+        if (pictureCount > 0) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+
+            // A single picture goes into the cell under it, and several go into its box as images.
+            const { diagram: current } = useEditorStore.getState();
+            const target = findPictureCell(current, toWorld(event.clientX, event.clientY));
+            const cell = pictureCount === 1 ? target?.cell ?? null : null;
+            const nodeId = target?.nodeId ?? null;
+
+            if (nodeId !== overlay.highlightId || cell?.row !== overlay.highlightCell?.row
+                || cell?.column !== overlay.highlightCell?.column)
+                setOverlay({ ...EMPTY_OVERLAY, highlightId: nodeId, highlightCell: cell });
+
+            return;
+        }
+
         if (!event.dataTransfer.types.includes(NODE_DRAG_TYPE))
             return;
 
@@ -1322,6 +1354,16 @@ export function Canvas() {
     };
 
     const handleDrop = (event: DragEvent<HTMLDivElement>): void => {
+        if (countPictures(event.dataTransfer) > 0) {
+            const point = toWorld(event.clientX, event.clientY);
+            const cell = findPictureCell(useEditorStore.getState().diagram, point);
+            event.preventDefault();
+            setOverlay(EMPTY_OVERLAY);
+            void dropPictures(event.dataTransfer, cell, point);
+            containerRef.current?.focus();
+            return;
+        }
+
         const item = event.dataTransfer.getData(NODE_DRAG_TYPE) as PaletteItem;
         setOverlay(EMPTY_OVERLAY);
 

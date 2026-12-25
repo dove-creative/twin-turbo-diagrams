@@ -1,7 +1,10 @@
 // In-memory diagram model. All coordinates are absolute canvas coordinates.
 
-/** `start`, `end` and `choice` are marks: symbols where a flow, such as a state diagram, starts, ends and branches. */
-export type NodeType = 'box' | 'text' | 'start' | 'end' | 'choice';
+/**
+ * An `image` is a picture on its own. `start`, `end` and `choice` are marks: symbols where a flow, such as a state
+ * diagram, starts, ends and branches.
+ */
+export type NodeType = 'box' | 'text' | 'image' | 'start' | 'end' | 'choice';
 
 /** A cell of a node's grid, named by the row and column of its top left. */
 export interface CellRef {
@@ -26,6 +29,16 @@ export interface TextRun extends TextStyle {
     text: string;
 }
 
+/** How a picture fills a cell of other proportions: whole within the cell, or over all of it with its edges cut. */
+export type PictureFit = 'contain' | 'cover';
+
+/** A picture, which stays in a file of its own beside the document. */
+export interface Picture {
+    /** Path of the file from the folder of the document, with forward slashes. */
+    path: string;
+    fit: PictureFit;
+}
+
 /**
  * One cell of a node's grid. A cell may span several rows and columns, which is how cells are merged.
  * Its text styles hold for the whole text.
@@ -48,13 +61,15 @@ export interface GridCell extends CellRef, TextStyle {
     lineSpacing: number;
     /** Background color as `#rrggbb`, or `none` for a transparent background. */
     fill: string;
+    /** Picture over the background and under the text and the children. */
+    picture?: Picture;
     /** Dashed border. A line between a dashed and a solid cell is solid. */
     dashed: boolean;
 }
 
 /**
  * A box is a grid of cells: a plain box has one cell, and a titled box has a title row above its body row.
- * A text node always has one cell, and the only cell of a mark stays empty.
+ * A text node always has one cell, the only cell of an image holds its picture, and that of a mark stays empty.
  */
 export interface DiagramNode {
     id: string;

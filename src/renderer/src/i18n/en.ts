@@ -27,6 +27,7 @@ export const en: Messages = {
     nodeTypes: {
         box: 'Box',
         text: 'Text',
+        image: 'Picture',
         start: 'Start mark',
         end: 'End mark',
         choice: 'Choice mark',
@@ -80,6 +81,8 @@ export const en: Messages = {
         cannotImport: 'Could not import the file.',
         cannotExport: 'Could not export the file.',
         cannotSave: 'Could not save the file.',
+        cannotAddPicture: 'Could not add the picture.',
+        unreadablePicture: (name) => `The file could not be read as a picture: ${name}`,
         noShapesOnAnyPage: 'No page has any boxes or lines.',
         noShapes: 'The drawing has no boxes or lines.',
         cannotMakePng: 'Could not make the PNG image.',
@@ -167,6 +170,7 @@ export const en: Messages = {
         parent: (name) => `Parent: ${name}`,
         cell: (row, column, text) => `Cell [${row}, ${column}]: ${text}`,
         emptyCell: '(empty cell)',
+        picture: (path) => `picture ${path}`,
         lineCount: (value) => count(value, 'line', 'lines'),
     },
 
@@ -436,6 +440,13 @@ export const en: Messages = {
         openLink: 'Open',
         pickLinkTarget: 'Pick Box',
         linkHint: 'A file path may also be relative to the folder of the diagram file.',
+        picture: 'Picture',
+        pictureFits: { contain: 'Fit', cover: 'Fill' },
+        pictureFitTitles: {
+            contain: 'Fits the whole picture inside the cell.',
+            cover: 'Fills the whole cell and cuts the edges that do not fit.',
+        },
+        removePicture: 'Remove Picture',
         size: 'Size',
         fitToText: 'Fit to Text',
         fixedSizeHint: 'Lines wrap to the width you set, and the text grows downward when it overflows.',
@@ -622,6 +633,17 @@ export const en: Messages = {
             '`Ctrl+V` pastes the copied shapes with their top left at the mouse. With the mouse inside a box, they go '
                 + 'into that cell, which grows to fit them. Pressing it again without moving the mouse pastes a little '
                 + 'further off each time, and with the mouse outside the canvas, they go to the middle of the view.',
+            'Drop a picture file on an empty part of the canvas, or paste a copied picture with `Ctrl+V` while nothing '
+                + 'is selected, to place it on its own. It moves, takes arrows and holds a memo and a link as a box '
+                + 'does, and dragging a corner handle resizes it in proportion.',
+            'Drop a picture file on a box, or select a cell or a box of one cell and press `Ctrl+V`, to put the '
+                + 'picture in that cell. The cell keeps its size, and its text and the boxes inside show over the '
+                + 'picture. In the Properties panel, ‘Fit’ shows the whole picture, ‘Fill’ fills the whole cell, and '
+                + '‘Remove Picture’ takes it out. Several pictures added together are placed side by side instead of in '
+                + 'a cell.',
+            'Pictures are kept in a folder named ‘file name.images’ next to the diagram file, so move this folder '
+                + 'along with the file. Adding a picture to a document that was never saved opens the save dialog '
+                + 'first. Deleting a picture from the diagram leaves its file in the folder.',
             'Drag a handle of the selected box to resize it. Cell borders stay where they are, so only the cells along '
                 + 'the dragged side change. With `Alt`, the opposite side moves the other way and the center stays. '
                 + 'With `Shift`, every cell scales in proportion and the boxes inside move with their cells, while '
@@ -643,9 +665,9 @@ export const en: Messages = {
                 + 'box inside it pushes the whole rows or columns beyond the border along and grows the box.',
             'Click a cell of the selected box to select it, and `Shift`-click to select several. In the Properties '
                 + 'panel, merge or split the selected cells, or delete columns or rows. Text formatting, background '
-                + 'color and dashed borders apply only to the selected cells, and `Delete` clears their text. Select a '
-                + 'whole row or column and press `Delete` to delete it, together with the boxes inside and the lines '
-                + 'attached to them. A border between a dashed cell and a solid one is drawn solid. A titled box is a '
+                + 'color and dashed borders apply only to the selected cells, and `Delete` clears their text and '
+                + 'pictures. Select a whole row or column and press `Delete` to delete it, together with the boxes '
+                + 'inside and the lines attached to them. A border between a dashed cell and a solid one is drawn solid. A titled box is a '
                 + 'box with a title row above its body row.',
             'Select two boxes in the same cell that touch top to bottom with equal widths, or side by side with equal '
                 + 'heights, and ‘Merge Boxes’ in the Properties panel makes them one box. The memo of the box selected '
@@ -723,7 +745,8 @@ export const en: Messages = {
                 + 'draw.io copy with every page. For a document with several pages, an image then lets you choose '
                 + 'between the current page and all pages. A PDF of all pages is one document, while PNG and SVG make '
                 + 'a file for each page. Images are drawn on a white background with a margin of 20 pixels on every '
-                + 'side. A draw.io copy includes memos, links and file paths, so check it before sharing it.',
+                + 'side. A draw.io copy includes pictures, memos, links and file paths, so check it before '
+                + 'sharing it.',
             'The canvas has no paper edge. When exporting to draw.io without the original paper settings, each page '
                 + 'gets a margin of 60 pixels around its drawing. An empty page uses A4 portrait paper.',
             '‘Copy Path’ in the top bar, or `Ctrl+C` with nothing selected, puts the full path of the open file on the '

@@ -5,6 +5,7 @@ import { writeHtmlRuns } from '../htmlText';
 import { layOutLabels } from '../lineLabels';
 import { isMark } from '../marks';
 import { hasMemo } from '../pages';
+import type { EmbeddedPictures } from '../pictures';
 import {
     DEFAULT_LINE_SPACING,
     DEFAULT_TEXT_ALIGNS,
@@ -32,8 +33,11 @@ type Attributes = Record<string, string | number | undefined>;
 
 type Append = (parent: Element, tag: string, attributes?: Attributes) => Element;
 
-/** Writes the pages as the pages of one draw.io file, in the same order. */
-export function exportDrawio(pages: readonly Pick<DiagramPage, 'name' | 'diagram'>[]): string {
+/** Writes the pages as the pages of one draw.io file, in the same order, with the given pictures. */
+export function exportDrawio(
+    pages: readonly Pick<DiagramPage, 'name' | 'diagram'>[],
+    pictures: EmbeddedPictures = new Map(),
+): string {
     const xml = document.implementation.createDocument(null, 'mxfile');
 
     const append: Append = (parent, tag, attributes = {}) => {
@@ -50,13 +54,13 @@ export function exportDrawio(pages: readonly Pick<DiagramPage, 'name' | 'diagram
 
     pages.forEach(({ name, diagram }, index) => {
         const sheet = append(xml.documentElement, 'diagram', { id: `page-${index + 1}`, name });
-        writePage(sheet, diagram, append);
+        writePage(sheet, diagram, pictures, append);
     });
 
     return new XMLSerializer().serializeToString(xml) + '\n';
 }
 
-function writePage(sheet: Element, diagram: Diagram, append: Append): void {
+function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures, append: Append): void {
     // Fit the copy without changing canvas coordinates in the original document.
     const { nodes, routes, bounds } = measureDiagram(diagram);
     const page = diagram.paper ?? (bounds === null ? A4 : {
@@ -126,7 +130,7 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
             ttdRows: isGrid ? toSizes(node.rowLines, node.height) : undefined,
         });
         const cell = append(data, 'mxCell', {
-            vertex: 1, parent: parentId, style: nodeStyle(node, containers.has(node.id) || isGrid),
+            vertex: 1, parent: parentId, style: nodeStyle(node, containers.has(node.id) || isGrid, pictures),
         });
         append(cell, 'mxGeometry', {
             x: node.x - base.x, y: node.y - base.y, width: node.width, height: node.height, as: 'geometry',
@@ -143,7 +147,7 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
                     ttdCell: [gridCell.row, gridCell.column, gridCell.rowSpan, gridCell.columnSpan].join(','),
                 });
                 const vertex = append(cellData, 'mxCell', {
-                    vertex: 1, parent: node.id, style: cellStyle(gridCell),
+                    vertex: 1, parent: node.id, style: cellStyle(node, gridCell, pictures),
                 });
                 append(vertex, 'mxGeometry', {
                     x: rect.x - node.x, y: rect.y - node.y, width: rect.width, height: rect.height, as: 'geometry',
@@ -231,14 +235,16 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
 /**
  * A box with a title row above one body row of plain cells looks like a draw.io swimlane, and draw.io users expect
  * one. Its body cells share one background and text size and have no text, and all of its cells share one border
- * style. A swimlane has no text size for its body, so an exported copy keeps it aside.
+ * style. A swimlane has no text size for its body, so an exported copy keeps it aside. It has no pictures either, so a
+ * box with one is no swimlane.
  */
 function isSwimlane(node: DiagramNode): boolean {
     if (node.rowLines.length !== 1 || node.rowLines[0] !== TITLE_HEIGHT)
         return false;
 
     const [title, ...body] = node.cells;
-    return title.row === 0 && title.columnSpan === getColumnCount(node)
+    return node.cells.every((cell) => cell.picture === undefined)
+        && title.row === 0 && title.columnSpan === getColumnCount(node)
         && body.every((cell) => cell.row === 1 && cell.rowSpan === 1 && cell.columnSpan === 1 && cell.text === ''
             && hasDefaultText(cell) && cell.fontSize === body[0].fontSize && cell.fill === body[0].fill
             && cell.dashed === title.dashed);
@@ -277,7 +283,31 @@ function textStyle(cell: GridCell): string {
         + `fontStyle=${fontStyle};fontColor=${cell.color};align=${cell.align};verticalAlign=${cell.verticalAlign};`;
 }
 
-function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
+/** draw.io writes a data address in a style without its `;base64`, since a semicolon ends an item of the style. */
+function toStyleAddress(address: string): string {
+    return address.replace(';base64,', ',');
+}
+
+/**
+ * Picture of a cell, at the size that it has whole in the cell. draw.io cannot cut the edges of a picture to fill a
+ * cell, so a picture that covers its cell shows whole as well.
+ */
+function pictureStyle(node: DiagramNode, cell: GridCell, pictures: EmbeddedPictures): string {
+    const embedded = cell.picture && pictures.get(cell.picture.path);
+
+    if (embedded === undefined)
+        return '';
+
+    // A vector image may tell no size, and then takes that of the cell.
+    const rect = getCellRect(node, cell);
+    const width = embedded.size.width || rect.width;
+    const height = embedded.size.height || rect.height;
+    const scale = Math.min(rect.width / width, rect.height / height);
+    return `shape=label;imageAlign=center;imageVerticalAlign=middle;imageWidth=${Math.round(width * scale)};`
+        + `imageHeight=${Math.round(height * scale)};image=${toStyleAddress(embedded.address)};`;
+}
+
+function nodeStyle(node: DiagramNode, hasChildren: boolean, pictures: EmbeddedPictures): string {
     // The symbols of draw.io's own state diagrams.
     if (node.type === 'choice')
         return 'rhombus;fillColor=#ffffff;strokeColor=#111111;';
@@ -286,6 +316,14 @@ function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
         return `ellipse;shape=${node.type}State;fillColor=#111111;strokeColor=#111111;`;
 
     const [first] = node.cells;
+
+    if (node.type === 'image') {
+        const embedded = first.picture && pictures.get(first.picture.path);
+        return embedded === undefined
+            ? 'dashed=1;strokeColor=#9ca3af;fillColor=#f3f4f6;'
+            : `shape=image;aspect=fixed;imageAspect=1;image=${toStyleAddress(embedded.address)};`;
+    }
+
     const common = textStyle(first) + `dashed=${Number(first.dashed)};`;
 
     if (isSwimlane(node)) {
@@ -299,11 +337,12 @@ function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
     const fill = isGrid ? 'none' : first.fill;
     const border = isGrid || (node.type === 'text' && !first.dashed) ? 'none' : '#111111';
     const shape = node.type === 'text' ? 'text;' : hasChildren ? 'container=1;collapsible=0;' : '';
-    return shape + `strokeColor=${border};fillColor=${fill};` + common;
+    const picture = isGrid ? '' : pictureStyle(node, first, pictures);
+    return shape + picture + `strokeColor=${border};fillColor=${fill};` + common;
 }
 
-function cellStyle(cell: GridCell): string {
-    return 'container=1;collapsible=0;' + textStyle(cell)
+function cellStyle(node: DiagramNode, cell: GridCell, pictures: EmbeddedPictures): string {
+    return 'container=1;collapsible=0;' + pictureStyle(node, cell, pictures) + textStyle(cell)
         + `dashed=${Number(cell.dashed)};strokeColor=#111111;fillColor=${cell.fill};`;
 }
 

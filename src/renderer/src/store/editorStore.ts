@@ -37,8 +37,8 @@ import {
 } from '../model/diagram';
 import type { DrawioPage } from '../model/drawio/xml';
 import { withLineLabel } from '../model/lineLabels';
-import { isMark } from '../model/marks';
-import { getCenter, snapPointToGrid, snapToGrid } from '../model/geometry';
+import { createImage, holdsText, type PictureMove, type PictureSize } from '../model/pictures';
+import { getCenter, snapPointToGrid, snapToGrid, unionRects } from '../model/geometry';
 import {
     createSingleCell,
     findCellIndex,
@@ -94,6 +94,7 @@ import type {
     Memo,
     MemoOwner,
     NodeType,
+    PictureFit,
     Point,
     Rect,
     TextAlign,
@@ -147,8 +148,11 @@ export type FileNotice =
     | { kind: 'unreadable'; message: string }
     | { kind: 'save-failed'; message: string };
 
-/** Items of the shape panel. Every item but the line creates a node; a titled box is a box with two rows. */
-export type PaletteItem = NodeType | 'titled-box' | 'line';
+/**
+ * Items of the shape panel. Every item but the line creates a node; a titled box is a box with two rows. An image needs
+ * a file, so it comes from a paste or a drop instead.
+ */
+export type PaletteItem = Exclude<NodeType, 'image'> | 'titled-box' | 'line';
 export type NodeItem = Exclude<PaletteItem, 'line'>;
 
 /** Shape panel items in order: the shapes, the marks and the text. */
@@ -344,6 +348,8 @@ export function joinSelectionSteps(nodeIds: string[]): void {
 }
 
 let clipboard: DiagramFragment | null = null;
+/** File of the document that the copied shapes come from, which the paths of their pictures start at. */
+let clipboardPath: string | null = null;
 /**
  * Offset of the last paste, how many pastes in a row took it and the copies they made, so that repeated pastes step
  * aside.
@@ -548,6 +554,22 @@ export function setPathCopyNotice(notice: { path: string } | null): void {
 
 export function markSaved(document: DiagramDocument, filePath: string): void {
     setState({ savedDocument: document, filePath, suggestedPath: null, fileNotice: null });
+}
+
+/**
+ * Takes the new paths of picture files that went to another folder with the document, on every page and in the history
+ * as well, so that undo does not bring the old paths back.
+ */
+export function movePictures(move: PictureMove): void {
+    const { diagram, pages, past, future, gestureBase } = getState();
+    const moveEntry = (entry: HistoryEntry) => ({ ...entry, document: move.moveDocument(entry.document) });
+    setState({
+        diagram: move.moveDiagram(diagram),
+        pages: pages.map((page) => ({ ...page, diagram: move.moveDiagram(page.diagram) })),
+        past: past.map(moveEntry),
+        future: future.map(moveEntry),
+        gestureBase: gestureBase && { ...gestureBase, diagram: move.moveDiagram(gestureBase.diagram) },
+    });
 }
 
 // History
@@ -1174,13 +1196,13 @@ export function addTextAtPointer(): void {
 
 /**
  * Opens the text editor on a cell of a node: the given cell, the first selected cell, or the node's first cell.
- * In a box with several cells, the edited cell becomes the selected cell. A mark has no text to edit.
+ * In a box with several cells, the edited cell becomes the selected cell. Images and marks have no text to edit.
  */
 export function startEditing(nodeId: string, cell?: CellRef): void {
     const { diagram, selection } = getState();
     const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
 
-    if (node === undefined || isMark(node))
+    if (node === undefined || !holdsText(node))
         return;
 
     const selectedCell = selection.nodeIds[0] === nodeId ? selection.cells?.anchor : undefined;
@@ -1334,6 +1356,106 @@ export function previewNodeFill(nodeIds: string[], fill: string, range?: CellRan
         beginGesture();
 
     updateGesture(updateCells(getState().diagram, nodeIds, { fill }, range));
+}
+
+// Pictures
+
+/** Where a picture goes: a cell of a box. */
+export interface PictureCell {
+    nodeId: string;
+    cell: CellRef;
+}
+
+/** The cell that a pasted picture goes into: the first selected cell, or the only cell of the only selected box. */
+export function getSelectedPictureCell(diagram: Diagram, selection: Selection): PictureCell | null {
+    const selected = getSelectedCells(diagram, selection);
+
+    if (selected !== null) {
+        const { node, range } = selected;
+        const { row, column } = node.cells[Math.min(...getCellIndexesInRange(node, range))];
+        return { nodeId: node.id, cell: { row, column } };
+    }
+
+    const [nodeId] = selection.nodeIds;
+    const node = selection.nodeIds.length === 1 && selection.lineIds.length === 0
+        ? diagram.nodes.find((candidate) => candidate.id === nodeId)
+        : undefined;
+    return node === undefined || node.type !== 'box' || hasGrid(node) ? null : { nodeId, cell: { row: 0, column: 0 } };
+}
+
+/** The cell under a canvas point, which takes a picture dropped there, or `null` away from the boxes. */
+export function findPictureCell(diagram: Diagram, point: Point): PictureCell | null {
+    const box = findTopmostNodeAt(diagram, point, { containersOnly: true });
+
+    if (box === null)
+        return null;
+
+    const { row, column } = box.cells[getCellIndexAt(box, point)];
+    return { nodeId: box.id, cell: { row, column } };
+}
+
+/** Puts a picture into a cell, in place of the one there. Returns `false` when the cell is gone. */
+export function setCellPicture({ nodeId, cell }: PictureCell, path: string): boolean {
+    const { diagram } = getState();
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+    const current = node?.cells[findCellIndex(node, cell)];
+
+    if (node === undefined || current === undefined)
+        return false;
+
+    const picture = { path, fit: current.picture?.fit ?? 'contain' };
+    commitDiagram(updateCells(diagram, [nodeId], { picture }, getCellRange(node, cell, cell)));
+    return true;
+}
+
+/** Changes how the pictures in a block of cells, or in every cell of a box, fill their cells. */
+export function setPictureFit(nodeId: string, fit: PictureFit, range?: CellRange): void {
+    const { diagram } = getState();
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+    if (node === undefined)
+        return;
+
+    const indexes = new Set(range === undefined ? node.cells.keys() : getCellIndexesInRange(node, range));
+    const cells = node.cells.map((cell, index) => {
+        return cell.picture !== undefined && indexes.has(index)
+            ? { ...cell, picture: { ...cell.picture, fit } }
+            : cell;
+    });
+    commitDiagram(updateNode(diagram, nodeId, { cells }));
+}
+
+/** Takes the pictures out of a block of cells, or of every cell of a box. Their files stay. */
+export function removeCellPictures(nodeId: string, range?: CellRange): void {
+    commitDiagram(updateCells(getState().diagram, [nodeId], { picture: undefined }, range));
+}
+
+/**
+ * Adds pictures as images in a row, selected. Dropped pictures center on the point where they were dropped, and pasted
+ * ones, without a point, go where pasted shapes go.
+ */
+export function insertImages(pictures: readonly { path: string; size: PictureSize }[], point?: Point): void {
+    const nodes: DiagramNode[] = [];
+    let x = 0;
+
+    for (const { path, size } of pictures) {
+        const image = createImage(path, size, { x, y: 0 });
+        nodes.push(image);
+        x = Math.ceil((x + image.width) / GRID_SIZE) * GRID_SIZE + GRID_SIZE * 2;
+    }
+
+    const bounds = unionRects(nodes);
+
+    if (bounds === null)
+        return;
+
+    if (point === undefined) {
+        insertShapes({ nodes, lines: [] }, getPasteOffset(bounds));
+        return;
+    }
+
+    const offset = snapPointToGrid({ x: point.x - bounds.width / 2, y: point.y - bounds.height / 2 });
+    insertShapes({ nodes, lines: [] }, offset, point);
 }
 
 // Cells
@@ -1561,9 +1683,9 @@ function updateSelectedCells(patch: CellPatch): void {
     commitDiagram(changeSelectedCells(diagram, selection, patch));
 }
 
-/** The selected cells, or every cell of the selected nodes. Marks have no cells to style. */
+/** The selected cells, or every cell of the selected nodes. Images and marks have no cells to style. */
 export function getTargetCells(diagram: Diagram, selection: Selection): GridCell[] {
-    const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id) && !isMark(node));
+    const nodes = diagram.nodes.filter((node) => selection.nodeIds.includes(node.id) && holdsText(node));
     const range = getSelectedCells(diagram, selection)?.range;
     return nodes.flatMap((node) => {
         const indexes = range === undefined ? [...node.cells.keys()] : getCellIndexesInRange(node, range);
@@ -1820,7 +1942,7 @@ function applyPreferences(patch: Partial<Preferences>): void {
 
 // Selection editing
 
-/** Deletes the selected nodes and lines. With cells selected, it clears their text instead. */
+/** Deletes the selected nodes and lines. With cells selected, it clears their text and pictures instead. */
 export function deleteSelection(): void {
     const { diagram, selection } = getState();
 
@@ -1830,13 +1952,13 @@ export function deleteSelection(): void {
     const cells = getSelectedCells(diagram, selection);
 
     if (cells !== null) {
-        // Whole rows or columns go with their cells. Other cells, and a block that fills the box, lose their text.
+        // Whole rows or columns go with their cells. Other cells, and a block that fills the box, lose their content.
         const axis = getWholeLinesAxis(cells.node, cells.range);
 
         if (axis !== null)
             removeSelectedGridLines(axis);
         else
-            commitDiagram(updateCells(diagram, [cells.node.id], { text: '' }, cells.range));
+            commitDiagram(updateCells(diagram, [cells.node.id], { text: '', picture: undefined }, cells.range));
 
         return;
     }
@@ -1885,44 +2007,77 @@ export function copySelection(): boolean {
     return true;
 }
 
-/** Cuts the selection to paste in the editor. The clipboard keeps its text, which would name deleted shapes. */
+/**
+ * Cuts the selection to paste in the editor. The clipboard keeps its text, since the text of the cut shapes would name
+ * deleted ones, but not a picture, which would paste instead of the shapes.
+ */
 export function cutSelection(): void {
-    if (keepSelectionToPaste())
-        deleteSelection();
+    if (!keepSelectionToPaste())
+        return;
+
+    window.desktopApi.clearClipboardPicture();
+    deleteSelection();
 }
 
 /** Keeps a copy of the selected shapes for pasting. Returns `false` when nothing is selected. */
 function keepSelectionToPaste(): boolean {
-    const { diagram, selection } = getState();
+    const { diagram, selection, filePath } = getState();
 
     if (selection.nodeIds.length === 0 && selection.lineIds.length === 0)
         return false;
 
     clipboard = copyFragment(diagram, selection.nodeIds, selection.lineIds);
+    clipboardPath = filePath;
     lastPaste = null;
     return true;
 }
 
-/**
- * Puts the copied shapes with their top left corner at the pointer, or in the middle of the view while the pointer is
- * off the canvas, selected. A corner inside a box puts them in the cell there, within its margin, and the cell grows
- * to hold them. Pasting again without moving the pointer or the view steps each copy down and right of the one before.
- */
-export function pasteClipboard(): void {
-    const { diagram } = getState();
-    const bounds = clipboard === null ? null : measureDiagram(clipboard).bounds;
+/** The copied nodes and the file of the document that they come from. */
+export function getCopiedNodes(): { nodes: DiagramNode[]; filePath: string | null } {
+    return { nodes: clipboard?.nodes ?? [], filePath: clipboardPath };
+}
 
-    if (clipboard === null || bounds === null)
+/** Takes the new paths of the pictures of the copied shapes, whose files are now beside the document at `filePath`. */
+export function moveCopiedPictures(move: PictureMove, filePath: string): void {
+    if (clipboard === null)
         return;
 
+    clipboard = { ...clipboard, nodes: move.moveNodes(clipboard.nodes) };
+    clipboardPath = filePath;
+}
+
+/**
+ * Puts the copied shapes with their top left corner at the pointer, or in the middle of the view while the pointer is
+ * off the canvas, selected. Pasting again without moving the pointer or the view steps each copy down and right of the
+ * one before.
+ */
+export function pasteClipboard(): void {
+    const bounds = clipboard === null ? null : measureDiagram(clipboard).bounds;
+
+    if (clipboard !== null && bounds !== null)
+        insertShapes(clipboard, getPasteOffset(bounds));
+}
+
+/** How far pasted shapes move from where they were copied. */
+function getPasteOffset(bounds: Rect): Point {
     const pointer = getCanvasPointer();
     const center = getViewportCenter();
-    const base = pointer === null
+    return pointer === null
         ? {
             x: snapToGrid(center.x - bounds.x - bounds.width / 2),
             y: snapToGrid(center.y - bounds.y - bounds.height / 2),
         }
         : { x: snapToGrid(pointer.x) - bounds.x, y: snapToGrid(pointer.y) - bounds.y };
+}
+
+/**
+ * Adds shapes moved by an offset, selected. When their top left corner, or the given point, is inside a box, they go in
+ * the cell there, within its margin, and the cell grows to hold them. Adding shapes at the same offset again steps them
+ * down and right of the ones before.
+ */
+function insertShapes(fragment: DiagramFragment, base: Point, point?: Point): void {
+    const { diagram } = getState();
+    const bounds = measureDiagram(fragment).bounds!;
     const isRepeated = lastPaste !== null && lastPaste.offset.x === base.x && lastPaste.offset.y === base.y;
     const count = isRepeated ? lastPaste!.count + 1 : 0;
     // A copy that steps aside overlaps the copies before it, which do not take it in.
@@ -1931,18 +2086,19 @@ export function pasteClipboard(): void {
     const offset = { x: base.x + step, y: base.y + step };
 
     const corner = { x: bounds.x + offset.x, y: bounds.y + offset.y };
-    const container = findTopmostNodeAt(diagram, corner, { containersOnly: true, excludedIds: copyIds });
+    const target = point ?? corner;
+    const container = findTopmostNodeAt(diagram, target, { containersOnly: true, excludedIds: copyIds });
     let parentCell: CellRef | undefined;
 
     if (container !== null) {
-        const cell = container.cells[getCellIndexAt(container, corner)];
+        const cell = container.cells[getCellIndexAt(container, target)];
         const rect = getCellRect(container, cell);
         offset.x += Math.max(0, rect.x + CONTAINER_MARGIN - corner.x);
         offset.y += Math.max(0, rect.y + CONTAINER_MARGIN - corner.y);
         parentCell = hasGrid(container) ? { row: cell.row, column: cell.column } : undefined;
     }
 
-    const result = insertFragment(diagram, clipboard, offset);
+    const result = insertFragment(diagram, fragment, offset);
     // The copies leave the cells they were copied from for the cell under the corner.
     const placed = updateNodes(
         reparentNodes(result.diagram, result.nodeIds, container?.id ?? null),

@@ -14,6 +14,7 @@ export const TEXT_ALIGNS: readonly TextAlign[] = ['left', 'center', 'right'];
 export const DEFAULT_TEXT_ALIGNS: Record<NodeType, TextAlign> = {
     box: 'center',
     text: 'left',
+    image: 'center',
     start: 'center',
     end: 'center',
     choice: 'center',

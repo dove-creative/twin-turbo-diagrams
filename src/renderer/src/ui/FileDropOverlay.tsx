@@ -2,6 +2,7 @@ import { useMessages } from '../i18n/useMessages';
 import { useEffect, useState, type DragEvent as ReactDragEvent } from 'react';
 import { useEditorStore, type EditorState } from '../store/editorStore';
 import { openDroppedFiles } from '../store/fileActions';
+import { countPictures } from '../store/pictureActions';
 
 /** Whether a drag carries files from outside the window. Shapes dragged from the shape panel carry none. */
 function hasFiles(event: DragEvent | ReactDragEvent): boolean {
@@ -15,7 +16,8 @@ function isDialogOpen(state: EditorState): boolean {
 
 /**
  * Opens a file dragged onto the window, as Open in the File menu opens a chosen one. While files are dragged over the
- * window an overlay covers it and takes the drop, so no part of the editor reacts to them.
+ * window an overlay covers it and takes the drop, so no part of the editor reacts to them. Pictures go to the canvas
+ * instead.
  */
 export function FileDropOverlay() {
     const messages = useMessages();
@@ -23,13 +25,14 @@ export function FileDropOverlay() {
 
     useEffect(() => {
         const handleDrag = (event: DragEvent): void => {
-            if (!hasFiles(event))
+            // The canvas has already taken a picture over it, and nothing else in the window does.
+            if (!hasFiles(event) || event.defaultPrevented)
                 return;
 
             // Without this the drop is refused everywhere outside the overlay.
             event.preventDefault();
 
-            if (isDialogOpen(useEditorStore.getState()))
+            if (isDialogOpen(useEditorStore.getState()) || countPictures(event.dataTransfer) > 0)
                 event.dataTransfer!.dropEffect = 'none';
             else
                 setIsShown(true);

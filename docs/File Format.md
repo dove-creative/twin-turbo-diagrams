@@ -29,7 +29,7 @@ The file extension is `.ttd` and the encoding is UTF-8. For example, `class.ttd`
 | --- | --- | --- |
 | `about` | String | An English sentence that tells people and agents who open the file what it is, with the address of the repository that describes the editor and the format. The editor ignores this field when reading, and on every save writes it again as the same sentence as in the example in section 8. A file without this field reads the same. |
 | `format` | String | Always `"twin-turbo-diagrams"`. |
-| `version` | Number | The version of the file format. Currently `9`. |
+| `version` | Number | The version of the file format. Currently `10`. |
 | `summary` | String | The summary of the memo attached to the whole file: a few words on what the file shows. It is written and recorded the same way as the `summary` of a box in section 3. Omitted when empty. |
 | `detail` | String | The detail of the memo attached to the whole file, which explains the file at length. It is written and recorded the same way as `summary`. Omitted when empty. |
 | `pages` | Array of pages | The pages of the document, in the order of the editor's tabs. There is at least one page. |
@@ -67,7 +67,7 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | String | A unique value that identifies the box within its page. |
-| `type` | String | `"box"` for a box, `"text"` for a text, `"start"` for a start mark, `"end"` for an end mark, or `"choice"` for a choice mark. A titled box is a `"box"` whose first row is a title row. For the three marks, see 3-5. |
+| `type` | String | `"box"` for a box, `"text"` for a text, `"image"` for a picture, `"start"` for a start mark, `"end"` for an end mark, or `"choice"` for a choice mark. A titled box is a `"box"` whose first row is a title row. For the three marks, see 3-5, and for a picture, 3-6. |
 | `cell` | `[row, column]` | When the parent box has several cells, the cell that this box is in, given by the row and column where the cell starts. |
 | `text` | String | The text of a box with one cell. Line breaks are `\n`. |
 | `x`, `y`, `width`, `height` | Number | The coordinates of the top left of the box, and its size. |
@@ -86,12 +86,14 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | `lineSpacing` | Positive number | The line spacing of a box with one cell. See 3-4. |
 | `dashed` | `true` | Draws the border of a box with one cell dashed. |
 | `fill` | String | The background color of a box with one cell: a color in the form `"#rrggbb"`, or `"none"` when there is no background. |
+| `image` | String | The file path of a picture, or of the picture in a box with one cell. See 3-6. |
+| `imageFit` | String | How the picture fills the cell of a box with one cell. See 3-6. |
 | `summary` | String | The summary of the memo attached to the box: a few words on what the box is. It may be written in Markdown. The editor shows it formatted, including GitHub tables, task lists and strikethrough, and shows line breaks as written. The file records the source text as it is. |
 | `detail` | String | The detail of the memo attached to the box, which explains the box at length. It is written and recorded the same way as `summary`. |
 | `link` | String | The link attached to the box. It follows the link formats below. |
 | `children` | Array of boxes | The boxes that this box contains. |
 
-Optional fields (`cell`, `text`, `fixedSize`, `columns`, `rows`, `cells`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `summary`, `detail`, `link`, `children`) are omitted when they have no value or have the default value. A box with several cells does not write `text`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed` and `fill` on the box, but records them for each cell. If a box with several cells has `dashed`, all of its cells are read as dashed. A box has one summary, one detail and one link, even when it has several cells. The default background color is white, `"#ffffff"`, for a box and `"none"` for a text.
+Optional fields (`cell`, `text`, `fixedSize`, `columns`, `rows`, `cells`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image`, `imageFit`, `summary`, `detail`, `link`, `children`) are omitted when they have no value or have the default value. A box with several cells does not write `text`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image` and `imageFit` on the box, but records them for each cell. If a box with several cells has `dashed`, all of its cells are read as dashed. A box has one summary, one detail and one link, even when it has several cells. The default background color is white, `"#ffffff"`, for a box and `"none"` for a text.
 
 ### 3-1. Cells
 
@@ -111,6 +113,8 @@ A box is a grid of cells divided by horizontal and vertical lines. A box with on
 | `lineSpacing` | Positive number | The line spacing of the cell. See 3-4. |
 | `dashed` | `true` | Draws the border of the cell dashed. |
 | `fill` | String | The background color of the cell. Its form and default value are the same as for the `fill` of a box. |
+| `image` | String | The file path of the picture in the cell. See 3-6. |
+| `imageFit` | String | How the picture fills the cell. See 3-6. |
 
 A border between cells is drawn dashed only when the cells on both sides are dashed, and solid between a dashed cell and a solid one. The outer border of the box follows the cells that touch each side.
 
@@ -209,6 +213,29 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 - A mark can be inside a box, but it contains no other boxes.
 - Its connection points are the middles of its four sides, which are the corners of the diamond. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and an end whose side is chosen automatically also attaches only to the middle of a side. `fromPosition` and `toPosition` are not used.
 
+### 3-6. Pictures
+
+A picture is not stored inside the `.ttd`. The path in `image` points to a file of its own. The path is relative to the folder of the diagram file and separated with `/`. An agent opens the file at this path when it needs what the picture shows.
+
+```json
+{
+  "id": "login",
+  "type": "image",
+  "image": "class.images/login.png",
+  "x": 40,
+  "y": 200,
+  "width": 320,
+  "height": 180
+}
+```
+
+- An `"image"` is a picture placed on its own. Like a box, it has an `id`, a position and size, `cell`, `summary`, `detail` and `link`, can be inside a box, and takes lines on its four sides. It has no text, cells or background, and contains no other boxes. When the proportions of the picture differ from those of `width` and `height`, the whole picture is drawn inside them, in the middle. Without `width` and `height`, it is read as 160 by 120 pixels.
+- The `image` of a `"box"` is a picture in a cell. It is drawn over the background color, and the text and the boxes inside are drawn over the picture.
+- `imageFit` is used only for a picture in a cell: `"contain"` fits the whole picture inside the cell, and `"cover"` fills the whole cell and cuts the edges that do not fit. The default is `"contain"`, which is omitted.
+- PNG, JPEG, GIF, WebP, AVIF, BMP and SVG files are read, with the extensions `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp` and `.svg`. Absolute paths and network paths are not read. A picture that cannot be read shows its path in its place.
+
+Adding a picture in the editor copies its file into an `.images` folder next to the diagram file. For example, the pictures of `class.ttd` go into `class.images`. A picture that is already in the folder of the diagram file, or in a folder inside it, is not copied, and the diagram points to that file. Deleting a picture from the diagram does not delete its file. An agent can add a picture by putting its file in the folder of the diagram file and writing the relative path in `image`.
+
 ## 4. Lines
 
 | Field | Type | Description |
@@ -303,9 +330,13 @@ The editor watches the file it has open, and when another program changes the fi
 - If the changed file cannot be read, the editor shows the last content it read, and reads the file once it has been fixed so that it can be read again.
 - If the changed file differs only in indentation or field order and otherwise matches what the editor shows, the editor treats it as saved without reading it again or asking. This happens when another editor window with the same file open saves the same edit.
 
+The editor does not notice at once when the file of a picture changes. It reads changed and new pictures again when it reads the `.ttd` again and when the user comes back to the editor window. To add a new picture, put its file in place first and then edit the `.ttd`.
+
 Once a file has been saved, the editor saves it automatically one second after the last edit each time it is changed. It then writes the whole file again in the format of this document, so the indentation and field order that an agent wrote are not kept.
 
 ## 7. Earlier Versions
+
+Files of version 9 and earlier have no pictures. The editor reads such a file as it is. Earlier editors, which read files up to version 9, do not open version 10 files.
 
 Files of version 8 and earlier have no `fromPosition` or `toPosition`. The editor attaches the fixed ends of such a file to the middle of the part of the side. Earlier editors, which read files up to version 8, do not open version 9 files.
 
@@ -325,7 +356,7 @@ Version 2 files have no cells, and record a titled box as a box whose `type` is 
 - If the vertical divider of the body area, `dividerX`, lies inside the box, the body row is split into two cells at that position, and the title row becomes a cell merged across both columns. Each contained box goes into the body cell on the side where its center lies.
 - If `height` is 30 or less, the box is read as a box with one cell.
 
-Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 8 when it is saved.
+Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 10 when it is saved.
 
 ## 8. Example
 
@@ -335,7 +366,7 @@ The file below is a diagram with one page. The body of the Player titled box is 
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 9,
+  "version": 10,
   "summary": "플레이어의 체력과 능력치의 관계를 보여 준다.",
   "pages": [
     {

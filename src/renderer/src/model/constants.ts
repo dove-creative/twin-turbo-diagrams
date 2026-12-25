@@ -17,6 +17,8 @@ export const TEXT_PADDING = 4;
 export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: number }> = {
     box: { width: 120, height: 40 },
     text: { width: 60, height: LINE_HEIGHT + TEXT_PADDING * 2 },
+    // An image takes the size of its picture. This size is for a picture whose size is unknown.
+    image: { width: 160, height: 120 },
     start: { width: 20, height: 20 },
     end: { width: 20, height: 20 },
     choice: { width: 20, height: 20 },
@@ -29,6 +31,7 @@ export const DEFAULT_TITLED_BOX_SIZE = { width: 200, height: 120 };
 export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
     box: 12,
     text: FONT_SIZE,
+    image: FONT_SIZE,
     start: FONT_SIZE,
     end: FONT_SIZE,
     choice: FONT_SIZE,
@@ -38,6 +41,7 @@ export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
 export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
     box: '#ffffff',
     text: 'none',
+    image: 'none',
     start: 'none',
     end: 'none',
     choice: 'none',
