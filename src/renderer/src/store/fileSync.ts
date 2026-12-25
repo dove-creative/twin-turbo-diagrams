@@ -56,6 +56,8 @@ export function startFileSync(): () => void {
         if (isRelevant)
             schedule();
     });
+    // The file given at launch may have opened, and its origin moved, before this subscription.
+    schedule();
     const stopFileChanges = window.desktopApi.onFileChanged(handleFileChanged);
     const stopCloseRequests = window.desktopApi.onCloseRequested(() => void closeWindow());
 

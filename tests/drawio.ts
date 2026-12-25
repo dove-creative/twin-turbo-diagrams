@@ -3071,6 +3071,37 @@ tests.set('A changed file that holds what the editor shows counts as saved, with
     }
 });
 
+tests.set('An alignment made before auto save starts is saved without another edit', async () => {
+    const path = 'C:/work/early.ttd';
+    const far = { ...createEmptyDiagram(), nodes: [createNode('box', { x: 400, y: 300 }, null)] };
+    const content = serializeDiagram(far);
+    const saved: string[] = [];
+    window.desktopApi = {
+        openFile: async () => ({ path, content }),
+        confirmOpened: () => undefined,
+        onFileChanged: () => () => undefined,
+        onCloseRequested: () => () => undefined,
+        saveFile: async (request) => {
+            saved.push(request.content);
+            return { status: 'saved', path };
+        },
+    } as Partial<Window['desktopApi']> as Window['desktopApi'];
+
+    // The file given at launch can open before the page draws, which is when auto save starts.
+    loadDocument(toDocument(createEmptyDiagram()), null);
+    await openDocument('launch');
+    check(isDirty(useEditorStore.getState()), 'aligned before auto save starts');
+    const stop = startFileSync();
+
+    try {
+        await new Promise((resolve) => setTimeout(resolve, 1300));
+        check(saved.length === 1 && saved[0] !== content, 'aligned content saved');
+        check(!isDirty(useEditorStore.getState()), 'nothing left to save');
+    } finally {
+        stop();
+    }
+});
+
 /** Text of a memo as its live preview shows it: hidden marks left out, and widgets as ☐, ☑, • and —. */
 function describePreview(state: EditorState, decorations: DecorationSet): { text: string; lines: string[] } {
     const replaced: { from: number; to: number; text: string }[] = [];
