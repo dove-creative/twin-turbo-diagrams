@@ -2,7 +2,8 @@ import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
 import { FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
-import { getMarkEllipses, isMark } from '../model/marks';
+import { getMarkShapes, isMark } from '../model/marks';
+import { hasMemo } from '../model/pages';
 import { DEFAULT_TEXT_COLOR, getTextRuns } from '../model/richText';
 import { getLineHeight } from '../model/textMeasure';
 import type { CellRef, DiagramNode, GridCell, Rect } from '../model/types';
@@ -170,8 +171,8 @@ function NodeBorder({ node }: { node: DiagramNode }) {
 function MarkShapes({ node }: { node: DiagramNode }) {
     return (
         <svg className="node-border" width={node.width} height={node.height} aria-hidden="true">
-            {getMarkEllipses(node).map(({ isFilled, ...ellipse }, index) => (
-                <ellipse key={index} className={isFilled ? 'mark-dot' : 'mark-ring'} {...ellipse} />
+            {getMarkShapes(node).map(({ tag: Shape, attributes, isFilled }, index) => (
+                <Shape key={index} className={isFilled ? 'mark-solid' : 'mark-outline'} {...attributes} />
             ))}
         </svg>
     );
@@ -187,7 +188,7 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
         background: isGrid ? 'transparent' : toCssColor(node.cells[0].fill),
     };
     const isEditing = (cell: GridCell): boolean => editingCell !== null && isSameCell(cell, editingCell);
-    const hasMemo = node.summary !== '' || node.detail !== '';
+    const showsMemoIcon = hasMemo(node);
 
     return (
         <div
@@ -215,9 +216,9 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
             )}
             {isMark(node) && <MarkShapes node={node} />}
             {node.type === 'box' && <NodeBorder node={node} />}
-            {(hasMemo || node.link !== '') && (
+            {(showsMemoIcon || node.link !== '') && (
                 <span className="node-badges">
-                    {hasMemo && <MemoIcon size={10} />}
+                    {showsMemoIcon && <MemoIcon size={10} />}
                     {node.link !== '' && <LinkIcon size={10} />}
                 </span>
             )}

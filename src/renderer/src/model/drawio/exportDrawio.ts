@@ -4,6 +4,7 @@ import { getCellRect, getChildCellIndex, getColumnCount, hasGrid } from '../grid
 import { writeHtmlRuns } from '../htmlText';
 import { layOutLabels } from '../lineLabels';
 import { isMark } from '../marks';
+import { hasMemo } from '../pages';
 import {
     DEFAULT_LINE_SPACING,
     DEFAULT_TEXT_ALIGNS,
@@ -181,9 +182,17 @@ function writePage(sheet: Element, diagram: Diagram, append: Append): void {
             + anchorStyle('entry', end, last, line.end.side !== undefined);
         const labels = layOutLabels(line, points);
         const middleLabel = labels.find(({ place }) => place === 'middle');
-        const edge = append(root, 'mxCell', {
-            id: line.id, parent: layer, edge: 1, source: start?.id, target: end?.id,
-            value: middleLabel && line.labels!.middle!.text,
+        const label = middleLabel && line.labels!.middle!.text;
+        // An object around the edge carries the memo, as one does for each box.
+        const data = hasMemo(line)
+            ? append(root, 'UserObject', {
+                id: line.id, label: label ?? '',
+                ttdSummary: line.summary || undefined, ttdDetail: line.detail || undefined,
+            })
+            : null;
+        const edge = append(data ?? root, 'mxCell', {
+            ...(data === null ? { id: line.id, value: label } : {}),
+            parent: layer, edge: 1, source: start?.id, target: end?.id,
             style: style + (middleLabel ? edgeLabelStyle(line, middleLabel) : ''),
         });
         const geometry = append(edge, 'mxGeometry', { relative: 1, as: 'geometry' });
@@ -270,6 +279,9 @@ function textStyle(cell: GridCell): string {
 
 function nodeStyle(node: DiagramNode, hasChildren: boolean): string {
     // The symbols of draw.io's own state diagrams.
+    if (node.type === 'choice')
+        return 'rhombus;fillColor=#ffffff;strokeColor=#111111;';
+
     if (isMark(node))
         return `ellipse;shape=${node.type}State;fillColor=#111111;strokeColor=#111111;`;
 

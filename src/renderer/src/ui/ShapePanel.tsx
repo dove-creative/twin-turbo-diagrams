@@ -29,13 +29,15 @@ function getShapeTexts(item: PaletteItem, messages: Messages): { label: string; 
             return { label: nodeTypes.start, description: shapePanel.start };
         case 'end':
             return { label: nodeTypes.end, description: shapePanel.end };
+        case 'choice':
+            return { label: nodeTypes.choice, description: shapePanel.choice };
     }
 }
 
-/** Groups of the panel from the top: the shapes, the marks that start and end a flow, and the text. */
+/** Groups of the panel from the top: the shapes, the marks of a flow, and the text. */
 const ITEM_GROUPS: readonly (readonly PaletteItem[])[] = [
     ['box', 'titled-box', 'line'],
-    ['start', 'end'],
+    ['start', 'end', 'choice'],
     ['text'],
 ];
 
@@ -114,6 +116,7 @@ function ShapePreview({ item }: { item: PaletteItem }) {
                     <circle cx="28" cy="18" r="5" fill="#111" />
                 </>
             )}
+            {item === 'choice' && <path d="M28 9.5l8.5 8.5l-8.5 8.5l-8.5 -8.5z" fill="#fff" stroke="#111" />}
             {item === 'text' && (
                 <text x="28" y="23" textAnchor="middle" fontSize="13" fill="#111">
                     {messages.shapePanel.textSample}

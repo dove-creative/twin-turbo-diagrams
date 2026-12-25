@@ -1776,12 +1776,12 @@ kbd {
   stroke-width: 1;
 }
 
-/* A start mark is a dot, and an end mark a ring around one. */
-.mark-dot {
+/* A start mark is a dot, an end mark a ring around one, and a choice mark a diamond. */
+.mark-solid {
   fill: var(--ink);
 }
 
-.mark-ring {
+.mark-outline {
   fill: #ffffff;
   stroke: var(--ink);
   stroke-width: 1;
@@ -1878,9 +1878,24 @@ kbd {
   white-space: pre;
 }
 
+/* A line with a memo answers to the mouse, which shows the memo's summary. Its events go on to the canvas. */
+.has-memo .line-hover-area {
+  pointer-events: stroke;
+}
+
+.has-memo .line-label,
+.line-memo-icon rect {
+  pointer-events: all;
+}
+
+.line-memo-icon {
+  color: #9ca3af;
+}
+
 /* A mark is too small to hold its badges. */
 .node-start .node-badges,
-.node-end .node-badges {
+.node-end .node-badges,
+.node-choice .node-badges {
   top: -6px;
   right: auto;
   left: calc(100% + 1px);

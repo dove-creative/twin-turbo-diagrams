@@ -40,7 +40,8 @@ import {
 import { findCellIndex, getCellIndexAt, hasGrid } from '../model/grid';
 import { moveGridLine, resizeBox, type GridAxis } from '../model/gridEditing';
 import { findAttachCell, type CellAnchor } from '../model/lineCells';
-import { layOutLabels, withLineLabel } from '../model/lineLabels';
+import { layOutLabels, layOutMemoIcon, withLineLabel } from '../model/lineLabels';
+import { hasMemo } from '../model/pages';
 import { isMark } from '../model/marks';
 import { moveSegment, routeLine } from '../model/routing';
 import type {
@@ -505,8 +506,12 @@ export function Canvas() {
 
         for (let index = state.diagram.lines.length - 1; index >= 0; index--) {
             const line = state.diagram.lines[index];
+            const route = routeLine(line, currentNodeMap);
 
-            if (distanceToPolyline(world, routeLine(line, currentNodeMap)) <= threshold)
+            if (distanceToPolyline(world, route) <= threshold)
+                return line.id;
+
+            if (hasMemo(line) && containsPoint(layOutMemoIcon(line, route), world))
                 return line.id;
         }
 

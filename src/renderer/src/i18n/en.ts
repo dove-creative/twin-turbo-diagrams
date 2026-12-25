@@ -29,6 +29,7 @@ export const en: Messages = {
         text: 'Text',
         start: 'Start mark',
         end: 'End mark',
+        choice: 'Choice mark',
     },
 
     newShapes: {
@@ -118,6 +119,7 @@ export const en: Messages = {
     drawioChanges: {
         hiddenLayers: 'Hidden layers or shapes and their content are left out.',
         lineShapes: 'Shapes attached to lines are left out.',
+        lineLinks: 'Links on lines are left out.',
         lineLabelStyles: 'Styles of line labels are set to the default.',
         embeddedObjects: 'Images and HTML objects in text are left out.',
         mixedFontSizes: 'Parts of a text in other sizes take the size of most of the text in the shape.',
@@ -235,6 +237,7 @@ export const en: Messages = {
         lineDescription: 'A horizontal line. Drag its ends to change its length and direction.',
         start: 'A filled circle where a flow starts',
         end: 'A circle in a ring where a flow ends',
+        choice: 'A diamond where a flow branches on a condition',
         shapeTitle: (description, key) => `${description}\nDrag it onto the canvas or click it to add it. `
             + `On the canvas, ${key} adds it at the mouse.`,
         textSample: 'Aa',
@@ -362,11 +365,21 @@ export const en: Messages = {
 
     memo: {
         summary: 'Summary',
-        summaryPlaceholder: 'What this box is, in a few words.',
         detail: 'Detail',
-        detailPlaceholder: 'Explains this box at length. Markdown works here.',
-        fileSummaryPlaceholder: 'What this file shows, in a few words.',
-        fileDetailPlaceholder: 'Explains this file at length. Markdown works here.',
+        placeholders: {
+            node: {
+                summary: 'What this box is, in a few words.',
+                detail: 'Explains this box at length. Markdown works here.',
+            },
+            line: {
+                summary: 'What this line stands for, in a few words.',
+                detail: 'Explains this line at length. Markdown works here.',
+            },
+            file: {
+                summary: 'What this file shows, in a few words.',
+                detail: 'Explains this file at length. Markdown works here.',
+            },
+        },
         detailHeight: 'Detail height',
         task: 'Task',
         doneTask: 'Done task',
@@ -374,7 +387,7 @@ export const en: Messages = {
     },
 
     bottomPanel: {
-        noSelection: 'Select a single box to read and edit its memo here in a larger view.',
+        noSelection: 'Select a single box or line to read and edit its memo here in a larger view.',
         height: 'Bottom panel height',
         memo: 'Memo',
         file: 'File',
@@ -406,7 +419,7 @@ export const en: Messages = {
         title: 'Properties',
         close: 'Close Properties panel (])',
         file: 'File',
-        noSelection: 'Select a box to edit its memo and link.',
+        noSelection: 'Select a box to edit its memo and link, or a line to edit its memo.',
         noSelectionHint: 'Memos and links are saved in the file, where agents read them to understand the diagram.',
         nodeIdTitle: 'The id that names this box in the saved file',
         topLevel: 'At the top level.',
@@ -531,7 +544,7 @@ export const en: Messages = {
                 title: 'Shapes and tools',
                 rows: [
                     ['Add a box, titled box or line', ['1', '2', '3']],
-                    ['Add a start mark or end mark', ['4', '5']],
+                    ['Add a start, end or choice mark', ['4', '5', '6']],
                     ['Add a box', ['B']],
                     ['Type a text at the mouse', ['T']],
                     ['Select tool', ['V']],
@@ -594,8 +607,9 @@ export const en: Messages = {
             'Open the Shapes panel on the left with the Shapes panel button in the top bar, and drag a shape onto the '
                 + 'canvas or click it to add it. On the canvas, `1` `2` `3` add a box, a titled box or a line at the '
                 + 'mouse, and `T` makes a text there to type in right away. `B` also adds a box.',
-            '`4` and `5` add the start mark and the end mark, which show where a flow starts and ends. They move, take '
-                + 'arrows and hold memos as boxes do, and keep their size.',
+            '`4` `5` `6` add the start, end and choice marks, which show where a flow starts, ends and branches. They '
+                + 'move, take arrows and hold memos as boxes do, and keep their size. Write the conditions of a choice '
+                + 'as labels of its arrows.',
             'A box dropped inside another box goes into it. Several boxes dropped together keep their arrangement, and '
                 + 'a cell that is too small grows to hold them all.',
             'When you drag boxes from inside and outside a box together, those outside go in only when the box held '
@@ -669,8 +683,8 @@ export const en: Messages = {
                 + 'part. Text that overflows its cell is shown with tighter line spacing, and text too large for even '
                 + 'one line is shown beyond the cell. Dashed borders are under Cell style.',
             '`Ctrl`-click a box to open its link.',
-            'A memo has a summary, a few words on what the box is, and a detail that explains it at length. The '
-                + 'summary shows when the mouse is over the box.',
+            'A memo has a summary, a few words on what the box or line is, and a detail that explains it at length. '
+                + 'Boxes and lines with a memo carry a memo icon, and the summary shows when the mouse is over them.',
             'With nothing selected, the Properties panel shows the summary and detail of the whole file. A file has '
                 + 'one such memo, which all of its pages share.',
             'A memo shows its Markdown formatting as you write, and marks such as ## or ** show only where the cursor '
@@ -680,11 +694,11 @@ export const en: Messages = {
                 + 'change its width. Double-click to return to the default size.',
             'The Bottom panel button in the top bar opens a panel at the bottom of the canvas. The file explorer on '
                 + 'the left shows the folder of the open file, and double-clicking a diagram file opens it in the '
-                + 'editor. On the right, you read and edit the memo of the selected box, or of the file with nothing '
-                + 'selected, in a larger view, with the summary on the left and the detail on the right. Clicking '
-                + 'another text file in the explorer shows its content read-only in place of the memo, and the ‘Show '
-                + 'Memo’ and ‘Show File’ buttons switch between the two. Drag the line between the explorer and the '
-                + 'memo to change the width of the explorer.',
+                + 'editor. On the right, you read and edit the memo of the selected box or line, or of the file with '
+                + 'nothing selected, in a larger view, with the summary on the left and the detail on the right. '
+                + 'Clicking another text file in the explorer shows its content read-only in place of the memo, and '
+                + 'the ‘Show Memo’ and ‘Show File’ buttons switch between the two. Drag the line between the explorer '
+                + 'and the memo to change the width of the explorer.',
             '`[` `]` `\'` show or hide the Shapes panel, the Properties panel and the Bottom panel.',
             'Hold `Shift` while drawing a line to keep it horizontal or vertical.',
             'Zoom with the wheel, and pan by dragging with `Space` or the wheel button held.',

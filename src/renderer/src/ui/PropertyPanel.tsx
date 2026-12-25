@@ -164,7 +164,7 @@ function FileProperties() {
                     {getDocumentName(filePath ?? suggestedPath)}
                 </span>
             </div>
-            {!isBottomPanelOpen && <MemoFields nodeId={null} />}
+            {!isBottomPanelOpen && <MemoFields owner={null} />}
             <div className="empty-state file-properties-hint">
                 <p>{messages.propertyPanel.noSelection}</p>
                 <p>{messages.propertyPanel.noSelectionHint}</p>
@@ -202,7 +202,7 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
                     : messages.propertyPanel.inside(describeNode(parent))}
             </p>
 
-            {!isBottomPanelOpen && <MemoFields nodeId={node.id} />}
+            {!isBottomPanelOpen && <MemoFields owner={{ kind: 'node', id: node.id }} />}
 
             <LinkSection node={node} nodes={nodes} editLive={editLive} />
 
@@ -592,6 +592,8 @@ function LineLabelSection({ line }: { line: DiagramLine }) {
 function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: DiagramNode[] }) {
     const messages = useMessages();
     const lineIds = lines.map((line) => line.id);
+    // The bottom panel over the canvas shows the memo instead.
+    const isBottomPanelOpen = useEditorStore((state) => state.isBottomPanelOpen);
     const describeEnd = (nodeId: string | null): string => {
         const node = nodeId === null ? undefined : nodes.find((candidate) => candidate.id === nodeId);
         return node === undefined ? messages.common.notConnected : describeNode(node);
@@ -613,6 +615,7 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
                 </p>
             )}
             {lines.length === 1 && <LineLabelSection line={lines[0]} />}
+            {lines.length === 1 && !isBottomPanelOpen && <MemoFields owner={{ kind: 'line', id: lines[0].id }} />}
             <LineStyleSections lines={lines} />
             <section className="panel-section">
                 <h3 className="panel-section-title">{messages.propertyPanel.route}</h3>

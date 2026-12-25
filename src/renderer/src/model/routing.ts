@@ -174,7 +174,7 @@ function getFreeTerminal(point: Point): Terminal {
 
 /**
  * Range of the cell's part of the outline that an automatic end segment running across `axis` may attach to. The
- * outline of a mark is round, so only the middle of its sides takes lines.
+ * outline of a mark is no rectangle, so only the middle of its sides takes lines.
  */
 function getAttachRange({ node, cell }: Terminal, axis: Axis): [number, number] {
     if (node !== undefined && isMark(node)) {

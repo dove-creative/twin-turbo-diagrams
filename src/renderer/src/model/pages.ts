@@ -10,6 +10,10 @@ export function pickMemo({ summary, detail }: Memo): Memo {
     return { summary, detail };
 }
 
+export function hasMemo(memo: Memo): boolean {
+    return memo.summary.trim() !== '' || memo.detail.trim() !== '';
+}
+
 export function hasSameMemo(a: Memo, b: Memo): boolean {
     return a.summary === b.summary && a.detail === b.detail;
 }

@@ -82,6 +82,8 @@ export function createLine(start: DiagramLine['start'], end: DiagramLine['end'],
         markerSize: DEFAULT_MARKER_SIZE,
         dashed: false,
         color: DEFAULT_LINE_COLOR,
+        summary: '',
+        detail: '',
     };
 }
 

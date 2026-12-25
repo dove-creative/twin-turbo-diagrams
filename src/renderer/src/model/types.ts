@@ -1,7 +1,7 @@
 // In-memory diagram model. All coordinates are absolute canvas coordinates.
 
-/** `start` and `end` are marks: circles where a flow, such as a state diagram, starts and ends. */
-export type NodeType = 'box' | 'text' | 'start' | 'end';
+/** `start`, `end` and `choice` are marks: symbols where a flow, such as a state diagram, starts, ends and branches. */
+export type NodeType = 'box' | 'text' | 'start' | 'end' | 'choice';
 
 /** A cell of a node's grid, named by the row and column of its top left. */
 export interface CellRef {
@@ -84,8 +84,11 @@ export interface DiagramNode {
     link: string;
 }
 
-/** Memo of a node or of a whole document, in Markdown. */
+/** Memo of a node, a line or a whole document, in Markdown. */
 export type Memo = Pick<DiagramNode, 'summary' | 'detail'>;
+
+/** What a memo belongs to: a node or a line of the active page, or the whole document for `null`. */
+export type MemoOwner = { kind: 'node' | 'line'; id: string } | null;
 
 export type LineMarker =
     | 'none'
@@ -133,7 +136,7 @@ export interface LineLabel {
     offset?: Point;
 }
 
-export interface DiagramLine {
+export interface DiagramLine extends Memo {
     id: string;
     start: LineEnd;
     end: LineEnd;

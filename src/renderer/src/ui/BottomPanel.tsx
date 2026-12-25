@@ -1,6 +1,8 @@
 import { useMessages } from '../i18n/useMessages';
 import { useEffect, useState, type CSSProperties } from 'react';
-import { describeNode } from '../model/selectionReference';
+import { buildNodeMap } from '../model/diagram';
+import { describeLine, describeNode } from '../model/selectionReference';
+import type { MemoOwner } from '../model/types';
 import {
     BOTTOM_PANEL_HEIGHT_SHARE,
     getBottomPanelRect,
@@ -18,11 +20,11 @@ import { ResizeHandle } from './ResizeHandle';
 import { getFileName, TextFileView } from './TextFileView';
 
 // Panel across the bottom of the canvas. The file explorer at its left lists the folder of the open file, and the memo
-// of the selected box, or of the whole file while nothing is selected, takes the rest, its summary and its detail side
-// by side in wide boxes. A text file picked in the explorer shows there in place of the memo until the user chooses
-// other shapes on the canvas, and a button switches between the memo and the file. Its top edge sets its height, and
-// the line between the explorer and the memo the explorer's width. While it is open, the property panel leaves the memo
-// out.
+// of the selected box or line, or of the whole file while nothing is selected, takes the rest, its summary and its
+// detail side by side in wide boxes. A text file picked in the explorer shows there in place of the memo until the user
+// chooses other shapes on the canvas, and a button switches between the memo and the file. Its top edge sets its
+// height, and the line between the explorer and the memo the explorer's width. While it is open, the property panel
+// leaves the memo out.
 
 /**
  * Style that moves a control at the bottom of the canvas up to stay above the bottom panel, or `undefined` while the
@@ -49,10 +51,18 @@ export function BottomPanel() {
     const shownFilePath = isFileShown ? pickedFilePath : null;
     const selectedIds = `${selection.nodeIds.join()}|${selection.lineIds.join()}`;
     const rect = getBottomPanelRect({ isBottomPanelOpen: true, canvasSize, bottomPanelHeight })!;
-    const node = selection.nodeIds.length === 1 && selection.lineIds.length === 0
-        ? diagram.nodes.find((candidate) => candidate.id === selection.nodeIds[0])
-        : undefined;
-    const isNothingSelected = selection.nodeIds.length === 0 && selection.lineIds.length === 0;
+    const selectedCount = selection.nodeIds.length + selection.lineIds.length;
+    const node = selectedCount === 1 ? diagram.nodes.find(({ id }) => id === selection.nodeIds[0]) : undefined;
+    const line = selectedCount === 1 ? diagram.lines.find(({ id }) => id === selection.lineIds[0]) : undefined;
+    // Memo to show with the name of its owner, or `undefined` while several shapes are selected.
+    let memo: { owner: MemoOwner; name: string } | undefined;
+
+    if (node !== undefined)
+        memo = { owner: { kind: 'node', id: node.id }, name: describeNode(node) };
+    else if (line !== undefined)
+        memo = { owner: { kind: 'line', id: line.id }, name: describeLine(line, buildNodeMap(diagram)) };
+    else if (selectedCount === 0)
+        memo = { owner: null, name: documentName };
 
     const getHeight = (): number => {
         return getBottomPanelRect({ ...useEditorStore.getState(), isBottomPanelOpen: true })!.height;
@@ -71,11 +81,11 @@ export function BottomPanel() {
 
     if (shownFilePath !== null) {
         content = <TextFileView key={shownFilePath} path={shownFilePath} label={getFileName(shownFilePath)} />;
-    } else if (node !== undefined || isNothingSelected) {
+    } else if (memo !== undefined) {
         // The summary stands at the left of the detail, each named by its placeholder rather than a label.
         content = (
             <div className="memo-parts">
-                <MemoFields nodeId={node?.id ?? null} fillsPanel />
+                <MemoFields owner={memo.owner} fillsPanel />
             </div>
         );
     } else {
@@ -109,11 +119,7 @@ export function BottomPanel() {
                     {shownFilePath === null ? (
                         <>
                             <h2>{messages.bottomPanel.memo}</h2>
-                            {(node !== undefined || isNothingSelected) && (
-                                <span className="memo-section-target">
-                                    {node === undefined ? documentName : describeNode(node)}
-                                </span>
-                            )}
+                            {memo !== undefined && <span className="memo-section-target">{memo.name}</span>}
                         </>
                     ) : (
                         <>

@@ -6,7 +6,7 @@ import { Annotation, Compartment, EditorState, Prec, Transaction, type Extension
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
 import { joinClassNames } from '../dom';
-import type { Memo } from '../model/types';
+import type { Memo, MemoOwner } from '../model/types';
 import {
     beginGesture,
     commitMemo,
@@ -21,20 +21,18 @@ import { MEMO_HEIGHT } from '../store/preferences';
 import { livePreview } from './livePreview';
 import { ResizeHandle } from './ResizeHandle';
 
-// Memo of a box or of the whole file. Each part, the summary or the detail, is edited in a live preview of its Markdown
-// as in Obsidian.
+// Memo of a box, of a line or of the whole file. Each part, the summary or the detail, is edited in a live preview of
+// its Markdown as in Obsidian.
 // Typing with the focus in the memo is one step to undo when the focus leaves it, as in the other fields. A change
 // made without the focus, such as a click on a checkbox, is a step of its own.
 
-/** Part of a memo: a short summary, and the detail that explains the box or file at length. */
+/** Part of a memo: a short summary, and the detail that explains its owner at length. */
 export type MemoPart = keyof Memo;
 
 /** Name and placeholder of a part of a memo in the editor's language. */
-function getPartTexts(part: MemoPart, isFile: boolean, messages: Messages): { label: string; placeholder: string } {
+function getPartTexts(part: MemoPart, owner: MemoOwner, messages: Messages): { label: string; placeholder: string } {
     const { memo } = messages;
-    return part === 'summary'
-        ? { label: memo.summary, placeholder: isFile ? memo.fileSummaryPlaceholder : memo.summaryPlaceholder }
-        : { label: memo.detail, placeholder: isFile ? memo.fileDetailPlaceholder : memo.detailPlaceholder };
+    return { label: memo[part], placeholder: memo.placeholders[owner?.kind ?? 'file'][part] };
 }
 
 /** Marks a transaction that brings in a memo changed outside the editor, such as by undo or by another program. */
@@ -66,8 +64,7 @@ const leaveOnEscape = keymap.of([{
 }]);
 
 interface MemoProps {
-    /** Node that the memo belongs to, or `null` for the memo of the whole file. */
-    nodeId: string | null;
+    owner: MemoOwner;
     /**
      * Fills its share of the bottom panel without a label, in place of a section of the property panel. The user
      * sizes the detail box of the property panel.
@@ -76,16 +73,16 @@ interface MemoProps {
 }
 
 /**
- * Both parts of a memo, the summary ahead of the detail. Each node, and each file that opens, has fields of its own, so
- * that undo inside the editor never crosses to another memo.
+ * Both parts of a memo, the summary ahead of the detail. Each node and line, and each file that opens, has fields of
+ * its own, so that undo inside the editor never crosses to another memo.
  */
-export function MemoFields({ nodeId, fillsPanel }: MemoProps) {
+export function MemoFields({ owner, fillsPanel }: MemoProps) {
     const loadCount = useEditorStore((state) => state.loadCount);
-    const owner = nodeId === null ? `file-${loadCount}` : `node-${nodeId}`;
+    const ownerKey = owner === null ? `file-${loadCount}` : `${owner.kind}-${owner.id}`;
     return (
         <>
-            <MemoField key={`${owner}-summary`} nodeId={nodeId} part="summary" fillsPanel={fillsPanel} />
-            <MemoField key={`${owner}-detail`} nodeId={nodeId} part="detail" fillsPanel={fillsPanel} />
+            <MemoField key={`${ownerKey}-summary`} owner={owner} part="summary" fillsPanel={fillsPanel} />
+            <MemoField key={`${ownerKey}-detail`} owner={owner} part="detail" fillsPanel={fillsPanel} />
         </>
     );
 }
@@ -95,13 +92,13 @@ interface MemoFieldProps extends MemoProps {
 }
 
 /** A field stays with the memo that it was made for. */
-export function MemoField({ nodeId, part, fillsPanel = false }: MemoFieldProps) {
+export function MemoField({ owner, part, fillsPanel = false }: MemoFieldProps) {
     const messages = useMessages();
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const memoHeight = useEditorStore((state) => state.memoHeight);
     const isEditingRef = useRef(false);
-    const { label, placeholder: placeholderText } = getPartTexts(part, nodeId === null, messages);
+    const { label, placeholder: placeholderText } = getPartTexts(part, owner, messages);
     const labelId = `memo-${part}-label`;
     // The placeholder and the name of the editor follow the language, which may change while it is open.
     const textCompartment = useRef(new Compartment()).current;
@@ -123,7 +120,7 @@ export function MemoField({ nodeId, part, fillsPanel = false }: MemoFieldProps) 
         const view = new EditorView({
             parent: hostRef.current!,
             state: EditorState.create({
-                doc: getMemo(useEditorStore.getState(), nodeId)?.[part] ?? '',
+                doc: getMemo(useEditorStore.getState(), owner)?.[part] ?? '',
                 extensions: [
                     history(),
                     leaveOnEscape,
@@ -150,9 +147,9 @@ export function MemoField({ nodeId, part, fillsPanel = false }: MemoFieldProps) 
                         const patch = { [part]: update.state.doc.toString() };
 
                         if (isEditingRef.current)
-                            updateMemo(nodeId, patch);
+                            updateMemo(owner, patch);
                         else
-                            commitMemo(nodeId, patch);
+                            commitMemo(owner, patch);
                     }),
                 ],
             }),
@@ -161,7 +158,7 @@ export function MemoField({ nodeId, part, fillsPanel = false }: MemoFieldProps) 
         // Show a memo that changed outside the editor, such as by undo. The store tells of every change, even one that
         // React renders together with the change it takes back. Undo inside the editor does not go back past it.
         const stopFollowing = useEditorStore.subscribe((state) => {
-            const memo = getMemo(state, nodeId)?.[part];
+            const memo = getMemo(state, owner)?.[part];
             const text = view.state.doc.toString();
 
             if (memo === undefined || memo === text)

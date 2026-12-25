@@ -71,6 +71,7 @@ import {
     createPage,
     EMPTY_MEMO,
     getNewPageName,
+    hasMemo,
     hasSameMemo,
     isEmptyDiagram,
     pickMemo,
@@ -91,6 +92,7 @@ import type {
     DiagramPage,
     GridCell,
     Memo,
+    MemoOwner,
     NodeType,
     Point,
     Rect,
@@ -150,7 +152,9 @@ export type PaletteItem = NodeType | 'titled-box' | 'line';
 export type NodeItem = Exclude<PaletteItem, 'line'>;
 
 /** Shape panel items in order: the shapes, the marks and the text. */
-export const PALETTE_ITEMS: readonly PaletteItem[] = ['box', 'titled-box', 'line', 'start', 'end', 'text'];
+export const PALETTE_ITEMS: readonly PaletteItem[] = [
+    'box', 'titled-box', 'line', 'start', 'end', 'choice', 'text',
+];
 
 /** Keys that add shape panel items under the pointer. `T` starts a text with its editor open. */
 export const PALETTE_KEYS: Record<PaletteItem, string> = {
@@ -159,6 +163,7 @@ export const PALETTE_KEYS: Record<PaletteItem, string> = {
     line: '3',
     start: '4',
     end: '5',
+    choice: '6',
     text: 'T',
 };
 
@@ -628,30 +633,37 @@ export function redo(): void {
 
 // Memos
 
-/** Memo of a node on the active page, or of the document for `null`. A node that is not on the page has none. */
-export function getMemo(
-    state: Pick<EditorState, 'diagram' | 'documentMemo'>,
-    nodeId: string | null,
-): Memo | undefined {
-    return nodeId === null ? state.documentMemo : state.diagram.nodes.find((node) => node.id === nodeId);
+/** Memo of a shape on the active page or of the document. A shape that is not on the page has none. */
+export function getMemo(state: Pick<EditorState, 'diagram' | 'documentMemo'>, owner: MemoOwner): Memo | undefined {
+    if (owner === null)
+        return state.documentMemo;
+
+    const shapes: readonly (DiagramNode | DiagramLine)[] = owner.kind === 'node'
+        ? state.diagram.nodes
+        : state.diagram.lines;
+    return shapes.find((shape) => shape.id === owner.id);
 }
 
-/** Changes the memo of a node, or of the document for `null`, as a part of an ongoing field edit. */
-export function updateMemo(nodeId: string | null, patch: Partial<Memo>): void {
+function withMemo(diagram: Diagram, { kind, id }: NonNullable<MemoOwner>, patch: Partial<Memo>): Diagram {
+    return kind === 'node' ? updateNode(diagram, id, patch) : updateLine(diagram, id, patch);
+}
+
+/** Changes a memo as a part of an ongoing field edit. */
+export function updateMemo(owner: MemoOwner, patch: Partial<Memo>): void {
     const { diagram, documentMemo } = getState();
 
-    if (nodeId === null)
+    if (owner === null)
         setState({ documentMemo: { ...documentMemo, ...patch } });
     else
-        updateGesture(updateNode(diagram, nodeId, patch));
+        updateGesture(withMemo(diagram, owner, patch));
 }
 
-/** Changes the memo of a node, or of the document for `null`, as one history step. */
-export function commitMemo(nodeId: string | null, patch: Partial<Memo>): void {
+/** Changes a memo as one history step. */
+export function commitMemo(owner: MemoOwner, patch: Partial<Memo>): void {
     const state = getState();
 
-    if (nodeId !== null) {
-        commitDiagram(updateNode(state.diagram, nodeId, patch));
+    if (owner !== null) {
+        commitDiagram(withMemo(state.diagram, owner, patch));
         return;
     }
 
@@ -1431,10 +1443,6 @@ export function getSelectedBoxPair(diagram: Diagram, selection: Selection): [Dia
     return merge === null ? null : [merge.first, merge.second];
 }
 
-export function hasMemo(node: DiagramNode): boolean {
-    return node.summary.trim() !== '' || node.detail.trim() !== '';
-}
-
 /**
  * Merges the two selected boxes into one. The merged box keeps the memo of the box with a memo, or of the box selected
  * first when both have one. When both have memos and were selected together, the user picks the memo first.
@@ -1447,17 +1455,17 @@ export function mergeSelectedBoxes(): void {
         return;
 
     const [first, second] = selection.nodeIds;
-    const withMemo = pair.filter(hasMemo);
+    const boxesWithMemo = pair.filter(hasMemo);
 
-    if (withMemo.length === 1) {
-        mergeBoxesKeeping(withMemo[0].id);
+    if (boxesWithMemo.length === 1) {
+        mergeBoxesKeeping(boxesWithMemo[0].id);
         return;
     }
 
     const firstStep = selectionSteps.get(first) ?? 0;
     const secondStep = selectionSteps.get(second) ?? 0;
 
-    if (withMemo.length === 2 && firstStep === secondStep) {
+    if (boxesWithMemo.length === 2 && firstStep === secondStep) {
         // The choice lists the boxes in reading order, top to bottom or left to right.
         setState({ boxMergeChoice: { firstId: pair[0].id, secondId: pair[1].id } });
         return;

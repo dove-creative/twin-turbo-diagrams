@@ -28,6 +28,7 @@ import type {
     LineEnd,
     LineMarker,
     LineSide,
+    Memo,
     Point,
     TextAlign,
     VerticalAlign,
@@ -49,7 +50,7 @@ import { restoreTtc } from './restoreTtc';
 import { A4, DRAWIO_MARKER_SIZE, fromDrawioMarkerSize, numberAttribute } from './xml';
 
 /** Shapes of draw.io's state diagrams that become marks. */
-const MARK_TYPES: Partial<Record<string, MarkType>> = { startState: 'start', endState: 'end' };
+const MARK_TYPES: Partial<Record<string, MarkType>> = { startState: 'start', endState: 'end', rhombus: 'choice' };
 
 export interface DrawioImport {
     diagram: Diagram;
@@ -187,6 +188,7 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
             id: item.id, start, end, startMarker, endMarker, dashed: style.dashed === '1',
             markerSize: fromDrawioMarkerSize(Number.isFinite(size) && size > 0 ? size : DRAWIO_MARKER_SIZE),
             color: readStrokeColor(style.strokeColor),
+            ...readMemo(item.data),
         };
         const points = Array.from(item.geometry?.querySelectorAll('Array[as="points"] > mxPoint') ?? []);
         const route = routeLine(line, nodes).slice(1, -1);
@@ -206,6 +208,9 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
 
         if (style.strokeWidth !== undefined && Number(style.strokeWidth) !== 1)
             report('lineWidths');
+
+        if (item.data.getAttribute('link'))
+            report('lineLinks');
 
         const labels = readEdgeLabels(item, labelCells, line, routeLine(line, nodes), report);
 
@@ -609,11 +614,14 @@ function readNotes(data: Element, report: Report): Pick<DiagramNode, 'summary' |
         report('unsupportedLinks');
     }
 
+    return { ...readMemo(data), link };
+}
+
+function readMemo(data: Element): Memo {
     return {
         // A tooltip written in draw.io is a short note, as a summary is.
         summary: data.getAttribute('ttdSummary') ?? data.getAttribute('tooltip') ?? '',
         detail: data.getAttribute('ttdDetail') ?? '',
-        link,
     };
 }
 

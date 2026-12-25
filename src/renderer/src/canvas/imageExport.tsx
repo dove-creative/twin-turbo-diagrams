@@ -4,7 +4,7 @@ import { getMessages } from '../i18n/messages';
 import { FONT_FAMILY, FONT_SIZE, LABEL_FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { buildNodeMap, getRenderOrder } from '../model/diagram';
 import { hasGrid } from '../model/grid';
-import { getMarkEllipses, isMark } from '../model/marks';
+import { getMarkShapes, isMark } from '../model/marks';
 import { getTextRuns } from '../model/richText';
 import { layOutLabels, type LabelLayout } from '../model/lineLabels';
 import { routeLine } from '../model/routing';
@@ -336,12 +336,10 @@ function drawNode(node: DiagramNode, text: string): string {
     }
 
     if (isMark(node)) {
-        for (const { cx, cy, rx, ry, isFilled } of getMarkEllipses(node)) {
-            parts.push(element('ellipse', {
-                cx: node.x + cx,
-                cy: node.y + cy,
-                rx,
-                ry,
+        for (const { tag, attributes, isFilled } of getMarkShapes(node)) {
+            parts.push(element(tag, {
+                ...attributes,
+                transform: `translate(${node.x} ${node.y})`,
                 fill: isFilled ? INK : BACKGROUND,
                 stroke: isFilled ? undefined : INK,
             }));

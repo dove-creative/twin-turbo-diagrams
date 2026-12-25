@@ -16,6 +16,7 @@ export const DEFAULT_TEXT_ALIGNS: Record<NodeType, TextAlign> = {
     text: 'left',
     start: 'center',
     end: 'center',
+    choice: 'center',
 };
 
 export const VERTICAL_ALIGNS: readonly VerticalAlign[] = ['top', 'middle', 'bottom'];

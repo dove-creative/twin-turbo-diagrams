@@ -1,7 +1,7 @@
 import { getMessages } from '../i18n/messages';
 import { LABEL_PLACES } from './constants';
 import { getCellIndexesInRange, getNodeName, type CellRange } from './grid';
-import type { Diagram, DiagramNode } from './types';
+import type { Diagram, DiagramLine, DiagramNode } from './types';
 
 // Text that tells an agent which shapes the user copied. It names the file and page to open, and the ids that find
 // each shape there, since ids are unique only within a page.
@@ -27,6 +27,15 @@ export function describeNode(node: DiagramNode): string {
     return text === '' ? `${getMessages().nodeTypes[node.type]} ${node.id}` : text;
 }
 
+/** Names of the nodes at both ends of a line. */
+export function describeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, DiagramNode>): string {
+    const describeEnd = (nodeId: string | null): string => {
+        const node = nodeId === null ? undefined : nodeMap.get(nodeId);
+        return node === undefined ? getMessages().common.notConnected : describeNode(node);
+    };
+    return `${describeEnd(line.start.nodeId)} → ${describeEnd(line.end.nodeId)}`;
+}
+
 /**
  * Lists the selected nodes and lines in document order, under the file and page that hold them, between two rules.
  * The text ends with a list item, so that Markdown reads the closing rule as a rule rather than a heading underline.
@@ -40,10 +49,6 @@ export function describeSelection(source: SelectionSource): string {
     const nodeMap = new Map(diagram.nodes.map((node) => [node.id, node]));
     const nodes = diagram.nodes.filter((node) => nodeIds.has(node.id));
     const lines = diagram.lines.filter((line) => lineIds.has(line.id));
-    const describeEnd = (nodeId: string | null): string => {
-        const node = nodeId === null ? undefined : nodeMap.get(nodeId);
-        return node === undefined ? messages.common.notConnected : describeNode(node);
-    };
     const text = [
         REFERENCE_RULE,
         reference.title,
@@ -81,7 +86,7 @@ export function describeSelection(source: SelectionSource): string {
             const label = collapseSpaces(line.labels?.[place]?.text ?? '');
             return label === '' ? [] : [`${messages.lineLabels[place]}: ${label}`];
         });
-        text.push(`- id ${line.id}: ${describeEnd(line.start.nodeId)} → ${describeEnd(line.end.nodeId)}`
+        text.push(`- id ${line.id}: ${describeLine(line, nodeMap)}`
             + (labels.length === 0 ? '' : ` (${labels.join(', ')})`));
     }
 

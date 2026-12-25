@@ -1,12 +1,17 @@
 import { memo } from 'react';
 import { LABEL_FONT_SIZE } from '../model/constants';
-import { layOutLabels } from '../model/lineLabels';
+import { layOutLabels, layOutMemoIcon } from '../model/lineLabels';
+import { hasMemo } from '../model/pages';
 import type { DiagramLine, LabelRef, Point, TextAlign } from '../model/types';
+import { MemoIcon } from '../ui/icons';
 import { getMarkerInset, getRouteEnd, MarkerShape, trimRoute, type RouteEnd } from './lineMarkers';
 
 export const LINE_DASH_ARRAY = '6 4';
 export const LABEL_TEXT_ANCHORS = { left: 'start', center: 'middle', right: 'end' } as const satisfies
     Record<TextAlign, string>;
+
+/** Width of the strip along a line where pointing shows its memo, close to where a click selects the line. */
+const HOVER_WIDTH = 10;
 
 interface LinesLayerProps {
     lines: DiagramLine[];
@@ -48,8 +53,23 @@ export const LinesLayer = memo(function LinesLayer({ lines, routes, editingLabel
                     return editingLabel?.lineId !== line.id || editingLabel.place !== place;
                 });
 
+                const showsMemo = hasMemo(line) && route.length > 0;
+                // The editor of a label may cover the icon.
+                const memoIcon = showsMemo && editingLabel?.lineId !== line.id ? layOutMemoIcon(line, route) : null;
+
                 return (
-                    <g key={line.id}>
+                    <g key={line.id} className={showsMemo ? 'has-memo' : undefined}>
+                        {/* Pointing at the line shows its summary, or the detail when it has no summary. */}
+                        {showsMemo && <title>{line.summary.trim() === '' ? line.detail : line.summary}</title>}
+                        {showsMemo && (
+                            <polyline
+                                className="line-hover-area"
+                                points={formatPoints(route)}
+                                fill="none"
+                                stroke="transparent"
+                                strokeWidth={HOVER_WIDTH}
+                            />
+                        )}
                         <polyline
                             points={formatPoints(points)}
                             fill="none"
@@ -82,6 +102,13 @@ export const LinesLayer = memo(function LinesLayer({ lines, routes, editingLabel
                                 {text}
                             </text>
                         )))}
+                        {memoIcon !== null && (
+                            <g className="line-memo-icon">
+                                {/* The whole square answers to the mouse, not only the strokes of the icon. */}
+                                <rect {...memoIcon} fill="transparent" />
+                                <MemoIcon {...memoIcon} />
+                            </g>
+                        )}
                     </g>
                 );
             })}

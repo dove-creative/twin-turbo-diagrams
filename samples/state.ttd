@@ -95,10 +95,19 @@
           "summary": "빌려 간 회원이 분실을 신고한 상태이다."
         },
         {
+          "id": "search-result",
+          "type": "choice",
+          "x": 330,
+          "y": 280,
+          "width": 20,
+          "height": 20,
+          "summary": "서가와 반납함을 찾아본 결과이다."
+        },
+        {
           "id": "end",
           "type": "end",
-          "x": 730,
-          "y": 280,
+          "x": 330,
+          "y": 370,
           "width": 20,
           "height": 20,
           "summary": "장서 목록에서 지운다."
@@ -149,6 +158,7 @@
           "startMarker": "none",
           "endMarker": "arrow",
           "markerSize": 50,
+          "summary": "예약한 회원만 빌려 갈 수 있다.",
           "points": [
             [450, 60],
             [570, 60],
@@ -201,6 +211,7 @@
           "startMarker": "none",
           "endMarker": "arrow",
           "markerSize": 50,
+          "summary": "반납 기한을 LoanPolicy의 Loan Days만큼 늦춘다.",
           "points": [
             [640, 145],
             [660, 145],
@@ -226,20 +237,55 @@
           ]
         },
         {
-          "id": "write-off",
+          "id": "search",
           "from": "lost",
           "fromCell": [0, 0],
-          "fromSide": "right",
-          "to": "end",
+          "fromSide": "left",
+          "to": "search-result",
           "toCell": [0, 0],
-          "toSide": "left",
-          "label": "write off",
+          "toSide": "right",
+          "label": "search",
           "startMarker": "none",
           "endMarker": "arrow",
           "markerSize": 50,
           "points": [
-            [630, 290],
-            [730, 290]
+            [510, 290],
+            [350, 290]
+          ]
+        },
+        {
+          "id": "found",
+          "from": "search-result",
+          "fromCell": [0, 0],
+          "fromSide": "left",
+          "to": "available",
+          "toCell": [1, 0],
+          "toSide": "bottom",
+          "label": "[found]",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [330, 290],
+            [210, 290],
+            [210, 190]
+          ]
+        },
+        {
+          "id": "write-off",
+          "from": "search-result",
+          "fromCell": [0, 0],
+          "fromSide": "bottom",
+          "to": "end",
+          "toCell": [0, 0],
+          "toSide": "top",
+          "label": "[not found]",
+          "startMarker": "none",
+          "endMarker": "arrow",
+          "markerSize": 50,
+          "points": [
+            [340, 300],
+            [340, 370]
           ]
         }
       ]

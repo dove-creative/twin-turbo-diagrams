@@ -24,10 +24,11 @@ When a class moves, its connecting lines to other classes adjust automatically, 
 
 In [state.ttd](state.ttd), follow the arrows from the filled circle to see how one book copy is registered and then loaned, returned, reserved and lost.
 
-<img src="../docs/images/state.png" alt="State diagram that goes from the start mark to Available, back and forth between Available and On Loan, through Reserved, and from Lost to the end mark" width="900">
+<img src="../docs/images/state.png" alt="State diagram that goes from the start mark to Available, back and forth between Available and On Loan, through Reserved, and from Lost through a choice mark to Available or the end mark" width="900">
 
-- The filled circle is where the flow starts, and the circle in a ring is where it ends.
+- The filled circle is where the flow starts, the circle in a ring is where it ends, and the diamond is where it branches on a condition. After a search for a lost copy, the flow goes back to `Available` when it is `[found]`, and ends when it is `[not found]`.
 - The text beside an arrow is the event that changes the state. `renew`, which leaves `On Loan` and comes back to it, shows that renewing a loan does not change the state.
+- Select an arrow with a memo icon to read its memo in the Properties panel. Two arrows are labeled `check out`, but the memo of the one leaving `Reserved` says that only the member who reserved the copy can borrow it.
 - `Available` and `On Loan` are titled boxes, and `entry /` in their content cells is what is done on entering the state. `check out` and `return`, which go both ways between the two states, are attached to the connection points of different cells so that they do not overlap.
 
 ### Twin Turbo Composition

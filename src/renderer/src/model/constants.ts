@@ -19,6 +19,7 @@ export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: numbe
     text: { width: 60, height: LINE_HEIGHT + TEXT_PADDING * 2 },
     start: { width: 20, height: 20 },
     end: { width: 20, height: 20 },
+    choice: { width: 20, height: 20 },
 };
 
 /** A titled box is a box with a title row above its body row. */
@@ -30,6 +31,7 @@ export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
     text: FONT_SIZE,
     start: FONT_SIZE,
     end: FONT_SIZE,
+    choice: FONT_SIZE,
 };
 
 /** Background of a new node. Only boxes have one. */
@@ -38,6 +40,7 @@ export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
     text: 'none',
     start: 'none',
     end: 'none',
+    choice: 'none',
 };
 
 export const TRANSPARENT_FILL = 'none';

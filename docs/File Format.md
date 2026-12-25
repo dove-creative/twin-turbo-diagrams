@@ -67,7 +67,7 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | String | A unique value that identifies the box within its page. |
-| `type` | String | `"box"` for a box, `"text"` for a text, `"start"` for a start mark, or `"end"` for an end mark. A titled box is a `"box"` whose first row is a title row. For start marks and end marks, see 3-5. |
+| `type` | String | `"box"` for a box, `"text"` for a text, `"start"` for a start mark, `"end"` for an end mark, or `"choice"` for a choice mark. A titled box is a `"box"` whose first row is a title row. For the three marks, see 3-5. |
 | `cell` | `[row, column]` | When the parent box has several cells, the cell that this box is in, given by the row and column where the cell starts. |
 | `text` | String | The text of a box with one cell. Line breaks are `\n`. |
 | `x`, `y`, `width`, `height` | Number | The coordinates of the top left of the box, and its size. |
@@ -189,9 +189,9 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 }
 ```
 
-### 3-5. Start Marks and End Marks
+### 3-5. Start, End and Choice Marks
 
-`"start"` and `"end"` show where the flow of a drawing starts and ends, as in a state diagram. `"start"` is drawn as a filled circle, and `"end"` as a filled circle inside a ring.
+`"start"`, `"end"` and `"choice"` show where the flow of a drawing starts, ends and branches on a condition, as in a state diagram. `"start"` is drawn as a filled circle, `"end"` as a filled circle inside a ring, and `"choice"` as a hollow diamond. The conditions of a choice are written in the `label` of the lines attached to it.
 
 ```json
 {
@@ -207,7 +207,7 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 - Like a box, a mark has an `id`, a position and size, `cell`, `summary`, `detail` and `link`. It has no text, cells or background, so those fields are not written, and are ignored if a file has them.
 - A mark made in the editor is 20 by 20 pixels, and the editor does not change its size. Without `width` and `height`, a mark is read as 20 pixels.
 - A mark can be inside a box, but it contains no other boxes.
-- Its connection points are the middles of its four sides. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and an end whose side is chosen automatically also attaches only to the middle of a side.
+- Its connection points are the middles of its four sides, which are the corners of the diamond. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and an end whose side is chosen automatically also attaches only to the middle of a side.
 
 ## 4. Lines
 
@@ -228,6 +228,8 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 | `markerSize` | Number | The size of the end markers at both ends, as a percentage of the default size. Omitted when 100. |
 | `dashed` | `true` | Draws the line dashed. |
 | `color` | String | The color of the line and its end markers, in the form `"#rrggbb"`. Omitted when it is the default color `"#111111"`. |
+| `summary` | String | The summary of the memo attached to the line: a few words on what the line stands for. It is written and recorded the same way as the `summary` of a box in chapter 3. Omitted when empty. |
+| `detail` | String | The detail of the memo attached to the line, which explains the line at length. It is written and recorded the same way as `summary`. Omitted when empty. |
 | `manualRoute` | `true` | `points` is a route that the user set by moving segments, so it is kept instead of the automatic route. Omitted for an automatic route. |
 | `points` | Array of `[x, y]` | The route drawn on screen. The first point is the start point, and the last point is the end point. |
 
@@ -241,7 +243,7 @@ The cell below shows only `hp` in bold red, and places its text at the top left 
 
 An end marker is drawn with its tip on the point of its end, facing the direction in which the line leaves through that end. For example, a line whose `endMarker` is `"arrow"` is an arrow pointing at the last point of `points`. For an end connected to a box, the editor calculates the route again from the positions of the box and its cells, so when a file is opened, the coordinates of that end in `points` are used only when a cell has to be chosen, as described below. The coordinates of an unconnected end are kept as they are in the first or last point of `points`.
 
-The labels of a line are 12-pixel text in the color of the line, and have no style of their own. Their places follow from `points` and the end markers, so the file keeps only the difference from the place chosen automatically. Write the condition of a transition in a state diagram in `label`, and UML multiplicities in `startLabel` and `endLabel`.
+The labels of a line are 12-pixel text in the color of the line, and have no style of their own. Their places follow from `points` and the end markers, so the file keeps only the difference from the place chosen automatically. Write the condition of a transition in a state diagram in `label`, and UML multiplicities in `startLabel` and `endLabel`. Explanations too long for a label go in `summary` and `detail`.
 
 - `label` stands at the middle of the longest segment: above a horizontal segment, or to the right of a vertical one. When segments are equally long, the one nearer to the start point is used. On a line whose `from` and `to` are the same, it stands on the outer side, away from the box.
 - `startLabel` and `endLabel` stand right beside their end points: above the segment that touches the end when it is horizontal, or to its right when it is vertical.
@@ -283,7 +285,7 @@ The Rack and TTC conventions give meaning through the shapes of a drawing. The t
 | A dashed outline | `dashed: true` on a box or cell. A dashed name row shows again what that name refers to. |
 | A bold name, an underlined name | `bold: true` and `underline: true` on a name row. For a box with one cell, they are in the fields of the box. A style applied to only part of a name is in `runs`. |
 | A horizontal line dividing sections | A line without `from` and `to` whose `points` are horizontal |
-| A memo attached to a box | `summary` for the short summary, `detail` for the longer explanation |
+| A memo attached to a box or line | `summary` for the short summary, `detail` for the longer explanation |
 | The memo of the whole file | `summary` and `detail` at the top level of the file. They apply to every page. |
 
 The editor snaps the position and size of boxes to a 10-pixel grid, so the gap between boxes placed against each other is exactly 0. Boxes with a gap other than 0 are not considered to be placed against each other.
@@ -301,7 +303,7 @@ Once a file has been saved, the editor saves it automatically one second after t
 
 ## 7. Earlier Versions
 
-Files of version 7 and earlier have no start marks, end marks or line labels. The editor reads such a file as it is, and texts placed separately beside lines stay texts. Earlier editors, which read files up to version 7, do not open version 8 files.
+Files of version 7 and earlier have no start, end or choice marks, line labels or line memos. The editor reads such a file as it is, and texts placed separately beside lines stay texts. Earlier editors, which read files up to version 7, do not open version 8 files.
 
 Files of version 6 and earlier have no `summary` or `detail` at the top level, which hold the memo of the whole file. The editor reads the memo of such a file as empty. Earlier editors, which read files up to version 6, do not open version 7 files.
 

@@ -1,15 +1,18 @@
 import { DEFAULT_MARKER_SIZE, LABEL_FONT_SIZE, LABEL_PLACES, MARKER_DIMENSIONS } from './constants';
-import { getBottom, getCenter, getRight } from './geometry';
+import { getBottom, getCenter, getRight, overlapsRect } from './geometry';
 import { getFontMetrics, measurePlainText } from './textMeasure';
 import type { DiagramLine, LabelPlace, LineLabel, LineMarker, Point, Rect, TextAlign } from './types';
 
-// Labels of a line. A label finds its own place beside the line, so it follows the line wherever the boxes go, and it
-// keeps its distance from that place once the user drags it away.
+// Labels of a line, and the icon that tells of its memo. A label finds its own place beside the line, so it follows the
+// line wherever the boxes go, and it keeps its distance from that place once the user drags it away.
 
 /** Space between a label and its line. */
 const LABEL_GAP = 4;
 /** Space between the marker at the end of a line and the label beside it. */
 const MARKER_GAP = 2;
+const MEMO_ICON_SIZE = 10;
+/** Space between a label and the icon of the memo at its right. */
+const MEMO_ICON_GAP = 3;
 
 /** One line of a label's text, at the point that its alignment and its baseline start from. */
 export interface LabelTextLine {
@@ -97,6 +100,38 @@ export function layOutLabel(line: DiagramLine, route: Point[], place: LabelPlace
             x,
             y: rect.y + index * lineHeight + (lineHeight - metrics.height) / 2 + metrics.ascent,
         })),
+    };
+}
+
+/**
+ * Place of the icon that tells of a line's memo. It stands where a middle label would, or on the other side of the line
+ * when a label is there. When neither side is free, it stands at the right of the middle label.
+ */
+export function layOutMemoIcon(line: DiagramLine, route: Point[]): Rect {
+    const getReach = ({ x, y }: Point): number => (Math.abs(x) + Math.abs(y)) * MEMO_ICON_SIZE / 2;
+    const { point, normal, gap } = getMiddleSpot(line, route, getReach);
+    const labels = layOutLabels(line, route);
+    const sides = [normal, { x: -normal.x, y: -normal.y }].map((side): Rect => {
+        const away = getReach(side) + gap;
+        return {
+            x: point.x + side.x * away - MEMO_ICON_SIZE / 2,
+            y: point.y + side.y * away - MEMO_ICON_SIZE / 2,
+            width: MEMO_ICON_SIZE,
+            height: MEMO_ICON_SIZE,
+        };
+    });
+    const free = sides.find((side) => {
+        return !crossesRect(route, side) && !labels.some(({ rect }) => overlapsRect(rect, side));
+    });
+    const middle = labels.find(({ place }) => place === 'middle');
+
+    if (free !== undefined || middle === undefined)
+        return free ?? sides[0];
+
+    return {
+        ...sides[0],
+        x: getRight(middle.rect) + MEMO_ICON_GAP,
+        y: getCenter(middle.rect).y - MEMO_ICON_SIZE / 2,
     };
 }
 

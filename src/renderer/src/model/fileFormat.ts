@@ -143,6 +143,8 @@ interface FileLine {
     dashed?: true;
     /** Color of the line and its end markers. */
     color?: string;
+    summary?: string;
+    detail?: string;
     /** The points are a route the user shaped, and they are kept instead of an automatic route. */
     manualRoute?: true;
     points: [number, number][];
@@ -266,6 +268,8 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
         ...(line.dashed ? { dashed: true as const } : {}),
         ...(line.color === DEFAULT_LINE_COLOR ? {} : { color: line.color }),
+        ...(line.summary === '' ? {} : { summary: line.summary }),
+        ...(line.detail === '' ? {} : { detail: line.detail }),
         ...(getManualRoute(line, nodeMap) === null ? {} : { manualRoute: true as const }),
         points: routeLine(line, nodeMap).map((point): [number, number] => [round(point.x), round(point.y)]),
     });
@@ -406,7 +410,7 @@ export function parseDocument(text: string): DiagramDocument {
     };
 }
 
-const NODE_TYPES: readonly NodeType[] = ['box', 'text', 'start', 'end'];
+const NODE_TYPES: readonly NodeType[] = ['box', 'text', 'start', 'end', 'choice'];
 
 /** Reads the nodes and lines of one canvas. */
 function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
@@ -506,6 +510,8 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             markerSize: readMarkerSize(value.markerSize),
             dashed: value.dashed === true,
             color: readColor(value.color, DEFAULT_LINE_COLOR),
+            summary: readText(value.summary),
+            detail: readText(value.detail),
         };
 
         const labels = readLabels(value);
