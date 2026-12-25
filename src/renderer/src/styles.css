@@ -1883,13 +1883,8 @@ kbd {
   pointer-events: stroke;
 }
 
-.has-memo .line-label,
-.line-memo-icon rect {
+.has-memo .line-label {
   pointer-events: all;
-}
-
-.line-memo-icon {
-  color: #9ca3af;
 }
 
 /* A mark is too small to hold its badges. */

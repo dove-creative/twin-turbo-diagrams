@@ -24,9 +24,7 @@ import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio
 import { parseDocument, serializeDocument } from '../src/renderer/src/model/fileFormat';
 import { createDocument, createPage, EMPTY_MEMO } from '../src/renderer/src/model/pages';
 import { CONTAINER_MARGIN, growContainers } from '../src/renderer/src/model/containment';
-import {
-    containsRect, getBottom, getCenter, getRect, getRight, inflateRect, overlapsRect,
-} from '../src/renderer/src/model/geometry';
+import { containsRect, getBottom, getCenter, getRight, inflateRect } from '../src/renderer/src/model/geometry';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
 import {
     DEFAULT_TEXT_COLOR, getNextFontSize, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
@@ -37,7 +35,7 @@ import {
 } from '../src/renderer/src/model/grid';
 import { findAttachCell, getCellAnchors, getSideMiddle, resolveEndCell } from '../src/renderer/src/model/lineCells';
 import type { MarkType } from '../src/renderer/src/model/marks';
-import { crossesRect, layOutLabels, layOutMemoIcon } from '../src/renderer/src/model/lineLabels';
+import { crossesRect, layOutLabels } from '../src/renderer/src/model/lineLabels';
 import { searchBoxes } from '../src/renderer/src/model/boxSearch';
 import { describeSelection } from '../src/renderer/src/model/selectionReference';
 import {
@@ -47,7 +45,7 @@ import {
 import { getManualRoute, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
     CellRef, Diagram, DiagramDocument, DiagramLine, DiagramNode, GridCell, LabelPlace, LineEnd, LineMarker, LineSide,
-    NodeType, Point, Rect, TextRun, TextStyle,
+    NodeType, Point, TextRun, TextStyle,
 } from '../src/renderer/src/model/types';
 import {
     addPage, closeExportDialog, closeHelp, closeImportDialog, commitDiagram, commitNodeText, createNewLine, deletePage,
@@ -632,40 +630,6 @@ tests.set('Labels are typed on the line, dragged beside it and edited in the pan
     }
 });
 
-tests.set('The memo icon of a line stands clear of its labels, markers and box', async () => {
-    const nodes = [box('a', 0, 0), box('b', 300, 0), box('c', 200, 0)];
-    const nodeMap = buildNodeMap({ nodes, lines: [] });
-    const place = (line: DiagramLine) => layOutMemoIcon(line, routeLine(line, nodeMap));
-    const right = link('ab', 'a', 'right', 'b', 'left');
-    const show = ({ x, y, width, height }: Rect) => [x, y, width, height].join();
-    check(show(place(right)) === '205,6,10,10', 'over the middle ' + show(place(right)));
-    const labelled = withLabels(right, { middle: 'submit' });
-    check(show(place(labelled)) === '205,24,10,10', 'under the line of a label ' + show(place(labelled)));
-    const away = withLabels(right, { middle: ['submit', 0, -80] });
-    check(show(place(away)) === '205,6,10,10', 'where the label was ' + show(place(away)));
-
-    // A label dragged under the line leaves the other side free, and labels on both sides leave neither.
-    const under = withLabels(right, { middle: ['submit', 0, 24] });
-    check(show(place(under)) === '205,6,10,10', 'over the line again');
-    const both = withLabels(right, { middle: 'submit', end: ['a long text at the end', -20, 32] });
-    const [middle] = layOutLabels(both, routeLine(both, nodeMap));
-    check(Math.abs(place(both).x - getRight(middle.rect) - 3) < 0.01, 'right of the label ' + show(place(both)));
-
-    // On a short line, the icon stands clear of the arrow as a label does.
-    const short = { ...link('ac', 'a', 'right', 'c', 'left'), markerSize: 300 };
-    check(getBottom(place(short)) < 0, 'clear of a large arrow ' + show(place(short)));
-
-    for (const side of LINE_SIDES) {
-        for (const labels of [{}, { middle: 'again' }]) {
-            const loop = withLabels(link('aa', 'a', side, 'a', undefined), labels);
-            const route = routeLine(loop, nodeMap);
-            const icon = place(loop);
-            const taken = [getRect(nodes[0]), ...layOutLabels(loop, route).map(({ rect }) => rect)];
-            check(!taken.some((rect) => overlapsRect(rect, icon)) && !crossesRect(route, icon), `loop at the ${side}`);
-        }
-    }
-});
-
 tests.set('Memos of lines survive TTD saves and draw.io round trips', async () => {
     const nodes = [box('a', 0, 0), box('b', 300, 200)];
     const memo = { summary: '승인한 뒤에만 & <한 번>', detail: '# 조건\n- [ ] 재고 "확인"' };
@@ -698,7 +662,7 @@ tests.set('Memos of lines survive TTD saves and draw.io round trips', async () =
     check([...drawn.changes.keys()].join() === 'lineLinks', [...drawn.changes.keys()].join());
 });
 
-tests.set('The memo of a line is edited in the panels and shows on the canvas', async () => {
+tests.set('The memo of a line is edited in the panels and shows while pointing at the line', async () => {
     useEditorStore.setState({ isBottomPanelOpen: false });
     const get = useEditorStore.getState;
     // A box and a line may share an id only in a file written by hand, and their memos stay apart.
@@ -720,28 +684,29 @@ tests.set('The memo of a line is edited in the panels and shows on the canvas', 
         view.contentDOM.dispatchEvent(new FocusEvent('blur'));
         await canvas.settle();
     };
-    const icons = () => canvas.container.querySelectorAll('.line-memo-icon').length;
     const title = () => canvas.container.querySelector('.canvas-lines title')?.textContent;
+    /** Whether a point of the canvas reaches a line that shows its memo. */
+    const reachesMemo = (x: number, y: number) => {
+        const { left, top } = canvas.container.querySelector('.canvas')!.getBoundingClientRect();
+        return Boolean(document.elementFromPoint(left + x, top + y)?.closest('g.has-memo'));
+    };
 
     try {
         setSelection({ nodeIds: [], lineIds: ['ab'] });
         await canvas.settle();
         const placeholder = panel.querySelector('.memo-frame .cm-placeholder')?.textContent;
-        check(placeholder?.startsWith('이 선을') === true && icons() === 0, 'empty memo of the line ' + placeholder);
+        check(placeholder?.startsWith('이 선을') === true, 'placeholder ' + placeholder);
+        check(title() === undefined, 'nothing to show for an empty memo');
         await type('detail', '반납 기한 안에서만');
         check(get().diagram.lines[0].detail === '반납 기한 안에서만' && get().past.length === 1, 'one step');
         check(get().diagram.nodes[0].detail === '', 'not the box with the same id');
-        check(icons() === 1 && title() === '반납 기한 안에서만', 'icon, and the detail without a summary');
+        check(title() === '반납 기한 안에서만', 'the detail without a summary');
         await type('summary', '연장');
         check(title() === '연장', 'the summary first');
 
-        // Pointing at the line reaches the strip along it, and a click on the icon selects the line.
-        const { left, top } = canvas.container.querySelector('.canvas')!.getBoundingClientRect();
-        const pointed = (x: number, y: number) => document.elementFromPoint(left + x, top + y)?.closest('g.has-memo');
-        check(Boolean(pointed(300, 123)) && Boolean(pointed(310, 110)) && !pointed(300, 135), 'where the title shows');
-        setSelection({ nodeIds: [], lineIds: [] });
-        await canvas.drag({ x: 310, y: 107 });
-        check(get().selection.lineIds.join() === 'ab', 'click on the icon');
+        // Pointing at the line reaches the strip along it, and no icon stands beside it.
+        check(reachesMemo(300, 123) && !reachesMemo(300, 135) && !reachesMemo(310, 108), 'where the title shows');
+        check(canvas.container.querySelector('.canvas-lines svg') === null, 'no icon');
 
         // A line without a memo, several lines, and undo.
         setSelection({ nodeIds: [], lineIds: ['ba'] });
@@ -755,7 +720,7 @@ tests.set('The memo of a line is edited in the panels and shows on the canvas', 
         undo();
         undo();
         await canvas.settle();
-        check(getView('detail').state.doc.toString() === '' && icons() === 0, 'undone');
+        check(getView('detail').state.doc.toString() === '' && title() === undefined, 'undone');
         redo();
         await canvas.settle();
 

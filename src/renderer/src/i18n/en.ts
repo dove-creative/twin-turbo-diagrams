@@ -684,7 +684,7 @@ export const en: Messages = {
                 + 'one line is shown beyond the cell. Dashed borders are under Cell style.',
             '`Ctrl`-click a box to open its link.',
             'A memo has a summary, a few words on what the box or line is, and a detail that explains it at length. '
-                + 'Boxes and lines with a memo carry a memo icon, and the summary shows when the mouse is over them.',
+                + 'The summary shows when the mouse is over the box or line. A box with a memo carries a memo icon.',
             'With nothing selected, the Properties panel shows the summary and detail of the whole file. A file has '
                 + 'one such memo, which all of its pages share.',
             'A memo shows its Markdown formatting as you write, and marks such as ## or ** show only where the cursor '

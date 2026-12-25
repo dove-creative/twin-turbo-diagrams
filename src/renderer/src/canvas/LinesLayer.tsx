@@ -1,9 +1,8 @@
 import { memo } from 'react';
 import { LABEL_FONT_SIZE } from '../model/constants';
-import { layOutLabels, layOutMemoIcon } from '../model/lineLabels';
+import { layOutLabels } from '../model/lineLabels';
 import { hasMemo } from '../model/pages';
 import type { DiagramLine, LabelRef, Point, TextAlign } from '../model/types';
-import { MemoIcon } from '../ui/icons';
 import { getMarkerInset, getRouteEnd, MarkerShape, trimRoute, type RouteEnd } from './lineMarkers';
 
 export const LINE_DASH_ARRAY = '6 4';
@@ -52,14 +51,14 @@ export const LinesLayer = memo(function LinesLayer({ lines, routes, editingLabel
                 const labels = layOutLabels(line, route).filter(({ place }) => {
                     return editingLabel?.lineId !== line.id || editingLabel.place !== place;
                 });
-
-                const showsMemo = hasMemo(line) && route.length > 0;
-                // The editor of a label may cover the icon.
-                const memoIcon = showsMemo && editingLabel?.lineId !== line.id ? layOutMemoIcon(line, route) : null;
+                const showsMemo = hasMemo(line);
 
                 return (
                     <g key={line.id} className={showsMemo ? 'has-memo' : undefined}>
-                        {/* Pointing at the line shows its summary, or the detail when it has no summary. */}
+                        {/*
+                          * Pointing at the line shows its summary, or the detail when it has no summary. Nothing else
+                          * on the canvas tells of the memo, since an icon on each line would clutter the diagram.
+                          */}
                         {showsMemo && <title>{line.summary.trim() === '' ? line.detail : line.summary}</title>}
                         {showsMemo && (
                             <polyline
@@ -102,13 +101,6 @@ export const LinesLayer = memo(function LinesLayer({ lines, routes, editingLabel
                                 {text}
                             </text>
                         )))}
-                        {memoIcon !== null && (
-                            <g className="line-memo-icon">
-                                {/* The whole square answers to the mouse, not only the strokes of the icon. */}
-                                <rect {...memoIcon} fill="transparent" />
-                                <MemoIcon {...memoIcon} />
-                            </g>
-                        )}
                     </g>
                 );
             })}
