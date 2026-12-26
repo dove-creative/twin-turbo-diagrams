@@ -8,6 +8,7 @@ function listen<T extends unknown[]>(channel: string, listener: (...args: T) => 
 }
 
 const desktopApi: DesktopApi = {
+    isEmbedded: false,
     openFile: (source) => ipcRenderer.invoke(IpcChannel.OpenFile, source),
     // A file that did not come from the disk, such as one made in the page, has no path.
     openDroppedFile: (file) => ipcRenderer.invoke(IpcChannel.OpenDroppedFile, webUtils.getPathForFile(file)),

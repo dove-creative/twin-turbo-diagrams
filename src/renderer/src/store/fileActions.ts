@@ -365,7 +365,7 @@ async function saveSnapshot({ asNewFile, overwrite, isAuto, isForPicture = false
 }
 
 /** Applies the text field being edited, so that a save includes it. */
-function commitActiveField(): void {
+export function commitActiveField(): void {
     const active = document.activeElement;
 
     if (active instanceof HTMLElement && isTypingTarget(active))

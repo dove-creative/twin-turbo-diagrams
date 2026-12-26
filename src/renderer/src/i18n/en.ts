@@ -189,6 +189,7 @@ export const en: Messages = {
         importTitle: 'Brings pages of a .ttd or .drawio file into this document.',
         export: 'Export',
         exportTitle: 'Exports to a PNG, PDF or SVG image or a draw.io file. Choose the file type in the save dialog.',
+        exportTitleEmbedded: 'Exports to a PNG or SVG image or a draw.io file. Choose the type in the save dialog.',
         copyPath: 'Copy Path',
         copyPathTitle: (path) => `Copies the path of this file. Ctrl+C with nothing selected does the same.\n${path}`,
         copyPathUnsaved: 'Only a saved file has a path to copy.',

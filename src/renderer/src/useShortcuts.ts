@@ -50,20 +50,22 @@ export function useShortcuts(): void {
         const handleKeyDown = (event: KeyboardEvent): void => {
             const hasModifier = event.ctrlKey || event.metaKey;
 
-            // File commands work even while a text field has focus.
-            if (hasModifier && event.code === 'KeyS') {
+            const { isEmbedded } = window.desktopApi;
+
+            // File commands work even while a text field has focus. The app around an embedded editor has its own.
+            if (hasModifier && event.code === 'KeyS' && !(isEmbedded && event.shiftKey)) {
                 event.preventDefault();
                 void saveDocument(event.shiftKey);
                 return;
             }
 
-            if (hasModifier && event.code === 'KeyO') {
+            if (hasModifier && event.code === 'KeyO' && !isEmbedded) {
                 event.preventDefault();
                 void openDocument();
                 return;
             }
 
-            if (hasModifier && event.code === 'KeyN') {
+            if (hasModifier && event.code === 'KeyN' && !isEmbedded) {
                 event.preventDefault();
                 void newDocument();
                 return;

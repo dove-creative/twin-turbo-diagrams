@@ -4443,6 +4443,57 @@ tests.set('Opening and closing the shape panel keeps the diagram where it is on 
     }
 });
 
+tests.set('An embedded editor leaves opening, naming and listing files to the app around it', async () => {
+    const saved: string[] = [];
+    window.desktopApi = {
+        isEmbedded: true,
+        onFileChanged: () => () => undefined,
+        onCloseRequested: () => () => undefined,
+        setDirty: () => undefined,
+        setLanguage: () => undefined,
+        saveFile: async ({ path }) => {
+            saved.push(path);
+            return { status: 'saved', path };
+        },
+    } as Partial<DesktopApi> as Window['desktopApi'];
+    useEditorStore.setState({ isBottomPanelOpen: true });
+    loadDocument(toDocument({ nodes: [box('a', 0, 0)], lines: [] }), 'C:/vault/plan.ttd');
+    const container = document.createElement('div');
+    container.style.cssText = 'position: absolute; top: 0; left: 0; width: 1200px; height: 800px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    /** Whether the editor takes a shortcut, rather than leaving it to the app around it. */
+    const takes = (code: string, shiftKey = false) => {
+        const init = { code, key: code.slice(3), ctrlKey: true, shiftKey, bubbles: true, cancelable: true };
+        return !document.body.dispatchEvent(new KeyboardEvent('keydown', init));
+    };
+
+    try {
+        root.render(createElement(App));
+        await settle();
+        const labels = [...container.querySelectorAll('.menu-bar button')].map((button) => button.textContent);
+        check(!labels.includes('파일') && (labels.includes('내보내기') || labels.length === 1), 'menus ' + labels.join());
+        check(container.querySelector('.bottom-panel .memo-editor') !== null, 'memo in the bottom panel');
+        check(container.querySelector('.file-explorer') === null, 'no file explorer');
+
+        check(!takes('KeyO') && !takes('KeyN') && !takes('KeyS', true), 'keys left to the app');
+        check(takes('KeyS'), 'saves');
+        await settle();
+        check(saved.join() === 'C:/vault/plan.ttd', 'saved to its file ' + saved.join());
+
+        openHelp('shortcuts');
+        await settle();
+        const keys = [...container.querySelectorAll('.shortcut-table kbd')].map((key) => key.textContent);
+        check(keys.includes('Ctrl+F') && !keys.includes('Ctrl+O') && !keys.includes('Ctrl+Shift+S'), 'help');
+    } finally {
+        closeHelp();
+        root.unmount();
+        container.remove();
+        useEditorStore.setState({ isBottomPanelOpen: false });
+    }
+});
+
 tests.set('The bottom panel spans the canvas with the file explorer beside the memo of the selected box', async () => {
     const folders: Record<string, FolderEntry[]> = {
         'C:\\work\\proj': [
@@ -5515,6 +5566,8 @@ tests.set('Exports hold the pictures, and draw.io keeps them in their shapes', a
 
 async function run() {
     let passed = 0;
+    // Tests that call the desktop API give their own.
+    window.desktopApi = { isEmbedded: false } as DesktopApi;
 
     for (const [title, test] of tests) {
         try {

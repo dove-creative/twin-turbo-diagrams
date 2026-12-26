@@ -89,6 +89,11 @@ export interface ExportRequest {
 }
 
 export interface DesktopApi {
+    /**
+     * Whether the editor is a tab of another app, such as Obsidian, which opens, creates and names documents itself.
+     * The editor then leaves out its own commands for that.
+     */
+    readonly isEmbedded: boolean;
     /** Opens a Twin Turbo document, or reads a draw.io file to import. Only a Twin Turbo document is confirmed. */
     openFile(source: OpenFileSource): Promise<OpenedFile | null>;
     /**

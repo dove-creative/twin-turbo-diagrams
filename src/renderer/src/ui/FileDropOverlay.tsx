@@ -17,7 +17,7 @@ function isDialogOpen(state: EditorState): boolean {
 /**
  * Opens a file dragged onto the window, as Open in the File menu opens a chosen one. While files are dragged over the
  * window an overlay covers it and takes the drop, so no part of the editor reacts to them. Pictures go to the canvas
- * instead.
+ * instead. An embedded editor opens no dropped file, because the app around it does.
  */
 export function FileDropOverlay() {
     const messages = useMessages();
@@ -32,7 +32,11 @@ export function FileDropOverlay() {
             // Without this the drop is refused everywhere outside the overlay.
             event.preventDefault();
 
-            if (isDialogOpen(useEditorStore.getState()) || countPictures(event.dataTransfer) > 0)
+            const isRefused = window.desktopApi.isEmbedded
+                || isDialogOpen(useEditorStore.getState())
+                || countPictures(event.dataTransfer) > 0;
+
+            if (isRefused)
                 event.dataTransfer!.dropEffect = 'none';
             else
                 setIsShown(true);

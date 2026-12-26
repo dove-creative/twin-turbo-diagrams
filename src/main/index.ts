@@ -1,5 +1,5 @@
 import { access, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
     app,
     BrowserWindow,
@@ -8,7 +8,6 @@ import {
     ipcMain,
     Menu,
     shell,
-    type FileFilter,
     type IpcMainInvokeEvent,
 } from 'electron';
 import {
@@ -30,7 +29,9 @@ import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtensi
 import { isLanguage } from '../shared/language';
 import { getPictureType } from '../shared/pictures';
 import { DocumentFile } from './documentFile';
-import { toFileName } from './fileName';
+import { writeExportPages } from './exportFile';
+import { EXPORT_FORMATS, FILE_FILTER, getExportFilters, getExportFormat, getOpenFilters } from './fileTypes';
+import { resolveLink } from './links';
 import { getMessages, setLanguage } from './messages';
 import { addPicture, copyPictures, readPicture } from './pictures';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
@@ -44,39 +45,8 @@ if (taskbarProgram !== null)
 
 registerRendererScheme();
 
-const FILE_FILTER: FileFilter = { name: 'Twin Turbo Diagram', extensions: [FILE_EXTENSION.slice(1)] };
-const DRAWIO_FILTER: FileFilter = { name: 'draw.io', extensions: [DRAWIO_EXTENSION.slice(1)] };
-
-/** Extension of each export format, in the order that the file types of the export dialog show them. */
-const EXPORT_EXTENSIONS: Record<ExportFormat, string> = {
-    png: '.png',
-    pdf: '.pdf',
-    svg: '.svg',
-    drawio: DRAWIO_EXTENSION,
-};
-const EXPORT_FORMATS = Object.keys(EXPORT_EXTENSIONS) as ExportFormat[];
-
-/** File types of the open dialog, the first of which takes every file that the editor opens. */
-function getOpenFilters(): FileFilter[] {
-    const diagrams = { name: getMessages().diagrams, extensions: [FILE_EXTENSION.slice(1), DRAWIO_EXTENSION.slice(1)] };
-    return [diagrams, FILE_FILTER, DRAWIO_FILTER];
-}
-
-function getExportFilter(format: ExportFormat): FileFilter {
-    return format === 'drawio'
-        ? DRAWIO_FILTER
-        : { name: getMessages().imageFormats[format], extensions: [EXPORT_EXTENSIONS[format].slice(1)] };
-}
-
 /** File that each window chose to export to, by the id of its web contents, until it writes there. */
 const exportTargets = new Map<number, ExportTarget>();
-
-// Schemes handed to the operating system. Other schemes can launch arbitrary handlers, so they are refused.
-const EXTERNAL_LINK_PATTERN = /^(https?:|mailto:|obsidian:)/i;
-const SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
-const BLOCKED_EXTENSIONS = new Set([
-    '.exe', '.com', '.bat', '.cmd', '.ps1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.msi', '.scr', '.lnk', '.hta',
-]);
 
 /** Order of names in the file explorer, with numbers in names compared by value. */
 const NAME_ORDER = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
@@ -212,24 +182,16 @@ function registerIpcHandlers(): void {
         if (typeof suggestedPath !== 'string' || !EXPORT_FORMATS.includes(format))
             throw new Error(getMessages().invalidExportFormat);
 
-        // The first file type is selected at first.
-        const formats = [format, ...EXPORT_FORMATS.filter((entry) => entry !== format)];
         const result = await dialog.showSaveDialog(getWindow(event), {
             title: getMessages().exportTitle,
             defaultPath: suggestedPath,
-            filters: formats.map(getExportFilter),
+            filters: getExportFilters(format),
         });
 
         if (result.canceled || !result.filePath)
             return null;
 
-        const extension = extname(result.filePath).toLowerCase();
-        const chosen = EXPORT_FORMATS.find((entry) => EXPORT_EXTENSIONS[entry] === extension);
-
-        if (chosen === undefined)
-            throw new Error(getMessages().missingExportExtension(Object.values(EXPORT_EXTENSIONS).join(', ')));
-
-        const target: ExportTarget = { format: chosen, path: result.filePath };
+        const target: ExportTarget = { format: getExportFormat(result.filePath), path: result.filePath };
         exportTargets.set(event.sender.id, target);
         return target;
     });
@@ -252,26 +214,7 @@ function registerIpcHandlers(): void {
             return;
         }
 
-        if (request.pages.length === 1) {
-            await writeFile(target.path, request.pages[0].content);
-            return;
-        }
-
-        // Images of several pages go next to the chosen file, named after it and their pages.
-        const extension = extname(target.path);
-        const stem = target.path.slice(0, -extension.length);
-        const usedNames = new Set<string>();
-
-        for (const [index, page] of request.pages.entries()) {
-            const base = toFileName(page.name) || getMessages().defaultPageName(index + 1);
-            let name = base;
-
-            for (let count = 2; usedNames.has(name.toLowerCase()); count++)
-                name = `${base} (${count})`;
-
-            usedNames.add(name.toLowerCase());
-            await writeFile(`${stem} - ${name}${extension}`, page.content);
-        }
+        await writeExportPages(target.path, request.pages);
     });
 
     ipcMain.handle(IpcChannel.OpenFile, async (event, source: OpenFileSource): Promise<OpenedFile | null> => {
@@ -457,26 +400,21 @@ function registerIpcHandlers(): void {
     });
 
     ipcMain.handle(IpcChannel.OpenLink, async (_event, link: string, documentPath: string | null) => {
-        const target = link.trim();
+        const target = resolveLink(link, documentPath);
 
-        if (target === '')
-            return getMessages().emptyLink;
+        switch (target.kind) {
+            case 'refused':
+                return target.reason;
 
-        if (EXTERNAL_LINK_PATTERN.test(target)) {
-            await shell.openExternal(target);
-            return null;
+            case 'url':
+                await shell.openExternal(target.url);
+                return null;
+
+            case 'path': {
+                const error = await shell.openPath(target.path);
+                return error === '' ? null : error;
+            }
         }
-
-        if (SCHEME_PATTERN.test(target))
-            return getMessages().unsupportedLink;
-
-        const path = isAbsolute(target) || documentPath === null ? target : resolve(dirname(documentPath), target);
-
-        if (BLOCKED_EXTENSIONS.has(extname(path).toLowerCase()))
-            return getMessages().blockedProgram;
-
-        const error = await shell.openPath(path);
-        return error === '' ? null : error;
     });
 
     ipcMain.on(IpcChannel.WriteClipboardText, (_event, text: unknown) => {

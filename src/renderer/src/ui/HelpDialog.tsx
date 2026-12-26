@@ -89,6 +89,22 @@ function normalize(text: string): string {
     return text.toLowerCase().replace(/\s+/g, '');
 }
 
+/** Keys of the commands that an embedded editor leaves to the app around it. */
+const APP_FILE_KEYS = ['Ctrl+N', 'Ctrl+Shift+S'];
+
+/** Groups with the shortcuts that the editor has where it runs. */
+function getShortcutGroups(messages: Messages): Messages['help']['shortcutGroups'] {
+    const { shortcutGroups } = messages.help;
+
+    if (!window.desktopApi.isEmbedded)
+        return shortcutGroups;
+
+    return shortcutGroups.map(({ title, rows }) => ({
+        title,
+        rows: rows.filter(([, keys]) => !keys.some((key) => APP_FILE_KEYS.includes(key))),
+    }));
+}
+
 /** Groups with the rows that hold every word of the query in their group, action or keys. */
 function findShortcuts(groups: Messages['help']['shortcutGroups'], query: string): Messages['help']['shortcutGroups'] {
     const words = query.split(/\s+/).filter(Boolean).map(normalize);
@@ -107,7 +123,7 @@ function findShortcuts(groups: Messages['help']['shortcutGroups'], query: string
 function Shortcuts() {
     const messages = useMessages();
     const [query, setQuery] = useState('');
-    const groups = findShortcuts(messages.help.shortcutGroups, query);
+    const groups = findShortcuts(getShortcutGroups(messages), query);
 
     return (
         <>

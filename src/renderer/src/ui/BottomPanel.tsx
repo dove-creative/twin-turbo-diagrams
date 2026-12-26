@@ -112,7 +112,8 @@ export function BottomPanel() {
                 onResize={setBottomPanelHeight}
                 onReset={() => setBottomPanelHeight(BOTTOM_PANEL_HEIGHT.default, true)}
             />
-            <FileExplorer onShowFile={showFile} />
+            {/* The app around an embedded editor lists the files. */}
+            {!window.desktopApi.isEmbedded && <FileExplorer onShowFile={showFile} />}
             <div className="memo-section">
                 {/* The title stands beside the memo, so that the memo takes the whole height of the panel. */}
                 <div className="memo-section-heading">

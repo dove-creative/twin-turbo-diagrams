@@ -18,7 +18,7 @@
 - 코드 내 주석은 영어를 사용한다.
 - Git 커밋 제목은 영어를 사용한다.
 - 문서는 영어판을 대표 문서(`README.md`, `docs/File Format.md`)로, 한국어판을 `.ko.md`(`README.ko.md`, `docs/File Format.ko.md`)로 함께 둔다. 한쪽을 고치면 `guidelines/blackthunder-conventions/instructions/번역.md`에 따라 다른 쪽도 같은 구조로 고친다.
-- 편집기 화면의 문구는 한국어와 영어로 제공한다. 문구를 더하거나 고칠 때는 `src/renderer/src/i18n/ko.ts`와 `en.ts`를, 메인 프로세스의 대화 상자는 `src/main/messages.ts`의 두 언어를 함께 고친다.
+- 편집기 화면의 문구는 한국어와 영어로 제공한다. 문구를 더하거나 고칠 때는 `src/renderer/src/i18n/ko.ts`와 `en.ts`를, 메인 프로세스의 대화 상자는 `src/main/messages.ts`의, 옵시디언 플러그인이 편집기 밖에 보이는 문구는 `src/obsidian/messages.ts`의 두 언어를 함께 고친다.
 
 ## 파일 형식
 
@@ -35,7 +35,7 @@
     - 동작이 바뀌는 변경은 변경 범위에 해당하는 테스트만 실행한다.
     - 여러 모듈에 걸친 변경, 공개 API 변경, 빌드 설정·의존성 변경, 릴리스·패키징 작업은 전체 테스트를 실행한다.
 
-- 저장소 루트에서 타입 검사는 `npm run typecheck`로, 앱 빌드는 `npm run build`로 실행한다. 자동 테스트가 없는 동작은 관련 예제나 편집 화면에서 확인하고 확인 범위를 밝힌다.
+- 저장소 루트에서 타입 검사는 `npm run typecheck`로, 앱 빌드는 `npm run build`로, 옵시디언 플러그인 빌드는 `npm run build:obsidian`으로 실행한다. 자동 테스트가 없는 동작은 관련 예제나 편집 화면에서 확인하고 확인 범위를 밝힌다.
 - 편집 화면을 스크립트로 조작해 확인할 때는 `npm run start:hidden`으로 창을 화면에 띄우지 않고 실행한다. 사용 방법은 `README.ko.md`의 '화면에 띄우지 않고 편집기 실행하기'를 따른다.
 - Windows x64 설치 파일은 `npm run package`로 만든다. 저장소 루트의 `TwinTurboDiagrams-Setup.exe`가 배포용 설치 파일이다.
 - 저장 형식을 변경할 때는 `docs/File Format.md`, `docs/File Format.ko.md`와 `samples`의 예제가 현재 읽기·쓰기 동작과 일치하는지 확인한다.
@@ -46,4 +46,4 @@
 ### TypeScript
 
 - TypeScript와 TSX 코드 작업 시 `guidelines/blackthunder-conventions/conventions/02.1. dove CF Convention.md`를 기본 문서로 읽는다.
-- Electron의 메인 프로세스와 프리로드는 `tsconfig.node.json`, React 렌더러는 `tsconfig.web.json`, 콘솔 예제는 `samples/tsconfig.json`의 설정을 따른다.
+- Electron의 메인 프로세스와 프리로드는 `tsconfig.node.json`, React 렌더러는 `tsconfig.web.json`, 옵시디언 플러그인은 `tsconfig.obsidian.json`, 콘솔 예제는 `samples/tsconfig.json`의 설정을 따른다.

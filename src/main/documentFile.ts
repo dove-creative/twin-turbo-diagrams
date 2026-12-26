@@ -35,6 +35,11 @@ export class DocumentFile {
         this.reportedText = null;
     }
 
+    /** Goes on following the file after it moved to another path. */
+    move(path: string): void {
+        this.follow(path, this.syncedText);
+    }
+
     /** Records that the editor took in the file's text after another program changed it. */
     acceptChange(text: string): void {
         if (this.path === null)

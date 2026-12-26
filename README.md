@@ -79,6 +79,19 @@ npm run package
 
 The installer to distribute is created as `TwinTurboDiagrams-Setup.exe` at the root of the repository. Intermediate build output stays in `dist/`. Every file in the installer is checked, and if any is damaged the build fails without copying the installer to the root of the repository. In that case, run the command again. An installer built without code signing may show a Windows SmartScreen warning when it first runs.
 
+### Building and Installing the Obsidian Plugin
+
+The plugin shows and edits `.ttd` files in tabs of Obsidian. It works in the desktop app of Obsidian 1.8.7 or later, and not in the mobile app.
+
+```powershell
+npm run build:obsidian
+```
+
+1. Copy the `dist/obsidian/twin-turbo-diagrams` folder into the `.obsidian/plugins` folder of the vault. Create the `plugins` folder if there is none.
+2. Under 'Community plugins' in the settings of Obsidian, turn on community plugins, then turn on Twin Turbo Diagrams in the list of installed plugins. If it is not in the list, reload the list or restart Obsidian.
+
+To replace the plugin with a newer build, overwrite the folder, then turn the plugin off and on again. See [Viewing and Editing in Obsidian](#viewing-and-editing-in-obsidian) for how to use it.
+
 ## Quick Start
 
 1. In the editor, press `Ctrl+O` and open the [library loan class diagram](samples/class.ttd). Dropping the file from File Explorer onto the editor window opens it too.
@@ -151,6 +164,20 @@ A `.ttd` has no default paper size. Only when exporting, the paper size of each 
 In the installed app, right-click the Twin Turbo Diagrams icon on the taskbar to open a recent file in a new window. When Windows is set to hide recent items, the File menu of the editor still works.
 
 The paths of recent files are saved per Windows user in `%APPDATA%\Twin Turbo Diagrams\recent-files.json`. Uninstalling the app leaves this list and the diagrams that the user saved.
+
+### Viewing and Editing in Obsidian
+
+With the [plugin installed](#building-and-installing-the-obsidian-plugin), click a `.ttd` file in the file list of Obsidian to open it in a tab. Editing and auto save work as in the desktop app, and when the desktop app or an agent changes the same file, the tab shows the change at once.
+
+| Action | How |
+| --- | --- |
+| New diagram | 'Create new diagram' in the command palette, or 'New diagram' in the right-click menu of a folder |
+| Obsidian shortcuts | Shortcuts that the editor does not use, such as `Ctrl+P`, `Ctrl+O`, `Ctrl+N` and `Ctrl+W`, go to Obsidian. |
+| Open a link | Notes, diagrams, pictures and PDFs in the vault open in a new tab of Obsidian, and other files in the program of the system. |
+
+Obsidian opens, creates and renames files, so the File menu of the editor and the file explorer in the bottom panel do not appear. Files export to PNG, SVG and draw.io, and the desktop app exports PDF. The plugin does not show diagrams inside notes.
+
+Moving a tab to another window or split opens the editor again. The edits are saved, but the undo history and the view start over. When a tab closes at nearly the same time as another program changes the file and the two changes collide, the content of the tab is saved in the same folder as 'file name (conflict copy)'.
 
 ### Reading the Samples in the Console
 

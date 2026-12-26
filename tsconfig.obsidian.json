@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src/obsidian/*", "src/shared/**/*", "src/renderer/src/*.d.ts"]
+}

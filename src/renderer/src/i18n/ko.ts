@@ -191,6 +191,7 @@ export const ko = {
         importTitle: '.ttd 또는 .drawio 파일의 페이지를 이 문서로 불러옵니다.',
         export: '내보내기',
         exportTitle: 'PNG, PDF, SVG 이미지나 draw.io 파일로 내보냅니다. 저장 창의 파일 형식에서 고릅니다.',
+        exportTitleEmbedded: 'PNG, SVG 이미지나 draw.io 파일로 내보냅니다. 저장 창의 파일 형식에서 고릅니다.',
         copyPath: '경로 복사',
         copyPathTitle: (path: string) => `이 파일의 경로를 복사합니다. 아무것도 고르지 않고 Ctrl+C를 눌러도 됩니다.\n${path}`,
         copyPathUnsaved: '저장한 파일만 경로를 복사할 수 있습니다.',

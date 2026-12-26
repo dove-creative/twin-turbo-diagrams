@@ -241,12 +241,18 @@ function getStatus(
 function MenuBar({ isFolded }: { isFolded: boolean }) {
     const messages = useMessages();
     const { topBar } = messages;
+    const { isEmbedded } = window.desktopApi;
     const filePath = useEditorStore((state) => state.filePath);
     const language = useEditorStore((state) => state.language);
     const entries: (Menu | MenuCommand)[] = [
-        { label: topBar.file, items: getFileMenuItems(messages), showRecentFiles: true },
+        // The app around an embedded editor opens and names the files.
+        ...isEmbedded ? [] : [{ label: topBar.file, items: getFileMenuItems(messages), showRecentFiles: true }],
         { label: topBar.import, title: topBar.importTitle, action: importFile },
-        { label: topBar.export, title: topBar.exportTitle, action: exportDocument },
+        {
+            label: topBar.export,
+            title: isEmbedded ? topBar.exportTitleEmbedded : topBar.exportTitle,
+            action: exportDocument,
+        },
         {
             label: topBar.copyPath,
             shortcut: 'Ctrl+C',
