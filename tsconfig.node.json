@@ -12,7 +12,8 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
   "include": ["electron.vite.config.ts", "obsidian.vite.config.mts", "scripts/**/*", "src/main/**/*", "src/preload/**/*", "src/shared/**/*"]
 }

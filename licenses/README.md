@@ -33,3 +33,5 @@ Twin Turbo Diagrams is distributed with the open source packages below. Each pac
 | [zustand](zustand.md) | 5.1.0 | MIT |
 
 The licenses of Electron and Chromium are in LICENSE.electron.txt and LICENSES.chromium.html in the installation folder.
+
+The licenses of the packages in the Obsidian plugin are in [its own list](https://github.com/dove-creative/twin-turbo-diagrams/blob/main/src/obsidian/THIRD-PARTY-LICENSES.md).

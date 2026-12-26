@@ -271,4 +271,6 @@ The license notices of the open source packages in the app go into the installer
 - `licenses` folder — The list of packages bundled in the app, such as React, zustand and CodeMirror, and the full license text of each. It is the same as the [licenses](licenses/README.md) folder of the repository.
 - `LICENSE.electron.txt`, `LICENSES.chromium.html` — The licenses of Electron and Chromium
 
-The `licenses` folder is rebuilt by `npm run build` from the packages of the modules in the bundle. Do not edit it by hand; when the dependencies change, build and commit the changed folder along with them.
+The Obsidian plugin has its license and the license notices of its bundled packages at the top of `main.js`. The notices of the packages are the same as [THIRD-PARTY-LICENSES.md](src/obsidian/THIRD-PARTY-LICENSES.md) in the repository.
+
+The `licenses` folder is rebuilt by `npm run build`, and `THIRD-PARTY-LICENSES.md` of the plugin by `npm run build:obsidian`, from the packages of the modules in each bundle. Do not edit them by hand; when the dependencies change, run both builds and commit the changed files along with them.

@@ -33,3 +33,5 @@ Twin Turbo Diagrams는 아래 오픈소스 패키지를 포함해 배포한다. 
 | [zustand](zustand.md) | 5.1.0 | MIT |
 
 Electron과 Chromium의 라이선스는 설치 폴더의 LICENSE.electron.txt와 LICENSES.chromium.html에 있다.
+
+옵시디언 플러그인에 포함된 패키지의 라이선스는 [플러그인의 목록](https://github.com/dove-creative/twin-turbo-diagrams/blob/main/src/obsidian/THIRD-PARTY-LICENSES.md)에 있다.

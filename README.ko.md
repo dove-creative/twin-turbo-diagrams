@@ -271,4 +271,6 @@ MIT 라이선스로 배포한다. 자세한 내용은 [LICENSE.md](LICENSE.md)�
 - `licenses` 폴더 — React, zustand, CodeMirror처럼 앱에 번들된 패키지의 목록과 패키지별 라이선스 전문. 저장소의 [licenses](licenses/README.ko.md) 폴더와 같다.
 - `LICENSE.electron.txt`, `LICENSES.chromium.html` — Electron과 Chromium의 라이선스
 
-`licenses` 폴더는 `npm run build`가 번들에 들어간 모듈에서 패키지를 모아 다시 만든다. 직접 고치지 않으며, 의존성을 바꾸면 빌드한 뒤 바뀐 폴더를 함께 커밋한다.
+옵시디언 플러그인은 `main.js` 맨 앞에 플러그인의 라이선스와 번들된 패키지의 라이선스 고지를 담는다. 패키지의 고지는 저장소의 [THIRD-PARTY-LICENSES.md](src/obsidian/THIRD-PARTY-LICENSES.md)와 같다.
+
+`licenses` 폴더는 `npm run build`가, 플러그인의 `THIRD-PARTY-LICENSES.md`는 `npm run build:obsidian`이 각 번들에 들어간 모듈에서 패키지를 모아 다시 만든다. 직접 고치지 않으며, 의존성을 바꾸면 두 빌드를 모두 실행한 뒤 바뀐 파일을 함께 커밋한다.

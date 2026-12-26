@@ -2,13 +2,16 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
-// Keeps a folder of Markdown files with the licenses of the packages that a build bundles, because their licenses
-// ask that copies of the software keep their notices. The folder holds an index in English and in Korean, and one file
-// per package with its license text, which is in English. The list comes from the modules of the build, so it follows
-// the dependencies without upkeep.
+// Gathers the licenses of the packages that a build bundles, because their licenses ask that copies of the software
+// keep their notices. The list comes from the modules of the build, so it follows the dependencies without upkeep.
+//
+// The desktop app keeps a folder of Markdown files, with an index in English and in Korean, and one file per package
+// with its license text, which is in English. The Obsidian plugin keeps all of its notices in one document.
 
 const INDEX_FILE_NAME = 'README.md';
 const KOREAN_INDEX_FILE_NAME = 'README.ko.md';
+const PLUGIN_NOTICES_URL = 'https://github.com/dove-creative/twin-turbo-diagrams/blob/main/src/obsidian/'
+    + 'THIRD-PARTY-LICENSES.md';
 const NODE_MODULES = '/node_modules/';
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying)(\.(md|txt))?$/i;
 
@@ -25,7 +28,8 @@ interface PackageNotice {
     version: string;
     license: string;
     fileName: string;
-    text: string;
+    /** License, source and license text in Markdown, without a heading. */
+    body: string;
 }
 
 /** Folder of the package that holds a module, or `null` for a module of the app itself. */
@@ -66,7 +70,7 @@ function describePackage(folder: string): PackageNotice {
     const license = typeof json.license === 'object' ? json.license.type : json.license ?? 'Unknown';
     const source = getSource(json);
     const licenseFile = readdirSync(folder).find((file) => LICENSE_FILE_PATTERN.test(file));
-    const lines = [`# ${json.name} ${json.version}`, '', `- License: ${license}`];
+    const lines = [`- License: ${license}`];
 
     if (source !== undefined)
         lines.push(`- Source: ${source}`);
@@ -86,8 +90,28 @@ function describePackage(folder: string): PackageNotice {
         version: json.version,
         license,
         fileName: `${json.name.replace(/^@/, '').replace('/', '-')}.md`,
-        text: `${lines.join('\n')}\n`,
+        body: lines.join('\n'),
     };
+}
+
+/** Notices of the packages that hold the modules, in the order of their names. */
+export function getPackageNotices(moduleIds: Iterable<string>): PackageNotice[] {
+    const folders = new Set<string>();
+
+    for (const moduleId of moduleIds) {
+        const packageFolder = getPackageFolder(moduleId);
+
+        if (packageFolder !== null)
+            folders.add(packageFolder);
+    }
+
+    return [...folders].map(describePackage).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** One document with the license texts of all the packages. */
+export function describeNotices(notices: PackageNotice[], introduction: string): string {
+    const sections = notices.map(({ name, version, body }) => `## ${name} ${version}\n\n${body}\n`);
+    return ['# Third-Party Licenses\n', `${introduction}\n`, ...sections].join('\n');
 }
 
 /** Texts of an index in one language. The rows of the table are the same in both. */
@@ -97,6 +121,7 @@ interface IndexTexts {
     introduction: string;
     columns: string;
     runtime: string;
+    plugin: string;
 }
 
 const INDEX_TEXTS: Record<string, IndexTexts> = {
@@ -108,6 +133,7 @@ const INDEX_TEXTS: Record<string, IndexTexts> = {
         columns: '| Package | Version | License |',
         runtime: 'The licenses of Electron and Chromium are in LICENSE.electron.txt and LICENSES.chromium.html in the '
             + 'installation folder.',
+        plugin: `The licenses of the packages in the Obsidian plugin are in [its own list](${PLUGIN_NOTICES_URL}).`,
     },
     [KOREAN_INDEX_FILE_NAME]: {
         title: '서드파티 라이선스',
@@ -117,6 +143,7 @@ const INDEX_TEXTS: Record<string, IndexTexts> = {
         columns: '| 패키지 | 버전 | 라이선스 |',
         runtime: 'Electron과 Chromium의 라이선스는 설치 폴더의 LICENSE.electron.txt와 '
             + 'LICENSES.chromium.html에 있다.',
+        plugin: `옵시디언 플러그인에 포함된 패키지의 라이선스는 [플러그인의 목록](${PLUGIN_NOTICES_URL})에 있다.`,
     },
 };
 
@@ -136,11 +163,13 @@ function describeIndex(notices: PackageNotice[], texts: IndexTexts): string {
         '',
         texts.runtime,
         '',
+        texts.plugin,
+        '',
     ].join('\n');
 }
 
 /** Writes a file only when its text changed, so a build leaves the folder untouched while the packages stay. */
-function writeIfChanged(path: string, text: string): void {
+export function writeIfChanged(path: string, text: string): void {
     let current: string | null = null;
 
     try {
@@ -159,17 +188,9 @@ export function thirdPartyNotices(folder: string): Plugin {
         name: 'third-party-notices',
         apply: 'build',
         writeBundle() {
-            const folders = new Set<string>();
-
-            for (const moduleId of this.getModuleIds()) {
-                const packageFolder = getPackageFolder(moduleId);
-
-                if (packageFolder !== null)
-                    folders.add(packageFolder);
-            }
-
-            const notices = [...folders].map(describePackage).sort((a, b) => a.name.localeCompare(b.name));
-            const files = new Map(notices.map((notice) => [notice.fileName, notice.text]));
+            const notices = getPackageNotices(this.getModuleIds());
+            const files = new Map(notices.map(({ fileName, name, version, body }) =>
+                [fileName, `# ${name} ${version}\n\n${body}\n`]));
 
             for (const [fileName, texts] of Object.entries(INDEX_TEXTS))
                 files.set(fileName, describeIndex(notices, texts));
