@@ -12,9 +12,7 @@ import {
 } from './store/editorStore';
 import { getDocumentName } from './store/fileActions';
 import { startFileSync } from './store/fileSync';
-import { hasPendingWork, subscribePendingWork } from './store/pendingWork';
 import { watchPreferences } from './store/preferences';
-import { startTables } from './ttdb/tableStore';
 import { ExportDialog } from './ui/ExportDialog';
 import { MergeMemoDialog } from './ui/MergeMemoDialog';
 import { FileDropOverlay } from './ui/FileDropOverlay';
@@ -46,8 +44,6 @@ export function App() {
 
     useShortcuts();
     useLanguageSync();
-    // The document status covers the unsaved work of the tables, so they start first.
-    useEffect(startTables, []);
     useDocumentStatusSync();
     useEffect(startFileSync, []);
     useEffect(() => watchPreferences(receivePreferences), []);
@@ -96,19 +92,15 @@ function useLanguageSync(): void {
     }, []);
 }
 
-/**
- * Mirrors the document name and unsaved state into the window title and the main process. Work beside the document
- * counts for the main process, which then asks the editor before it closes the window.
- */
+/** Mirrors the document name and unsaved state into the window title and the main process. */
 function useDocumentStatusSync(): void {
     useEffect(() => {
         let lastDirty: boolean | null = null;
 
         const sync = (state: EditorState): void => {
+            const dirty = isDirty(state);
             const name = getDocumentName(state.filePath ?? state.suggestedPath);
-            const isDocumentDirty = isDirty(state);
-            const dirty = isDocumentDirty || hasPendingWork();
-            document.title = `${isDocumentDirty ? '● ' : ''}${name} - ${APP_NAME}`;
+            document.title = `${dirty ? '● ' : ''}${name} - ${APP_NAME}`;
 
             if (dirty !== lastDirty) {
                 lastDirty = dirty;
@@ -117,12 +109,6 @@ function useDocumentStatusSync(): void {
         };
 
         sync(useEditorStore.getState());
-        const stopDocument = useEditorStore.subscribe(sync);
-        const stopWork = subscribePendingWork(() => sync(useEditorStore.getState()));
-
-        return () => {
-            stopDocument();
-            stopWork();
-        };
+        return useEditorStore.subscribe(sync);
     }, []);
 }

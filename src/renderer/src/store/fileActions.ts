@@ -24,7 +24,6 @@ import {
     useEditorStore,
     type ImportSource,
 } from './editorStore';
-import { settlePendingWork } from './pendingWork';
 import { bringPictures, embedPictures } from './pictureFiles';
 
 /** Pages that an image export takes: the active page, or every page with something on it. */
@@ -275,13 +274,10 @@ export function isSaveInProgress(): boolean {
 
 /**
  * Saves or gives up unsaved changes before the document is replaced or closed. A document with a file is saved
- * without asking, and so is the work beside it. Resolves to whether to go on.
+ * without asking. Resolves to whether to go on.
  */
 export async function settleUnsavedChanges(): Promise<boolean> {
     commitActiveField();
-
-    if (!(await settlePendingWork()))
-        return false;
 
     while (pendingSave)
         await pendingSave;

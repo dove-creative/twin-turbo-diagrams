@@ -410,103 +410,6 @@ export const ko = {
         close: "아래 패널 닫기 (')",
     },
 
-    /** Table of the CSV file that a box links to, in the bottom panel. */
-    dataTable: {
-        title: '데이터 표',
-        show: '데이터 표 보기',
-        open: '데이터 표 열기',
-        rowCount: (count: number) => `${count}행`,
-        missing: (count: number) => `없는 행을 가리키는 값 ${count}개`,
-        loading: '파일을 읽고 있습니다.',
-        unsavedDocument: '다이어그램을 저장하면 링크로 이어진 CSV 파일을 이곳에서 표로 고칠 수 있습니다.',
-        readAgain: '다시 읽기',
-        /** Why a file does not show as a table. */
-        unavailable: {
-            missing: 'CSV 파일을 찾을 수 없습니다. 상자의 링크를 확인해 주세요.',
-            'too-large': 'CSV 파일이 2MB를 넘어 표로 열 수 없습니다.',
-            'not-utf8': 'UTF-8 파일이 아니어서 고칠 수 없습니다. UTF-8로 바꿔 저장하면 표로 열 수 있습니다.',
-            refused: '이 링크는 표로 열 수 없습니다. 이 컴퓨터에 있는 CSV 파일로 이어 주세요.',
-        },
-        problems: {
-            empty: 'CSV 파일이 비어 있습니다. 첫 줄에 열 이름을 적어 주세요.',
-            openQuote: (line: number) => `${line}번째 줄에서 시작한 따옴표가 닫히지 않아 고칠 수 없습니다.`,
-            cellCount: (line: number, expected: number, actual: number) => (
-                `${line}번째 줄의 칸은 ${actual}개인데 첫 줄은 ${expected}개라서 고칠 수 없습니다.`
-            ),
-        },
-        conflict: '다른 프로그램이 파일을 바꿔 표를 저장하지 않았습니다.',
-        saveFailed: '표를 저장하지 못했습니다.',
-        rejected: (text: string) => `‘${text}’에 맞는 행이 없어 값을 바꾸지 않았습니다.`,
-        /** Differences between the box and its table, by column. */
-        issues: {
-            'no-line': (column: string) => `${column}: 어느 표를 가리키는지 알 수 없습니다. (FK: 표 이름)으로 적거나 화살표를 그어 주세요.`,
-            'no-mark': (column: string) => `${column}: 화살표는 있지만 (FK) 표기가 없습니다.`,
-            'no-target': (column: string) => `${column}: 가리키는 열을 읽을 수 없습니다.`,
-            'unknown-table': (column: string) => `${column}: (FK)에 적은 이름의 표가 이 페이지에 없거나 둘 이상입니다.`,
-            'other-table': (column: string) => `${column}: 화살표가 (FK)에 적은 표와 다른 표를 가리킵니다.`,
-        },
-        onlyInBox: (columns: string) => `상자에만 있는 열: ${columns}`,
-        onlyInTable: (columns: string) => `CSV에만 있는 열: ${columns}`,
-        toolbar: '표 편집',
-        row: '행',
-        column: '열',
-        addRow: '아래에 행 추가',
-        removeRow: '행 삭제',
-        moveRowUp: '행을 위로 옮기기 (Alt+↑)',
-        moveRowDown: '행을 아래로 옮기기 (Alt+↓)',
-        addColumn: '오른쪽에 열 추가',
-        renameColumn: '열 이름 바꾸기',
-        moveColumn: '열 옮기기',
-        removeColumn: '열 삭제',
-        dragRow: '끌어서 행 옮기기',
-        dragColumn: '끌어서 열 옮기기, 두 번 눌러 이름 바꾸기',
-        undo: '표 실행 취소 (Ctrl+Z)',
-        redo: '표 다시 실행 (Ctrl+Y)',
-        cell: (column: string, row: number) => `${column}, ${row}번째 행`,
-        pointsAt: (table: string, column: string) => `${table}의 ${column}`,
-        missingRow: (table: string) => `${table}에 없는 행입니다.`,
-        noMatch: '맞는 행이 없습니다. 번호나 이름으로 찾아 주세요.',
-        rowDialog: {
-            title: '다른 표가 가리키는 행 삭제',
-            hint: '이 행을 지우면 다음 값이 없는 행을 가리키게 됩니다.',
-            use: (table: string, column: string, count: number) => `${table}의 ${column}: ${count}행`,
-            unread: (tables: string) => `읽을 수 없어 확인하지 못한 표: ${tables}`,
-            remove: '행 삭제',
-        },
-        columnDialog: {
-            titles: { insert: '열 추가', rename: '열 이름 바꾸기', remove: '열 삭제', move: '열 옮기기' },
-            name: '열 이름',
-            emptyName: '열 이름을 적어 주세요.',
-            takenName: '이미 있는 열 이름입니다.',
-            place: '옮길 자리',
-            first: '맨 앞',
-            after: (column: string) => `${column} 다음`,
-            header: 'CSV 첫 줄',
-            headerBefore: '바꾸기 전',
-            headerAfter: '바꾼 뒤',
-            box: '상자',
-            changes: {
-                insert: '새 열의 줄을 추가하고, 상자가 한 줄만큼 길어집니다.',
-                rename: '열의 줄도 새 이름으로 바꿉니다. (FK) 표기와 설명은 그대로 둡니다.',
-                remove: '열의 줄도 지웁니다.',
-                move: '열의 줄도 같은 자리로 옮깁니다.',
-            },
-            removedLines: '그 줄에 이어진 선도 함께 지웁니다.',
-            kept: {
-                'other-rows': '상자가 열을 설명하지 않으므로 그대로 둡니다.',
-                'no-row': '상자에 이 열의 줄이 없으므로 그대로 둡니다.',
-                'same-order': '상자의 줄은 이미 그 순서이므로 그대로 둡니다.',
-                'merged-cells': '상자의 칸을 나누거나 옮길 수 없어 그대로 둡니다. 상자는 직접 고쳐 주세요.',
-            },
-            lostValues: (count: number) => `이 열에 적힌 값 ${count}개도 지워집니다.`,
-            warning: '첫 줄을 검사하는 프로그램이 있으면 그 코드도 함께 고쳐야 합니다. 되돌릴 때는 표와 다이어그램에서 '
-                + '각각 실행을 취소합니다.',
-            conflict: '다른 프로그램이 파일을 바꿔 열을 바꾸지 않았습니다. 새 내용을 확인하고 다시 해 주세요.',
-            failed: 'CSV 파일을 저장하지 못해 열과 상자를 바꾸지 않았습니다.',
-            apply: '적용',
-        },
-    },
-
     fileExplorer: {
         label: '파일 탐색기',
         width: '파일 탐색기 너비',
@@ -834,11 +737,6 @@ export const ko = {
                 + '메모를, 아무것도 고르지 않았으면 파일의 메모를 넓게 보고 고칩니다. 개요가 왼쪽에, 상세가 오른쪽에 놓입니다. '
                 + '탐색기에서 다른 텍스트 파일을 누르면 메모 자리에 그 내용을 읽기 전용으로 보여 주고, \'메모 보기\'와 '
                 + '\'파일 보기\' 버튼으로 둘 사이를 오갑니다. 탐색기와 메모 사이의 선을 끌어 탐색기 너비를 바꿉니다.',
-            'CSV 파일이 링크된 상자를 고르고 속성 패널의 \'데이터 표 열기\'를 누르면 아래 패널에 그 파일이 표로 '
-                + '나옵니다. 칸을 고르고 바로 입력하거나 `Enter`로 고치며, 고친 값은 바로 CSV에 저장됩니다. 다른 표를 가리키는 칸에는 그 행의 이름이 함께 '
-                + '보이고, 번호나 이름으로 찾아 고릅니다. 표 안의 `Ctrl+Z`는 그 표만 되돌리고, 행 번호를 '
-                + '끌거나 `Alt`+`↑` `↓`를 누르면 행을, 열 이름을 끌면 열을 옮깁니다. 열을 바꾸면 상자의 줄도 함께 '
-                + '바뀝니다. 데이터 표는 데스크톱 앱에서만 나옵니다.',
             '`[` `]` `\'`를 누르면 도형 패널, 속성 패널, 아래 패널을 보이거나 숨깁니다.',
             '선을 그릴 때 `Shift`를 누르면 수평·수직으로 맞춥니다.',
             '휠로 확대·축소하고, `Space`나 휠 버튼을 누른 채 끌어 화면을 옮깁니다.',

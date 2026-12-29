@@ -101,12 +101,11 @@ import { EditorView, type DecorationSet, type WidgetType } from '@codemirror/vie
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../src/renderer/src/styles.css';
-import { tableTests } from './ttdb';
 
 // The tests look for the Korean labels of the editor, whatever the language of the system that runs them.
 setLanguage('ko');
 
-const tests = new Map<string, () => Promise<void>>(tableTests);
+const tests = new Map<string, () => Promise<void>>();
 const IMPORT = { mergeTouching: true, recoverTtc: false };
 const TTC_IMPORT = { mergeTouching: true, recoverTtc: true };
 
@@ -5003,8 +5002,6 @@ tests.set('The bottom panel spans the canvas with the file explorer beside the m
             fileListeners.add(listener);
             return () => fileListeners.delete(listener);
         },
-        onTableChanged: () => () => undefined,
-        closeTables: () => undefined,
         setLanguage: () => {},
     } as Partial<DesktopApi> as Window['desktopApi'];
     useEditorStore.setState({ isShapePanelOpen: false, isPropertyPanelOpen: true, isBottomPanelOpen: false });

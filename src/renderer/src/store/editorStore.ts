@@ -238,8 +238,6 @@ export interface EditorState {
     isPropertyPanelOpen: boolean;
     /** Whether the bottom panel over the canvas is open. It takes the memo over from the property panel. */
     isBottomPanelOpen: boolean;
-    /** Whether the bottom panel shows the data table of a box that has one, rather than its memo. */
-    isDataTableShown: boolean;
     /** Topic of the open help dialog. */
     helpTopic: HelpTopic | null;
     /** File shown in the import dialog. */
@@ -921,16 +919,6 @@ export function togglePropertyPanel(): void {
 
 export function toggleBottomPanel(): void {
     applyPreferences({ isBottomPanelOpen: !getState().isBottomPanelOpen });
-}
-
-/** Chooses between the data table and the memo of a box that has both, for the boxes selected later as well. */
-export function setDataTableShown(isDataTableShown: boolean): void {
-    applyPreferences({ isDataTableShown });
-}
-
-/** Opens the bottom panel with the data table of the selected box. */
-export function openDataTable(): void {
-    applyPreferences({ isBottomPanelOpen: true, isDataTableShown: true });
 }
 
 export function openHelp(topic: HelpTopic): void {
@@ -2001,7 +1989,7 @@ export function setFileExplorerWidth(width: number, isDone: boolean): void {
 
 /** Takes preferences that another window of the app saved. Each open window keeps its own panels open or closed. */
 export function receivePreferences(preferences: Preferences): void {
-    const { isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen, isDataTableShown, ...shared } = preferences;
+    const { isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen, ...shared } = preferences;
     setState(shared);
 }
 

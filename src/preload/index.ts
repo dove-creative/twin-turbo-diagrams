@@ -36,9 +36,7 @@ const desktopApi: DesktopApi = {
     closeFile: () => ipcRenderer.send(IpcChannel.CloseFile),
     acceptFileChange: (content) => ipcRenderer.send(IpcChannel.AcceptFileChange, content),
     onFileChanged: (listener) => listen<[OpenedFile]>(IpcChannel.FileChanged, listener),
-    askUnsavedChanges: (isConflict, tableNames) => {
-        return ipcRenderer.invoke(IpcChannel.AskUnsavedChanges, isConflict, tableNames);
-    },
+    askUnsavedChanges: (isConflict) => ipcRenderer.invoke(IpcChannel.AskUnsavedChanges, isConflict),
     onCloseRequested: (listener) => listen<[]>(IpcChannel.CloseRequested, listener),
     closeWindow: () => ipcRenderer.send(IpcChannel.CloseWindow),
     showError: (message) => ipcRenderer.invoke(IpcChannel.ShowError, message),
@@ -46,10 +44,6 @@ const desktopApi: DesktopApi = {
     readTextFile: (path) => ipcRenderer.invoke(IpcChannel.ReadTextFile, path),
     watchTextFile: (path) => ipcRenderer.send(IpcChannel.WatchTextFile, path),
     onTextFileChanged: (listener) => listen<[string]>(IpcChannel.TextFileChanged, listener),
-    readTable: (link, documentPath) => ipcRenderer.invoke(IpcChannel.ReadTable, link, documentPath),
-    saveTable: (request) => ipcRenderer.invoke(IpcChannel.SaveTable, request),
-    closeTables: () => ipcRenderer.send(IpcChannel.CloseTables),
-    onTableChanged: (listener) => listen<[string]>(IpcChannel.TableChanged, listener),
     openLink: (link, documentPath) => ipcRenderer.invoke(IpcChannel.OpenLink, link, documentPath),
     writeClipboardText: (text) => ipcRenderer.send(IpcChannel.WriteClipboardText, text),
     showInFolder: (path) => ipcRenderer.send(IpcChannel.ShowInFolder, path),

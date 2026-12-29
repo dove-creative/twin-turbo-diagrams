@@ -61,7 +61,6 @@ import {
     isArrow,
     mergeSelectedBoxes,
     mergeSelectedCells,
-    openDataTable,
     openNodeLink,
     pasteLineStyle,
     previewLineColor,
@@ -93,7 +92,6 @@ import {
 } from '../store/editorStore';
 import { getDocumentName } from '../store/fileActions';
 import { clampSize, PROPERTY_PANEL_WIDTH } from '../store/preferences';
-import { getTableLink } from '../ttdb/relations';
 import { IconButton } from './IconButton';
 import { MemoFields } from './MemoField';
 import { ResizeHandle } from './ResizeHandle';
@@ -200,10 +198,6 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
     const parent = node.parentId === null ? undefined : nodes.find((candidate) => candidate.id === node.parentId);
     // The bottom panel over the canvas shows the memo instead.
     const isBottomPanelOpen = useEditorStore((state) => state.isBottomPanelOpen);
-    const isDataTableShown = useEditorStore((state) => state.isDataTableShown);
-    // Nothing else tells that a box has a data table while the bottom panel does not show it.
-    const hasHiddenTable = !(isBottomPanelOpen && isDataTableShown)
-        && !window.desktopApi.isEmbedded && getTableLink(node) !== null;
 
     const editLive = (patch: Partial<DiagramNode>): void => {
         updateGesture(updateNode(useEditorStore.getState().diagram, node.id, patch));
@@ -220,14 +214,6 @@ function NodeProperties({ node, nodes, range }: NodePropertiesProps) {
                     ? messages.propertyPanel.topLevel
                     : messages.propertyPanel.inside(describeNode(parent))}
             </p>
-
-            {hasHiddenTable && (
-                <div className="button-row">
-                    <button type="button" className="button" onClick={openDataTable}>
-                        {messages.dataTable.open}
-                    </button>
-                </div>
-            )}
 
             {!isBottomPanelOpen && <MemoFields owner={{ kind: 'node', id: node.id }} />}
 

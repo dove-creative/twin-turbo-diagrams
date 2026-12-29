@@ -22,7 +22,6 @@ import {
     type PictureResult,
     type SaveRequest,
     type SaveResult,
-    type TableFileResult,
     type TextFileResult,
     type UnsavedChoice,
 } from '../shared/desktopApi';
@@ -37,7 +36,6 @@ import { getMessages, setLanguage } from './messages';
 import { addPicture, copyPictures, readPicture } from './pictures';
 import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
 import { moveLocalStorage, registerRendererScheme, RENDERER_URL, serveRenderer } from './rendererPage';
-import { TableFiles } from './tableFiles';
 import { readTextFile, TextFileWatch } from './textFile';
 
 const APP_ID = 'com.dove-creative.twin-turbo-diagrams';
@@ -69,11 +67,6 @@ const documentFile = new DocumentFile((path, content) => {
 const textFileWatch = new TextFileWatch((path) => {
     if (mainWindow !== null && !mainWindow.isDestroyed())
         mainWindow.webContents.send(IpcChannel.TextFileChanged, path);
-});
-
-const tableFiles = new TableFiles((path) => {
-    if (mainWindow !== null && !mainWindow.isDestroyed())
-        mainWindow.webContents.send(IpcChannel.TableChanged, path);
 });
 
 function createMainWindow(): BrowserWindow {
@@ -115,7 +108,6 @@ function createMainWindow(): BrowserWindow {
     window.on('closed', () => {
         documentFile.dispose();
         textFileWatch.dispose();
-        tableFiles.close();
         mainWindow = null;
     });
 
@@ -362,24 +354,14 @@ function registerIpcHandlers(): void {
             : { status: 'missing' };
     });
 
-    ipcMain.handle(IpcChannel.AskUnsavedChanges, async (
-        event,
-        isConflict: boolean,
-        tableNames?: string[],
-    ): Promise<UnsavedChoice> => {
+    ipcMain.handle(IpcChannel.AskUnsavedChanges, async (event, isConflict: boolean): Promise<UnsavedChoice> => {
         const text = getMessages().unsavedChanges;
-        const names = Array.isArray(tableNames) ? tableNames.join('\n') : null;
-        let message = isConflict ? text.conflictMessage : text.message;
-
-        if (names !== null)
-            message = isConflict ? text.tableConflictMessage(names) : text.tableMessage(names);
-
         const result = await dialog.showMessageBox(getWindow(event), {
             type: 'warning',
             buttons: [isConflict ? text.overwrite : text.save, text.discard, text.cancel],
             defaultId: 0,
             cancelId: 2,
-            message,
+            message: isConflict ? text.conflictMessage : text.message,
             detail: text.detail,
         });
 
@@ -416,20 +398,6 @@ function registerIpcHandlers(): void {
     ipcMain.on(IpcChannel.WatchTextFile, (_event, path: unknown) => {
         textFileWatch.follow(typeof path === 'string' && isAbsolute(path) ? path : null);
     });
-
-    ipcMain.handle(IpcChannel.ReadTable, async (_event, link: unknown, documentPath: unknown) => {
-        const isValid = typeof link === 'string' && isDocumentPath(documentPath);
-        return isValid ? tableFiles.read(link, documentPath) : { status: 'refused' } satisfies TableFileResult;
-    });
-
-    ipcMain.handle(IpcChannel.SaveTable, async (_event, request: SaveRequest): Promise<SaveResult> => {
-        if (typeof request?.path !== 'string' || typeof request.content !== 'string')
-            throw new Error(getMessages().invalidFilePath);
-
-        return tableFiles.write(request);
-    });
-
-    ipcMain.on(IpcChannel.CloseTables, () => tableFiles.close());
 
     ipcMain.handle(IpcChannel.OpenLink, async (_event, link: string, documentPath: string | null) => {
         const target = resolveLink(link, documentPath);

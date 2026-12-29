@@ -7,14 +7,11 @@ import {
     BOTTOM_PANEL_HEIGHT_SHARE,
     getBottomPanelRect,
     setBottomPanelHeight,
-    setDataTableShown,
     toggleBottomPanel,
     useEditorStore,
 } from '../store/editorStore';
 import { getDocumentName } from '../store/fileActions';
 import { BOTTOM_PANEL_HEIGHT } from '../store/preferences';
-import { DataTableSection } from '../ttdb/DataTable';
-import { getTableLink } from '../ttdb/relations';
 import { FileExplorer } from './FileExplorer';
 import { IconButton } from './IconButton';
 import { CloseIcon } from './icons';
@@ -28,9 +25,6 @@ import { getFileName, TextFileView } from './TextFileView';
 // chooses other shapes on the canvas, and a button switches between the memo and the file. Its top edge sets its
 // height, and the line between the explorer and the memo the explorer's width. While it is open, the property panel
 // leaves the memo out.
-//
-// A box that links to a CSV file has a data table as well, which shows in place of its memo. The last choice between
-// the two holds for the other boxes with tables.
 
 /**
  * Style that moves a control at the bottom of the canvas up to stay above the bottom panel, or `undefined` while the
@@ -50,7 +44,6 @@ export function BottomPanel() {
     const selection = useEditorStore((state) => state.selection);
     const canvasSize = useEditorStore((state) => state.canvasSize);
     const bottomPanelHeight = useEditorStore((state) => state.bottomPanelHeight);
-    const isDataTableShown = useEditorStore((state) => state.isDataTableShown);
     const documentName = useEditorStore((state) => getDocumentName(state.filePath ?? state.suggestedPath));
     // Text file last picked in the file explorer, which shows in place of the memo while `isFileShown`.
     const [pickedFilePath, setPickedFilePath] = useState<string | null>(null);
@@ -61,9 +54,6 @@ export function BottomPanel() {
     const selectedCount = selection.nodeIds.length + selection.lineIds.length;
     const node = selectedCount === 1 ? diagram.nodes.find(({ id }) => id === selection.nodeIds[0]) : undefined;
     const line = selectedCount === 1 ? diagram.lines.find(({ id }) => id === selection.lineIds[0]) : undefined;
-    // An embedded editor reaches only its own file.
-    const tableLink = node === undefined || window.desktopApi.isEmbedded ? null : getTableLink(node);
-    const isTableShown = tableLink !== null && isDataTableShown && shownFilePath === null;
     // Memo to show with the name of its owner, or `undefined` while several shapes are selected.
     let memo: { owner: MemoOwner; name: string } | undefined;
 
@@ -87,43 +77,6 @@ export function BottomPanel() {
         setIsFileShown(true);
     };
 
-    const showMemo = (): void => {
-        setIsFileShown(false);
-
-        if (tableLink !== null)
-            setDataTableShown(false);
-    };
-
-    const showTable = (): void => {
-        setIsFileShown(false);
-        setDataTableShown(true);
-    };
-
-    // One button for each other view that the selection has, so that two views switch back and forth in one place.
-    const switches = (
-        <>
-            {tableLink !== null && !isTableShown && (
-                <button type="button" className="button memo-section-switch" onClick={showTable}>
-                    {messages.dataTable.show}
-                </button>
-            )}
-            {(isTableShown || shownFilePath !== null) && (
-                <button type="button" className="button memo-section-switch" onClick={showMemo}>
-                    {messages.bottomPanel.showMemo}
-                </button>
-            )}
-            {pickedFilePath !== null && shownFilePath === null && (
-                <button
-                    type="button"
-                    className="button memo-section-switch"
-                    title={pickedFilePath}
-                    onClick={() => setIsFileShown(true)}
-                >
-                    {messages.bottomPanel.showFile}
-                </button>
-            )}
-        </>
-    );
     let content;
 
     if (shownFilePath !== null) {
@@ -162,30 +115,34 @@ export function BottomPanel() {
             {/* The app around an embedded editor lists the files. */}
             {!window.desktopApi.isEmbedded && <FileExplorer onShowFile={showFile} />}
             <div className="memo-section">
-                {isTableShown ? (
-                    <DataTableSection node={node!} link={tableLink}>{switches}</DataTableSection>
-                ) : (
-                    <>
-                        {/* The title stands beside the memo, so that the memo takes the whole height of the panel. */}
-                        <div className="memo-section-heading">
-                            {shownFilePath === null ? (
-                                <>
-                                    <h2>{messages.bottomPanel.memo}</h2>
-                                    {memo !== undefined && <span className="memo-section-target">{memo.name}</span>}
-                                </>
-                            ) : (
-                                <>
-                                    <h2>{messages.bottomPanel.file}</h2>
-                                    <span className="memo-section-target" title={shownFilePath}>
-                                        {getFileName(shownFilePath)}
-                                    </span>
-                                </>
-                            )}
-                            {switches}
-                        </div>
-                        <div className="memo-section-body">{content}</div>
-                    </>
-                )}
+                {/* The title stands beside the memo, so that the memo takes the whole height of the panel. */}
+                <div className="memo-section-heading">
+                    {shownFilePath === null ? (
+                        <>
+                            <h2>{messages.bottomPanel.memo}</h2>
+                            {memo !== undefined && <span className="memo-section-target">{memo.name}</span>}
+                        </>
+                    ) : (
+                        <>
+                            <h2>{messages.bottomPanel.file}</h2>
+                            <span className="memo-section-target" title={shownFilePath}>
+                                {getFileName(shownFilePath)}
+                            </span>
+                        </>
+                    )}
+                    {/* The same button switches back and forth, once a file was picked. */}
+                    {pickedFilePath !== null && (
+                        <button
+                            type="button"
+                            className="button memo-section-switch"
+                            title={isFileShown ? undefined : pickedFilePath}
+                            onClick={() => setIsFileShown(!isFileShown)}
+                        >
+                            {isFileShown ? messages.bottomPanel.showMemo : messages.bottomPanel.showFile}
+                        </button>
+                    )}
+                </div>
+                <div className="memo-section-body">{content}</div>
                 <IconButton label={messages.bottomPanel.close} onClick={toggleBottomPanel}>
                     <CloseIcon size={16} />
                 </IconButton>

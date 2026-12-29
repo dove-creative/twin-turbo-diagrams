@@ -411,102 +411,6 @@ export const en: Messages = {
         close: "Close Bottom panel (')",
     },
 
-    dataTable: {
-        title: 'Data table',
-        show: 'Show Data Table',
-        open: 'Open Data Table',
-        rowCount: (count) => (count === 1 ? '1 row' : `${count} rows`),
-        missing: (count) => (count === 1 ? '1 value points at no row' : `${count} values point at no row`),
-        loading: 'Reading the file.',
-        unsavedDocument: 'Save the diagram to edit the CSV file that the box links to as a table here.',
-        readAgain: 'Read Again',
-        unavailable: {
-            missing: 'Could not find the CSV file. Please check the link of the box.',
-            'too-large': 'The CSV file is over 2 MB, so it does not open as a table.',
-            'not-utf8': 'The file is not in UTF-8, so it cannot be edited. Once saved in UTF-8, it opens as a table.',
-            refused: 'This link does not open as a table. Please link to a CSV file on this computer.',
-        },
-        problems: {
-            empty: 'The CSV file is empty. Please write the column names in its first line.',
-            openQuote: (line) => `The quote that starts in line ${line} never closes, so the file cannot be edited.`,
-            cellCount: (line, expected, actual) => (
-                `Line ${line} has ${actual} cells but the first line has ${expected}, so the file cannot be edited.`
-            ),
-        },
-        conflict: 'Another program changed the file, so the table was not saved.',
-        saveFailed: 'Could not save the table.',
-        rejected: (text) => `No row matches ‘${text}’, so the value did not change.`,
-        issues: {
-            'no-line': (column) => `${column}: points at an unknown table. Write (FK: Table) or draw an arrow.`,
-            'no-mark': (column) => `${column}: has an arrow, but is not marked (FK).`,
-            'no-target': (column) => `${column}: could not read the column that it points at.`,
-            'unknown-table': (column) => `${column}: no table on this page, or more than one, has the name in (FK).`,
-            'other-table': (column) => `${column}: the arrow leads to a table other than the one in (FK).`,
-        },
-        onlyInBox: (columns) => `Columns only in the box: ${columns}`,
-        onlyInTable: (columns) => `Columns only in the CSV: ${columns}`,
-        toolbar: 'Table editing',
-        row: 'Row',
-        column: 'Column',
-        addRow: 'Add Row Below',
-        removeRow: 'Delete Row',
-        moveRowUp: 'Move Row Up (Alt+↑)',
-        moveRowDown: 'Move Row Down (Alt+↓)',
-        addColumn: 'Add Column to the Right',
-        renameColumn: 'Rename Column',
-        moveColumn: 'Move Column',
-        removeColumn: 'Delete Column',
-        dragRow: 'Drag to move the row',
-        dragColumn: 'Drag to move the column, double-click to rename it',
-        undo: 'Undo in Table (Ctrl+Z)',
-        redo: 'Redo in Table (Ctrl+Y)',
-        cell: (column, row) => `${column}, row ${row}`,
-        pointsAt: (table, column) => `${column} of ${table}`,
-        missingRow: (table) => `${table} has no such row.`,
-        noMatch: 'No row matches. Search by number or name.',
-        rowDialog: {
-            title: 'Delete a Row That Other Tables Point At',
-            hint: 'Without this row, the following values point at no row.',
-            use: (table, column, count) => `${column} of ${table}: ${count === 1 ? '1 row' : `${count} rows`}`,
-            unread: (tables) => `Tables that could not be read or checked: ${tables}`,
-            remove: 'Delete Row',
-        },
-        columnDialog: {
-            titles: { insert: 'Add Column', rename: 'Rename Column', remove: 'Delete Column', move: 'Move Column' },
-            name: 'Column name',
-            emptyName: 'Please enter a column name.',
-            takenName: 'There is already a column with this name.',
-            place: 'New place',
-            first: 'First',
-            after: (column) => `After ${column}`,
-            header: 'First line of the CSV',
-            headerBefore: 'Before',
-            headerAfter: 'After',
-            box: 'Box',
-            changes: {
-                insert: 'A row for the new column is added, and the box grows by one row.',
-                rename: 'The row of the column takes the new name. Its (FK) mark and description stay.',
-                remove: 'The row of the column is deleted too.',
-                move: 'The row of the column moves to the same place.',
-            },
-            removedLines: 'The lines attached to that row are deleted with it.',
-            kept: {
-                'other-rows': 'The box does not describe the columns, so it stays as it is.',
-                'no-row': 'The box has no row for this column, so it stays as it is.',
-                'same-order': 'The rows of the box are in that order already, so it stays as it is.',
-                'merged-cells': 'The cells of the box cannot be divided or moved, so it stays as it is. Please edit the '
-                    + 'box yourself.',
-            },
-            lostValues: (count) => `The ${count === 1 ? 'value' : `${count} values`} in this column will be deleted too.`,
-            warning: 'If a program checks the first line, its code has to change as well. To go back, undo in the table '
-                + 'and in the diagram, each on its own.',
-            conflict: 'Another program changed the file, so the columns did not change. Please check the new content and '
-                + 'try again.',
-            failed: 'Could not save the CSV file, so the columns and the box did not change.',
-            apply: 'Apply',
-        },
-    },
-
     fileExplorer: {
         label: 'File explorer',
         width: 'File explorer width',
@@ -857,13 +761,6 @@ export const en: Messages = {
                 + 'Clicking another text file in the explorer shows its content read-only in place of the memo, and '
                 + 'the ‘Show Memo’ and ‘Show File’ buttons switch between the two. Drag the line between the explorer '
                 + 'and the memo to change the width of the explorer.',
-            'Select a box that links to a CSV file and press ‘Open Data Table’ in the Properties panel to show the '
-                + 'file as a table in the Bottom panel. Select a '
-                + 'cell and type, or press `Enter` to edit it, and the value is saved to the CSV at once. A cell that '
-                + 'points at another table also shows the name of that row, which you can find by number or name. '
-                + '`Ctrl+Z` in the table undoes only that table. Drag the number of a row or press `Alt`+`↑` `↓` to '
-                + 'move the row, and drag the name of a column to move the column. Changing a column '
-                + 'changes the row of the box as well. Data tables show only in the desktop app.',
             '`[` `]` `\'` show or hide the Shapes panel, the Properties panel and the Bottom panel.',
             'Hold `Shift` while drawing a line to keep it horizontal or vertical.',
             'Zoom with the wheel, and pan by dragging with `Space` or the wheel button held.',

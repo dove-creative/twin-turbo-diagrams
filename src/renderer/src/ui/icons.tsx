@@ -123,15 +123,6 @@ export const ArrowDownIcon = (props: IconProps) => (
     <Icon {...props}><path d="M12 5v14M6 13l6 6 6-6" /></Icon>
 );
 
-/** Two arrows that point past each other sideways, for columns that change places. */
-export const SwapColumnsIcon = (props: IconProps) => (
-    <Icon {...props}><path d="M4 8h16M16 4l4 4-4 4M20 16H4M8 12l-4 4 4 4" /></Icon>
-);
-
-export const RenameIcon = (props: IconProps) => (
-    <Icon {...props}><path d="M4 20l1-4L16 5l3 3L8 19z" /><path d="M14 7l3 3" /></Icon>
-);
-
 export const RefreshIcon = (props: IconProps) => (
     <Icon {...props}><path d="M20 12a8 8 0 1 1-2.3-5.7" /><path d="M20 4v5h-5" /></Icon>
 );
