@@ -36,6 +36,10 @@ const ko = {
         cancel: '취소',
         message: '저장하지 않은 변경 사항이 있습니다.',
         conflictMessage: '다른 프로그램이 파일을 바꿨고, 저장하지 않은 변경 사항이 있습니다.',
+        tableMessage: (names: string) => `데이터 표에 저장하지 못한 변경 사항이 있습니다.\n${names}`,
+        tableConflictMessage: (names: string) => (
+            `다른 프로그램이 파일을 바꿨고, 데이터 표에 저장하지 않은 변경 사항이 있습니다.\n${names}`
+        ),
         detail: '저장하지 않으면 마지막으로 저장한 뒤의 변경 사항이 사라집니다.',
     },
     emptyLink: '링크가 비어 있습니다.',
@@ -79,6 +83,10 @@ const en: MainMessages = {
         cancel: 'Cancel',
         message: 'There are unsaved changes.',
         conflictMessage: 'Another program changed the file, and there are unsaved changes.',
+        tableMessage: (names) => `Data tables have changes that could not be saved.\n${names}`,
+        tableConflictMessage: (names) => (
+            `Another program changed the file, and data tables have unsaved changes.\n${names}`
+        ),
         detail: 'Without saving, the changes since the last save are lost.',
     },
     emptyLink: 'The link is empty.',

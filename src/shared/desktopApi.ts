@@ -22,6 +22,16 @@ export type TextFileResult =
     | { status: 'binary' }
     | { status: 'too-large' };
 
+/** CSV file that a box links to, or why the editor does not show it as a table. */
+export type TableFileResult =
+    | { status: 'text'; path: string; content: string }
+    | { status: 'missing' }
+    | { status: 'too-large' }
+    /** The file has another encoding, so writing it could spoil its text. */
+    | { status: 'not-utf8'; path: string }
+    /** The link leads to no CSV file on this computer. */
+    | { status: 'refused' };
+
 export interface OpenedFile {
     path: string;
     content: string;
@@ -143,8 +153,11 @@ export interface DesktopApi {
     acceptFileChange(content: string): void;
     /** Calls the listener when another program changes the open file. Returns a function that stops listening. */
     onFileChanged(listener: (file: OpenedFile) => void): () => void;
-    /** `isConflict` tells that another program also changed the file. */
-    askUnsavedChanges(isConflict: boolean): Promise<UnsavedChoice>;
+    /**
+     * `isConflict` tells that another program also changed the file. `tableNames` are the CSV files that the changes
+     * belong to, or left out for those of the document.
+     */
+    askUnsavedChanges(isConflict: boolean, tableNames?: string[]): Promise<UnsavedChoice>;
     /** Calls the listener when the window is about to close with unsaved changes. */
     onCloseRequested(listener: () => void): () => void;
     /** Closes the window once the renderer has dealt with unsaved changes. */
@@ -161,6 +174,14 @@ export interface DesktopApi {
     watchTextFile(path: string | null): void;
     /** Calls the listener when the followed file changes. Returns a function that stops listening. */
     onTextFileChanged(listener: (path: string) => void): () => void;
+    /** Reads the CSV file that a box of a document links to, and follows it until `closeTables`. */
+    readTable(link: string, documentPath: string): Promise<TableFileResult>;
+    /** Writes a CSV file that `readTable` has read. */
+    saveTable(request: SaveRequest): Promise<SaveResult>;
+    /** Stops following the CSV files, as for another document. */
+    closeTables(): void;
+    /** Calls the listener when another program changes a CSV file. Returns a function that stops listening. */
+    onTableChanged(listener: (path: string) => void): () => void;
     /** Opens a URL or a file path. Resolves to an error message, or `null` on success. */
     openLink(link: string, documentPath: string | null): Promise<string | null>;
     /** Puts text on the clipboard. The main process writes it, so it works while the window has no focus. */
@@ -198,6 +219,10 @@ export const IpcChannel = {
     ReadTextFile: 'file:read-text',
     WatchTextFile: 'file:watch-text',
     TextFileChanged: 'file:text-changed',
+    ReadTable: 'table:read',
+    SaveTable: 'table:save',
+    CloseTables: 'table:close',
+    TableChanged: 'table:changed',
     OpenLink: 'shell:open-link',
     WriteClipboardText: 'clipboard:write-text',
     ShowInFolder: 'shell:show-in-folder',

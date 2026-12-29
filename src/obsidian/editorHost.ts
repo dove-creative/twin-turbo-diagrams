@@ -289,13 +289,17 @@ export class EditorHost implements DesktopApi {
     readonly removeRecentFile = refuse;
     readonly listFolder = refuse;
     readonly readTextFile = refuse;
+    readonly readTable = refuse;
+    readonly saveTable = refuse;
     readonly confirmOpened = ignore;
     readonly closeFile = ignore;
     readonly closeWindow = ignore;
     readonly watchTextFile = ignore;
+    readonly closeTables = ignore;
     readonly setDirty = ignore;
     readonly onCloseRequested = (): (() => void) => ignore;
     readonly onTextFileChanged = (): (() => void) => ignore;
+    readonly onTableChanged = (): (() => void) => ignore;
 }
 
 /** Creates a diagram file in a folder of the vault, with a number after its name when the name is taken. */

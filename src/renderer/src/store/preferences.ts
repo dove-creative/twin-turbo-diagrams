@@ -48,6 +48,8 @@ export interface Preferences {
     isShapePanelOpen: boolean;
     isPropertyPanelOpen: boolean;
     isBottomPanelOpen: boolean;
+    /** Whether the bottom panel shows the data table of a box that has one, rather than its memo. */
+    isDataTableShown: boolean;
 }
 
 const STORAGE_KEY = 'twin-turbo-diagrams.preferences';
@@ -65,6 +67,7 @@ const DEFAULT_PREFERENCES: Preferences = {
     isShapePanelOpen: false,
     isPropertyPanelOpen: true,
     isBottomPanelOpen: false,
+    isDataTableShown: true,
 };
 
 /** Saved preferences. A missing or damaged value falls back to its default. */
@@ -104,6 +107,7 @@ export function loadPreferences(): Preferences {
         isShapePanelOpen: readFlag('isShapePanelOpen'),
         isPropertyPanelOpen: readFlag('isPropertyPanelOpen'),
         isBottomPanelOpen: readFlag('isBottomPanelOpen'),
+        isDataTableShown: readFlag('isDataTableShown'),
     };
 }
 
@@ -111,11 +115,11 @@ export function loadPreferences(): Preferences {
 export function pickPreferences(source: Preferences): Preferences {
     const {
         language, lineStyle, plainLineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight,
-        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
+        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen, isDataTableShown,
     } = source;
     return {
         language, lineStyle, plainLineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight,
-        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
+        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen, isDataTableShown,
     };
 }
 

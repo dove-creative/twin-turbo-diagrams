@@ -353,6 +353,21 @@ The Rack and TTC conventions give meaning through the shapes of a drawing. The t
 
 The editor snaps the position and size of boxes to a 10-pixel grid, so the gap between boxes placed against each other is exactly 0. Boxes with a gap other than 0 are not considered to be placed against each other.
 
+### 5-1. Data Tables Linked to CSV Files
+
+A `"box"` whose `link` is the path of a `.csv` file is a data table that stands for that file. The data table feature of the desktop app reads boxes and lines by the rules below. The file has no fields for this feature, and the rest of the editor treats these boxes like any other.
+
+| What is read | Rule |
+| --- | --- |
+| Column name | The text of the first cell in each row below the name rows, without a trailing `(FK)` or `(FK: Table)`. It must equal a name in the first line of the CSV. |
+| A box that describes rows | A box without any name from the first line of the CSV. It is taken to describe records rather than columns, as for a table with the name of a setting in each row, so no relations are read and no columns are compared. |
+| A column that names its table | A row whose first cell ends in `(FK: Table)`, as in `Speaker (FK: Character)`. No line is needed. The table name is the file name of the CSV that a box on the same page links to, without regard to case, and `.csv` may be left out. The values are those of the `Id` column of that table, or else of its first column. With a line to the same table, they are those of the column whose row the line ends at. |
+| A column that points with a line | A line that starts at a row whose first cell ends in `(FK)` and ends at a row of another data table. The row of `fromCell` is the column that points, and the row of `toCell` is the column whose values it holds. The `from` and `to` of the line are on the same page. |
+| What is not a relation | A row with `(FK)` but neither a table name nor a line, or with a line but no `(FK)`. A name that no table on the page has, or that different files share, makes no relation either. A line that ends at a row that is no column, such as a name row, is not a relation either. |
+| Name of the row pointed at | The `Name` column of the table pointed at, or else its first column with a value that is not a number |
+
+When a column is added, deleted, renamed or moved in a data table, the editor saves the CSV first and then changes the rows of the box in the same way. Lines attached to a deleted row are deleted with it, so that they are not read as relations of another column. When editing the files directly, keep the first line of the CSV, the rows of the box and the lines attached to them in step as well.
+
 ## 6. Editing a File Open in the Editor
 
 The editor watches the file it has open, and when another program changes the file, it reads it again right away and shows it. An agent can therefore edit a file while the editor has it open.
