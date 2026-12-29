@@ -1,5 +1,6 @@
-import { FONT_SIZE, GRID_SIZE, TITLE_HEIGHT } from '../constants';
+import { FONT_SIZE, GRID_SIZE, RELATIONSHIP_MARKERS, TITLE_HEIGHT } from '../constants';
 import { getRenderOrder, measureDiagram } from '../diagram';
+import { isFigure } from '../figures';
 import { getCellRect, getChildCellIndex, getColumnCount, hasGrid } from '../grid';
 import { writeHtmlRuns } from '../htmlText';
 import { layOutLabels } from '../lineLabels';
@@ -27,6 +28,12 @@ const ARROWS: Record<LineMarker, string> = {
     'hollow-diamond': 'diamond',
     circle: 'oval',
     'hollow-circle': 'oval',
+    one: 'ERone',
+    'exactly-one': 'ERmandOne',
+    many: 'ERmany',
+    'zero-or-one': 'ERzeroToOne',
+    'one-or-many': 'ERoneToMany',
+    'zero-or-many': 'ERzeroToMany',
 };
 
 type Attributes = Record<string, string | number | undefined>;
@@ -122,6 +129,8 @@ function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures,
             ttdLineSpacing: isGrid ? undefined : getLineSpacing(node.cells[0]),
             ttdBodyFontSize: bodyFontSize === FONT_SIZE ? undefined : bodyFontSize,
             ttdFixedSize: node.fixedSize ? 1 : undefined,
+            // Without a text, it would come back as a choice mark.
+            ttdDiamond: node.type === 'diamond' ? 1 : undefined,
             ttdSummary: node.summary || undefined,
             ttdDetail: node.detail || undefined,
             link: isUrl ? link : undefined,
@@ -180,6 +189,7 @@ function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures,
         const first = points[0];
         const last = points[points.length - 1];
         const style = `rounded=0;strokeColor=${line.color};edgeStyle=none;` + (line.dashed ? 'dashed=1;' : '')
+            + (line.straight ? 'ttdStraight=1;' : '')
             + markerStyle('start', line.startMarker, line.markerSize)
             + markerStyle('end', line.endMarker, line.markerSize)
             + anchorStyle('exit', start, first, line.start.side !== undefined)
@@ -326,6 +336,11 @@ function nodeStyle(node: DiagramNode, hasChildren: boolean, pictures: EmbeddedPi
 
     const common = textStyle(first) + `dashed=${Number(first.dashed)};`;
 
+    if (isFigure(node)) {
+        const shape = node.type === 'ellipse' ? 'ellipse' : 'rhombus';
+        return `${shape};strokeColor=#111111;fillColor=${first.fill};` + common;
+    }
+
     if (isSwimlane(node)) {
         return `swimlane;startSize=${TITLE_HEIGHT};horizontal=1;collapsible=0;strokeColor=#111111;`
             + `fillColor=${first.fill};swimlaneFillColor=${node.cells[1].fill};` + common;
@@ -347,8 +362,9 @@ function cellStyle(node: DiagramNode, cell: GridCell, pictures: EmbeddedPictures
 }
 
 function markerStyle(side: 'start' | 'end', marker: LineMarker, size: number): string {
-    const fill = marker === 'arrow' || marker.startsWith('hollow-') ? 0 : 1;
-    return `${side}Arrow=${ARROWS[marker]};${side}Fill=${fill};${side}Size=${toDrawioMarkerSize(size)};`;
+    const isOpen = marker === 'arrow' || marker.startsWith('hollow-') || RELATIONSHIP_MARKERS.includes(marker);
+    return `${side}Arrow=${ARROWS[marker]};${side}Fill=${Number(!isOpen)};`
+        + `${side}Size=${toDrawioMarkerSize(size, marker)};`;
 }
 
 /**

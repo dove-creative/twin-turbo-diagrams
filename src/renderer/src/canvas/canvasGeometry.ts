@@ -1,3 +1,4 @@
+import { isFigure } from '../model/figures';
 import { containsPoint, getBottom, getCenter, getRight } from '../model/geometry';
 import {
     findCellIndex,
@@ -9,10 +10,17 @@ import {
     isSameCell,
 } from '../model/grid';
 import type { GridAxis } from '../model/gridEditing';
-import { distanceToSide, getCellAnchors, getSidePoint, snapToSide, type CellAnchor } from '../model/lineCells';
+import {
+    attachesAtMiddles,
+    distanceToSide,
+    getCellAnchors,
+    getSidePoint,
+    snapToSide,
+    type CellAnchor,
+} from '../model/lineCells';
 import { isMark } from '../model/marks';
 import { SIDE_DIRECTIONS } from '../model/routing';
-import type { CellRef, DiagramNode, LineSide, Point, Rect } from '../model/types';
+import type { CellRef, DiagramLine, DiagramNode, LineSide, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 
 // Screen-space helpers shared by hit testing and the overlay.
@@ -64,9 +72,13 @@ export function getSegmentHandlePoints(route: Point[], viewport: Viewport): [num
     return handles;
 }
 
-/** Line whose segments can be moved: the only selected item. */
-export function getShapedLineId(selection: Selection): string | null {
-    return selection.lineIds.length === 1 && selection.nodeIds.length === 0 ? selection.lineIds[0] : null;
+/** Line whose segments can be moved: the only selected item, unless it runs straight. */
+export function getShapedLine(lines: readonly DiagramLine[], selection: Selection): DiagramLine | null {
+    if (selection.lineIds.length !== 1 || selection.nodeIds.length > 0)
+        return null;
+
+    const line = lines.find((candidate) => candidate.id === selection.lineIds[0]);
+    return line === undefined || line.straight ? null : line;
 }
 
 export function toScreenRect(rect: Rect, viewport: Viewport): Rect {
@@ -79,11 +91,11 @@ export function toScreenRect(rect: Rect, viewport: Viewport): Rect {
 }
 
 /**
- * Resize handles of a selected node, in canvas coordinates. A box shows them when it is the only selected item or one
- * of several nodes, and a text only when it is the only selected item. Dragging one of several nodes moves them all,
- * and a text is often as low as one line, so such a node that is small on screen shows only the handles that leave its
- * middle free to grab. An image keeps its proportions, so it shows only its corners, and only when it is the only
- * selected item. Marks keep their size, so they show none.
+ * Resize handles of a selected node, in canvas coordinates. A box or figure shows them when it is the only selected
+ * item or one of several nodes, and a text only when it is the only selected item. Dragging one of several nodes moves
+ * them all, and a text is often as low as one line, so such a node that is small on screen shows only the handles that
+ * leave its middle free to grab. An image keeps its proportions, so it shows only its corners, and only when it is the
+ * only selected item. Marks keep their size, so they show none.
  */
 export function getResizeHandles(
     node: DiagramNode,
@@ -96,7 +108,7 @@ export function getResizeHandles(
     const isText = node.type === 'text';
     const isAlone = selection.nodeIds.length === 1;
 
-    if (isAlone ? selection.lineIds.length > 0 : node.type !== 'box')
+    if (isAlone ? selection.lineIds.length > 0 : !resizesWithOthers(node))
         return [];
 
     const handles = getResizeHandlePoints(node).filter(([handle]) => node.type !== 'image' || handle.length === 2);
@@ -116,6 +128,11 @@ export function getResizeHandles(
 
         return (handle !== 'e' && handle !== 'w') || width >= MIN_SHARED_MIDDLE_SIZE;
     });
+}
+
+/** Whether a node changes its size together with other selected nodes, as boxes and figures do. */
+export function resizesWithOthers(node: DiagramNode): boolean {
+    return node.type === 'box' || isFigure(node);
 }
 
 function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
@@ -158,8 +175,8 @@ export function getAnchorPoint(node: DiagramNode, { cell, side, position }: Anch
 /**
  * Anchors of a node that take a line end dragged to a screen point, with their distances: on each side near the point,
  * the nearest step of the grid or the middle. Inside a small box, a side reaches only halfway to the middle of the
- * box, so that the space between the sides stays free. A mark takes ends only at the middle of its sides, which reach
- * halfway as well.
+ * box, so that the space between the sides stays free. Figures and marks take ends only at the middle of their sides,
+ * which reach halfway as well, but no further on a figure than on a box.
  */
 export function getAnchorHits(
     node: DiagramNode,
@@ -174,8 +191,10 @@ export function getAnchorHits(
     return getCellAnchors(node).flatMap(({ cell, side, point }) => {
         const distanceToMiddle = Math.hypot(point.x - world.x, point.y - world.y) * zoom;
 
-        if (isMark(node))
-            return distanceToMiddle <= halfway ? [{ anchor: { cell, side }, distance: distanceToMiddle }] : [];
+        if (attachesAtMiddles(node)) {
+            const middleReach = isMark(node) ? halfway : Math.min(ANCHOR_HIT_DISTANCE, halfway);
+            return distanceToMiddle <= middleReach ? [{ anchor: { cell, side }, distance: distanceToMiddle }] : [];
+        }
 
         const rect = getCellRect(node, node.cells[findCellIndex(node, cell)]);
         const distance = distanceToSide(rect, side, world) * zoom;

@@ -29,7 +29,7 @@ The file extension is `.ttd` and the encoding is UTF-8. For example, `class.ttd`
 | --- | --- | --- |
 | `about` | String | An English sentence that tells people and agents who open the file what it is, with the address of the repository that describes the editor and the format. The editor ignores this field when reading, and on every save writes it again as the same sentence as in the example in section 8. A file without this field reads the same. |
 | `format` | String | Always `"twin-turbo-diagrams"`. |
-| `version` | Number | The version of the file format. Currently `10`. |
+| `version` | Number | The version of the file format. Currently `11`. |
 | `summary` | String | The summary of the memo attached to the whole file: a few words on what the file shows. It is written and recorded the same way as the `summary` of a box in section 3. Omitted when empty. |
 | `detail` | String | The detail of the memo attached to the whole file, which explains the file at length. It is written and recorded the same way as `summary`. Omitted when empty. |
 | `pages` | Array of pages | The pages of the document, in the order of the editor's tabs. There is at least one page. |
@@ -67,7 +67,7 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | String | A unique value that identifies the box within its page. |
-| `type` | String | `"box"` for a box, `"text"` for a text, `"image"` for a picture, `"start"` for a start mark, `"end"` for an end mark, or `"choice"` for a choice mark. A titled box is a `"box"` whose first row is a title row. For the three marks, see 3-5, and for a picture, 3-6. |
+| `type` | String | `"box"` for a box, `"ellipse"` for an ellipse, `"diamond"` for a diamond, `"text"` for a text, `"image"` for a picture, `"start"` for a start mark, `"end"` for an end mark, or `"choice"` for a choice mark. A titled box is a `"box"` whose first row is a title row. For the three marks, see 3-5, for a picture, 3-6, and for an ellipse or a diamond, 3-7. |
 | `cell` | `[row, column]` | When the parent box has several cells, the cell that this box is in, given by the row and column where the cell starts. |
 | `text` | String | The text of a box with one cell. Line breaks are `\n`. |
 | `x`, `y`, `width`, `height` | Number | The coordinates of the top left of the box, and its size. |
@@ -93,7 +93,7 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | `link` | String | The link attached to the box. It follows the link formats below. |
 | `children` | Array of boxes | The boxes that this box contains. |
 
-Optional fields (`cell`, `text`, `fixedSize`, `columns`, `rows`, `cells`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image`, `imageFit`, `summary`, `detail`, `link`, `children`) are omitted when they have no value or have the default value. A box with several cells does not write `text`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image` and `imageFit` on the box, but records them for each cell. If a box with several cells has `dashed`, all of its cells are read as dashed. A box has one summary, one detail and one link, even when it has several cells. The default background color is white, `"#ffffff"`, for a box and `"none"` for a text.
+Optional fields (`cell`, `text`, `fixedSize`, `columns`, `rows`, `cells`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image`, `imageFit`, `summary`, `detail`, `link`, `children`) are omitted when they have no value or have the default value. A box with several cells does not write `text`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image` and `imageFit` on the box, but records them for each cell. If a box with several cells has `dashed`, all of its cells are read as dashed. A box has one summary, one detail and one link, even when it has several cells. The default background color is white, `"#ffffff"`, for a box, an ellipse and a diamond, and `"none"` for a text. In this document, what is said of a box with one cell also applies to an ellipse and a diamond.
 
 ### 3-1. Cells
 
@@ -160,12 +160,12 @@ The font size and layout of the text apply to the whole cell.
 
 | Field | Value | Default |
 | --- | --- | --- |
-| `align` | Horizontal alignment: one of `"left"`, `"center"` and `"right"`. | `"center"` for a box, `"left"` for a text |
+| `align` | Horizontal alignment: one of `"left"`, `"center"` and `"right"`. | `"center"` for a box, an ellipse and a diamond, `"left"` for a text |
 | `verticalAlign` | Vertical alignment: one of `"top"`, `"middle"` and `"bottom"`. | `"middle"` |
 | `fontSize` | The font size, in pixels. | `14` |
 | `lineSpacing` | The height of a line as a percentage of the default line height. The default line height is 20/14 of the font size, which is 20 pixels for 14-pixel text. With 14-pixel text, `150` gives 30 pixels. | `100` |
 
-Fields with their default value are omitted. Boxes and titled boxes made in the editor have a font size of 12 pixels, so each of their cells records `fontSize` as `12`, while a new text is 14 pixels and omits it. A cell without `fontSize` is read as 14 pixels, whatever its kind.
+Fields with their default value are omitted. Boxes, titled boxes, ellipses and diamonds made in the editor have a font size of 12 pixels, so each of their cells records `fontSize` as `12`, while a new text is 14 pixels and omits it. A cell without `fontSize` is read as 14 pixels, whatever its kind.
 
 When the text overflows the height of its cell, the editor narrows the line spacing on screen only, down to the font size, so that as little as possible is cut off, and leaves `lineSpacing` in the file unchanged. Lines that still do not fit are hidden, but if the text is too large for even one line to fit, the first line is shown whole, beyond the cell. A text without an outline shows every line and hides none.
 
@@ -236,6 +236,29 @@ A picture is not stored inside the `.ttd`. The path in `image` points to a file 
 
 Adding a picture in the editor copies its file into an `.images` folder next to the diagram file. For example, the pictures of `class.ttd` go into `class.images`. A picture that is already in the folder of the diagram file, or in a folder inside it, is not copied, and the diagram points to that file. Deleting a picture from the diagram does not delete its file. An agent can add a picture by putting its file in the folder of the diagram file and writing the relative path in `image`.
 
+### 3-7. Ellipses and Diamonds
+
+`"ellipse"` and `"diamond"` are an ellipse and a diamond with text. In an ERD drawn in Chen's notation, an entity is a `"box"`, an attribute an `"ellipse"` and a relationship a `"diamond"`. The editor records only the shapes and does not interpret this meaning.
+
+```json
+{
+  "id": "member-id",
+  "type": "ellipse",
+  "text": "Member Id",
+  "x": 40,
+  "y": 70,
+  "width": 110,
+  "height": 50,
+  "underline": true,
+  "fontSize": 12
+}
+```
+
+- Like a box with one cell, it has `text` and text styles, `dashed`, `fill`, `summary`, `detail` and `link`, and can be inside a box. It is not divided into cells, holds no picture and contains no other boxes, so `columns`, `rows`, `cells` and `image` are not written, and are ignored if a file has them.
+- Its outline is drawn to fit the rectangle given by `x`, `y`, `width` and `height`. Without `width` and `height`, it is read as 120 by 60 pixels.
+- Its text wraps to the width of this rectangle. A long text may cross the outline near the corners of the rectangle.
+- Its connection points are the middles of its four sides, which are the corners of the diamond. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and `fromPosition` and `toPosition` are not used. An end whose side is chosen automatically also attaches to the middle of a side, but on a straight line, described in section 4, it attaches anywhere on the outline.
+
 ## 4. Lines
 
 | Field | Type | Description |
@@ -257,6 +280,7 @@ Adding a picture in the editor copies its file into an `.images` folder next to 
 | `markerSize` | Number | The size of the end markers at both ends, as a percentage of the default size. Omitted when 100. |
 | `dashed` | `true` | Draws the line dashed. |
 | `color` | String | The color of the line and its end markers, in the form `"#rrggbb"`. Omitted when it is the default color `"#111111"`. |
+| `straight` | `true` | Joins the two ends directly without bending. When omitted, the line bends at right angles. |
 | `summary` | String | The summary of the memo attached to the line: a few words on what the line stands for. It is written and recorded the same way as the `summary` of a box in chapter 3. Omitted when empty. |
 | `detail` | String | The detail of the memo attached to the line, which explains the line at length. It is written and recorded the same way as `summary`. Omitted when empty. |
 | `manualRoute` | `true` | `points` is a route that the user set by moving segments, so it is kept instead of the automatic route. Omitted for an automatic route. |
@@ -269,10 +293,16 @@ Adding a picture in the editor copies its file into an `.images` folder next to 
 | `"triangle"`, `"hollow-triangle"` | Filled triangle, hollow triangle |
 | `"diamond"`, `"hollow-diamond"` | Filled diamond, hollow diamond |
 | `"circle"`, `"hollow-circle"` | Filled circle, hollow circle |
+| `"one"` | One bar. It means one. |
+| `"exactly-one"` | Two bars. It means exactly one. |
+| `"many"` | A crow's foot. It means many. |
+| `"zero-or-one"` | A circle and a bar. It means zero or one. |
+| `"one-or-many"` | A bar and a crow's foot. It means one or many. |
+| `"zero-or-many"` | A circle and a crow's foot. It means zero or many. |
 
 An end marker is drawn with its tip on the point of its end, facing the direction in which the line leaves through that end. For example, a line whose `endMarker` is `"arrow"` is an arrow pointing at the last point of `points`. For an end connected to a box, the editor calculates the route again from the positions of the box and its cells, so when a file is opened, the coordinates of that end in `points` are used only when a cell has to be chosen, as described below. The coordinates of an unconnected end are kept as they are in the first or last point of `points`.
 
-The labels of a line are 12-pixel text in the color of the line, and have no style of their own. Their places follow from `points` and the end markers, so the file keeps only the difference from the place chosen automatically. Write the condition of a transition in a state diagram in `label`, and UML multiplicities in `startLabel` and `endLabel`. Explanations too long for a label go in `summary` and `detail`.
+The labels of a line are 12-pixel text in the color of the line, and have no style of their own. Their places follow from `points` and the end markers, so the file keeps only the difference from the place chosen automatically. Write the condition of a transition in a state diagram in `label`, and UML multiplicities in `startLabel` and `endLabel`. In an ERD, the end markers from `"one"` to `"zero-or-many"` show how many take part in a relationship, and each tells how many of the box that it touches take part. Explanations too long for a label go in `summary` and `detail`.
 
 - `label` stands at the middle of the longest segment: above a horizontal segment, or to the right of a vertical one. When segments are equally long, the one nearer to the start point is used. On a line whose `from` and `to` are the same, it stands on the outer side, away from the box.
 - `startLabel` and `endLabel` stand right beside their end points: above the segment that touches the end when it is horizontal, or to its right when it is vertical.
@@ -289,6 +319,8 @@ The route of an arrow between two boxes is determined by the relative position o
 - If the ranges of the two cells do not overlap, the route leaves from the middle of the part of the side that each cell takes up, and joins them with one bend along the axis on which the boxes are farther apart.
 - If a cell does not lie on the side that faces the other box, the route leaves from another side that the cell lies on and goes around the two boxes.
 
+A line with `straight` joins its two ends directly. An end whose side is chosen automatically heads from the middle of its cell for the other end and starts where it meets the outline, and a fixed end starts at its fixed place. The line heads for the place of the other end when that end is fixed, and for the middle of its cell otherwise. If it would leave its cell toward the inside of the box, it starts from the middle of a side that the cell lies on, the one nearest to the other end. A line whose `from` and `to` are the same goes around as described below even with `straight`.
+
 A line whose `from` and `to` are the same leaves the box and comes back to it. It goes around between two different connection points, 20 pixels away from the box and bending at right angles, and an end whose side is chosen automatically chooses the side that gives a short route with few bends. When the ends are fixed to two different places on the same side, the line goes around between them in the same way. When both ends are fixed to the same place, the line leaves from that point and comes back beside it on the same side.
 
 An end with `fromSide` or `toSide` stays in the middle of the part of the side that its cell takes up, wherever the box moves. With `fromPosition` or `toPosition`, it stays at that place instead of the middle. The route then leaves the fixed side at a right angle, and bends at right angles to go around the two boxes without crossing them. If only one end is fixed, the other end chooses, among the sides that its cell lies on, the side that gives the shortest route with the fewest bends.
@@ -297,7 +329,7 @@ A line end dropped on a side in the editor attaches at a place on the 10-pixel g
 
 When rows or columns are inserted into or deleted from a box, or cells are merged or split, line ends follow their cells. When its cell is deleted, an end moves to the neighboring cell, and when its cell is merged into another, to the merged cell. If the cell it followed is no longer an outer cell or no longer lies on the fixed side, a fixed end moves to the cell that takes up the same position on that side, and an end whose side is chosen automatically moves to the nearest outer cell.
 
-A line with `manualRoute` is drawn along `points` as they are, and every segment is horizontal or vertical. When a box moves, the middle segments stay where they are and only the end segments follow the box. An end on a fixed side stays at its place on that side, an end whose side is chosen automatically slides with its end segment along the part of the side that its cell takes up, and an unconnected end stays where it is. If the box moves past a middle segment so that an end segment would have to turn back into the box, the automatic route is drawn for as long as that lasts, and `manualRoute` is not recorded. Moving both connected boxes together moves the whole route with them. Dragging a line end to connect it again returns the line to the automatic route.
+A line with `manualRoute` is drawn along `points` as they are, and every segment is horizontal or vertical. When a box moves, the middle segments stay where they are and only the end segments follow the box. An end on a fixed side stays at its place on that side, an end whose side is chosen automatically slides with its end segment along the part of the side that its cell takes up, and an unconnected end stays where it is. If the box moves past a middle segment so that an end segment would have to turn back into the box, the automatic route is drawn for as long as that lasts, and `manualRoute` is not recorded. Moving both connected boxes together moves the whole route with them. Dragging a line end to connect it again returns the line to the automatic route. A line with `straight` does not write `manualRoute`, and `manualRoute` is ignored if a file has both.
 
 ## 5. Convention Notation and File Fields
 
@@ -336,6 +368,8 @@ Once a file has been saved, the editor saves it automatically one second after t
 
 ## 7. Earlier Versions
 
+Files of version 10 and earlier have no ellipses, diamonds, straight lines (`straight`) or end markers that show how many take part in a relationship. The editor reads such a file as it is. Earlier editors, which read files up to version 10, do not open version 11 files.
+
 Files of version 9 and earlier have no pictures. The editor reads such a file as it is. Earlier editors, which read files up to version 9, do not open version 10 files.
 
 Files of version 8 and earlier have no `fromPosition` or `toPosition`. The editor attaches the fixed ends of such a file to the middle of the part of the side. Earlier editors, which read files up to version 8, do not open version 9 files.
@@ -356,7 +390,7 @@ Version 2 files have no cells, and record a titled box as a box whose `type` is 
 - If the vertical divider of the body area, `dividerX`, lies inside the box, the body row is split into two cells at that position, and the title row becomes a cell merged across both columns. Each contained box goes into the body cell on the side where its center lies.
 - If `height` is 30 or less, the box is read as a box with one cell.
 
-Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 10 when it is saved.
+Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 11 when it is saved.
 
 ## 8. Example
 
@@ -366,7 +400,7 @@ The file below is a diagram with one page. The body of the Player titled box is 
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 10,
+  "version": 11,
   "summary": "플레이어의 체력과 능력치의 관계를 보여 준다.",
   "pages": [
     {

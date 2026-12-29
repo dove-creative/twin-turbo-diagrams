@@ -16,6 +16,8 @@ export const TEXT_PADDING = 4;
 
 export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: number }> = {
     box: { width: 120, height: 40 },
+    ellipse: { width: 120, height: 60 },
+    diamond: { width: 120, height: 60 },
     text: { width: 60, height: LINE_HEIGHT + TEXT_PADDING * 2 },
     // An image takes the size of its picture. This size is for a picture whose size is unknown.
     image: { width: 160, height: 120 },
@@ -30,6 +32,8 @@ export const DEFAULT_TITLED_BOX_SIZE = { width: 200, height: 120 };
 /** Text size of a new node, in pixels. */
 export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
     box: 12,
+    ellipse: 12,
+    diamond: 12,
     text: FONT_SIZE,
     image: FONT_SIZE,
     start: FONT_SIZE,
@@ -37,9 +41,11 @@ export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
     choice: FONT_SIZE,
 };
 
-/** Background of a new node. Only boxes have one. */
+/** Background of a new node. Only boxes and figures have one. */
 export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
     box: '#ffffff',
+    ellipse: '#ffffff',
+    diamond: '#ffffff',
     text: 'none',
     image: 'none',
     start: 'none',
@@ -79,6 +85,16 @@ export const TEXT_COLOR_SWATCHES: ColorSwatch[] = [
     { color: '#9333ea', name: 'purple' },
 ];
 
+/** Markers that tell how many entities take part in a relationship, as in crow's foot notation. */
+export const RELATIONSHIP_MARKERS: readonly LineMarker[] = [
+    'one',
+    'exactly-one',
+    'many',
+    'zero-or-one',
+    'one-or-many',
+    'zero-or-many',
+];
+
 export const LINE_MARKERS: readonly LineMarker[] = [
     'none',
     'arrow',
@@ -88,6 +104,7 @@ export const LINE_MARKERS: readonly LineMarker[] = [
     'hollow-diamond',
     'circle',
     'hollow-circle',
+    ...RELATIONSHIP_MARKERS,
 ];
 
 export const LINE_SIDES: readonly LineSide[] = ['top', 'right', 'bottom', 'left'];
@@ -106,6 +123,12 @@ export const MARKER_DIMENSIONS: Record<Exclude<LineMarker, 'none'>, { length: nu
     'hollow-diamond': { length: 24, halfWidth: 9 },
     circle: { length: 14, halfWidth: 7 },
     'hollow-circle': { length: 14, halfWidth: 7 },
+    one: { length: 7, halfWidth: 7 },
+    'exactly-one': { length: 14, halfWidth: 7 },
+    many: { length: 14, halfWidth: 7 },
+    'zero-or-one': { length: 24, halfWidth: 7 },
+    'one-or-many': { length: 18, halfWidth: 7 },
+    'zero-or-many': { length: 24, halfWidth: 7 },
 };
 
 export const DEFAULT_MARKER_SIZE = 100;

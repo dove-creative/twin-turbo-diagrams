@@ -1,6 +1,6 @@
 import { findCellIndex, getCellRect, getRangeRect, type CellRange } from '../model/grid';
 import { isMark } from '../model/marks';
-import type { CellRef, DiagramNode, Point, Rect } from '../model/types';
+import type { CellRef, DiagramLine, DiagramNode, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
 import {
     getAnchorKey,
@@ -11,7 +11,7 @@ import {
     getGridLineSegments,
     getResizeHandles,
     getSegmentHandlePoints,
-    getShapedLineId,
+    getShapedLine,
     hasResizeHandles,
     toScreen,
     toScreenRect,
@@ -41,6 +41,7 @@ export const EMPTY_OVERLAY: OverlayState = {
 
 interface OverlayProps {
     nodeMap: ReadonlyMap<string, DiagramNode>;
+    lines: readonly DiagramLine[];
     routes: ReadonlyMap<string, Point[]>;
     selection: Selection;
     viewport: Viewport;
@@ -84,10 +85,10 @@ export function Overlay(props: OverlayProps) {
         }));
     });
     const gridNode = props.showsGridControls ? getGridEditNode(nodeMap, selection) : null;
-    const shapedLineId = getShapedLineId(selection);
-    const segmentHandles = shapedLineId === null
+    const shapedLine = getShapedLine(props.lines, selection);
+    const segmentHandles = shapedLine === null
         ? []
-        : getSegmentHandlePoints(routes.get(shapedLineId) ?? [], viewport);
+        : getSegmentHandlePoints(routes.get(shapedLine.id) ?? [], viewport);
 
     // The anchors would cover a mark, so its lines start only from the handles around it.
     const showsHoverAnchors = props.showConnectionHandles && hoveredNode !== null && !isMark(hoveredNode)

@@ -1,5 +1,6 @@
 import { getMessages } from '../../i18n/messages';
-import type { Paper } from '../types';
+import { MARKER_DIMENSIONS, RELATIONSHIP_MARKERS } from '../constants';
+import type { LineMarker, Paper } from '../types';
 
 export interface DrawioPage {
     name: string;
@@ -12,17 +13,28 @@ export const A4: Paper = { width: 827, height: 1169, scale: 1, visible: true };
 export const DRAWIO_MARKER_SIZE = 6;
 
 /**
- * Marker size in the editor's percent for a draw.io marker size. draw.io draws a marker of size `size` as long as the
- * size and the 1 pixel stroke together, and an editor marker is 20 pixels long at 100%.
+ * How long the part of a marker that both programs draw alike is in the editor at 100%, and how much longer than its
+ * size draw.io draws it. draw.io draws an arrow as long as its size and the 1 pixel stroke together, and the crow's
+ * foot of a relationship marker, which the bars and circles follow, a pixel longer.
  */
-export function fromDrawioMarkerSize(size: number): number {
-    return Math.round((size + 1) * 5);
+function getMarkerScale(marker: LineMarker): { length: number; extra: number } {
+    return RELATIONSHIP_MARKERS.includes(marker)
+        ? { length: MARKER_DIMENSIONS.many.length, extra: 2 }
+        : { length: MARKER_DIMENSIONS.arrow.length, extra: 1 };
+}
+
+/** Marker size in the editor's percent for a draw.io marker size. */
+export function fromDrawioMarkerSize(size: number, marker: LineMarker): number {
+    const { length, extra } = getMarkerScale(marker);
+    return Math.round((size + extra) * 100 / length);
 }
 
 /** draw.io marker size for a marker size in the editor's percent. */
-export function toDrawioMarkerSize(percent: number): number {
-    return Math.max(1, percent / 5 - 1);
+export function toDrawioMarkerSize(percent: number, marker: LineMarker): number {
+    const { length, extra } = getMarkerScale(marker);
+    return Math.max(1, percent * length / 100 - extra);
 }
+
 const MAX_PAGE_BYTES = 64 * 1024 * 1024;
 
 export function readDrawioPages(content: string): DrawioPage[] {

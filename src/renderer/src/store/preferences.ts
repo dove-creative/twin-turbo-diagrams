@@ -12,6 +12,7 @@ export const DEFAULT_LINE_STYLE: LineStyle = {
     markerSize: DEFAULT_MARKER_SIZE,
     dashed: false,
     color: DEFAULT_LINE_COLOR,
+    straight: false,
 };
 
 /** Style of a new plain line, one without end markers, until the user sets another. */
@@ -168,6 +169,7 @@ function readLineStyle(value: unknown, fallback: LineStyle): LineStyle {
         color: typeof value.color === 'string' && /^#[0-9a-f]{6}$/.test(value.color)
             ? value.color
             : fallback.color,
+        straight: typeof value.straight === 'boolean' ? value.straight : fallback.straight,
     };
 }
 

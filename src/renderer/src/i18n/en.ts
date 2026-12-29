@@ -26,6 +26,8 @@ export const en: Messages = {
 
     nodeTypes: {
         box: 'Box',
+        ellipse: 'Ellipse',
+        diamond: 'Diamond',
         text: 'Text',
         image: 'Picture',
         start: 'Start mark',
@@ -60,6 +62,12 @@ export const en: Messages = {
         'hollow-diamond': 'Hollow diamond',
         circle: 'Filled circle',
         'hollow-circle': 'Hollow circle',
+        one: 'One (bar)',
+        'exactly-one': 'Exactly one (two bars)',
+        many: 'Many (crow\'s foot)',
+        'zero-or-one': 'Zero or one (circle and bar)',
+        'one-or-many': 'One or many (bar and crow\'s foot)',
+        'zero-or-many': 'Zero or many (circle and crow\'s foot)',
     },
 
     pages: {
@@ -140,7 +148,7 @@ export const en: Messages = {
         tables: 'Tables come in as cells.',
         unsupportedShapes: 'Unsupported shapes become rectangles.',
         shapeEffects: 'Rounded corners, rotation, gradients and shadows are left out.',
-        borders: 'Border colors and widths are reset to the default.',
+        borders: 'Border colors, widths and double lines are reset to the default.',
         textAlignment: 'Unsupported text alignment is reset to the default alignment.',
         lowHeaders: 'Low title areas grow to 30px, and the shapes inside move down as much.',
         headerHeights: 'Title areas are set to a height of 30px.',
@@ -243,6 +251,8 @@ export const en: Messages = {
         start: 'A filled circle where a flow starts',
         end: 'A circle in a ring where a flow ends',
         choice: 'A diamond where a flow branches on a condition',
+        ellipse: 'An ellipse with its text in the middle, such as an attribute in an ERD',
+        diamond: 'A diamond with its text in the middle, such as a relationship in an ERD',
         shapeTitle: (description, key) => `${description}\nDrag it onto the canvas or click it to add it. `
             + `On the canvas, ${key} adds it at the mouse.`,
         textSample: 'Aa',
@@ -463,10 +473,12 @@ export const en: Messages = {
         deleteRows: 'Delete Rows',
         detachCells: 'Detach Cells',
         cellsHint: 'Click a cell of the selected box to select it, and Shift+click to select several. Drag the lines '
-            + 'between cells to resize them. Select a whole row or column and press ‘Detach Cells’ to make those cells '
-            + 'a new box in the same place.',
-        defaultStyleHint: 'New arrows take these end markers, marker size, dash and color.',
-        defaultPlainStyleHint: 'Lines drawn with the Line tool take this marker size, dash and color.',
+            + 'between cells to resize them. Drag a selected row or column to reorder it within the box. Select a '
+            + 'whole row or column and press ‘Detach Cells’ to make those cells a new box in the same place.',
+        defaultStyleHint: 'New arrows take these end markers, marker size, dash and color, and run straight or bent as '
+            + 'this one does.',
+        defaultPlainStyleHint: 'Lines drawn with the Line tool take this marker size, dash and color, and run straight '
+            + 'or bent as this one does.',
         defaultStyleMixed: 'Select lines that share one style to make it the default style.',
         defaultStyleCurrent: 'This is the default arrow style. New arrows take this style.',
         defaultPlainStyleCurrent: 'This is the default line style. Lines drawn with the Line tool take this style.',
@@ -475,11 +487,14 @@ export const en: Messages = {
         styleEnd: (marker) => `End ${marker}`,
         dashed: 'Dashed',
         solid: 'Solid',
+        straight: 'Straight line',
+        straightTitle: 'Joins both ends directly instead of bending at right angles.',
         copyStyle: 'Copy Style',
         copyStyleTitle: 'Copy style (Ctrl+Shift+C)',
         pasteStyle: 'Paste Style',
         pasteStyleTitle: 'Paste style (Ctrl+Shift+V)',
-        styleClipboardHint: 'Copies the end markers, marker size, dash and color to paste them onto other lines.',
+        styleClipboardHint: 'Copies the end markers, marker size, dash, color and straightness to paste them onto '
+            + 'other lines.',
         copiedStyle: (style) => `Copied style: ${style}`,
         lineLabels: 'Line labels',
         labelPlaces: { start: 'Start', middle: 'Middle', end: 'End' },
@@ -495,6 +510,8 @@ export const en: Messages = {
         lineEnd: 'End: ',
         route: 'Route',
         routeHint: 'Select a line and drag the dot in the middle of a segment to move the route by grid steps.',
+        straightRouteHint: 'The route of a straight line cannot be moved. Turn off ‘Straight line’ to bend it at '
+            + 'right angles.',
         resetRoute: 'Use Automatic Route',
         selectedCount: (value) => `${value} selected`,
         arrowCount: (value) => count(value, 'arrow', 'arrows'),
@@ -557,6 +574,7 @@ export const en: Messages = {
                 rows: [
                     ['Add a box, titled box or line', ['1', '2', '3']],
                     ['Add a start, end or choice mark', ['4', '5', '6']],
+                    ['Add an ellipse or diamond', ['7', '8']],
                     ['Add a box', ['B']],
                     ['Type a text at the mouse', ['T']],
                     ['Select tool', ['V']],
@@ -579,6 +597,7 @@ export const en: Messages = {
                     ['Bold, italic, underline', ['Ctrl+B', 'Ctrl+I', 'Ctrl+U']],
                     ['Larger and smaller text', ['Ctrl+Shift+>', 'Ctrl+Shift+<']],
                     ['Move by a pixel, move by a grid step', ['Arrow keys', 'Shift+Arrow keys']],
+                    ['Move selected rows up or down, columns left or right', ['Alt+Arrow keys']],
                     ['From cells back to the box, clear the selection', ['Esc']],
                 ],
             },
@@ -587,6 +606,7 @@ export const en: Messages = {
                 rows: [
                     ['Move out of the parent or into another cell', ['Ctrl+Drag']],
                     ['Select several cells of the selected box', ['Shift+Click']],
+                    ['Move selected rows or columns within the box', ['Drag']],
                     ['Open a link', ['Ctrl+Click']],
                     ['Add to or remove from the selection', ['Shift+Click']],
                     ['Move a copy', ['Alt+Drag']],
@@ -622,6 +642,10 @@ export const en: Messages = {
             '`4` `5` `6` add the start, end and choice marks, which show where a flow starts, ends and branches. They '
                 + 'move, take arrows and hold memos as boxes do, and keep their size. Write the conditions of a choice '
                 + 'as labels of its arrows.',
+            '`7` `8` add an ellipse and a diamond that hold text. In an ERD, ellipses are attributes and diamonds are '
+                + 'relationships. They move, resize and take text, a background color and a dashed border as boxes do, '
+                + 'but they cannot be divided into cells or hold other boxes. A fixed line end attaches to the middle '
+                + 'of one of their four sides.',
             'A box dropped inside another box goes into it. Several boxes dropped together keep their arrangement, and '
                 + 'a cell that is too small grows to hold them all.',
             'When you drag boxes from inside and outside a box together, those outside go in only when the box held '
@@ -670,6 +694,11 @@ export const en: Messages = {
                 + 'pictures. Select a whole row or column and press `Delete` to delete it, together with the boxes '
                 + 'inside and the lines attached to them. A border between a dashed cell and a solid one is drawn solid. A titled box is a '
                 + 'box with a title row above its body row.',
+            'Select a whole row and drag it up or down, or a whole column and drag it left or right, to change its '
+                + 'place within the box. `Alt`+`Arrow keys` move it one place at a time. Under a cell merged across '
+                + 'several columns, such as a title, selecting all the cells below it is enough to move the column. '
+                + 'Rows and columns cannot go where they would split a merged cell. To move the box, drag a cell that '
+                + 'is not selected, or press `Esc` to deselect the cells first.',
             'Select two boxes in the same cell that touch top to bottom with equal widths, or side by side with equal '
                 + 'heights, and ‘Merge Boxes’ in the Properties panel makes them one box. The memo of the box selected '
                 + 'first is kept, and if you selected both at once and both have memos, you are asked which to keep.',
@@ -678,13 +707,20 @@ export const en: Messages = {
                 + 'the original box.',
             'Drag one of the dots that appear when the mouse is over a box to connect an arrow.',
             'Select a line and press ‘Set as Default Style’ in the Properties panel, and new arrows take its end '
-                + 'markers, marker size, dash and color. Select a line without end markers instead, and lines drawn '
-                + 'with the Line tool take its marker size, dash and color.',
+                + 'markers, marker size, dash, color and straightness. Select a line without end markers instead, and '
+                + 'lines drawn with the Line tool take its marker size, dash, color and straightness.',
+            'Lines bend at right angles. Turn on ‘Straight line’ in the Properties panel to join both ends directly '
+                + 'at any angle. An end dropped inside a box points at the middle of the box, and one dropped on a '
+                + 'connection point stays there.',
+            'The bar, circle and crow\'s foot among the end markers tell how many take part in a relationship. A bar '
+                + 'is one, a circle is zero and a crow\'s foot is many, so a circle with a crow\'s foot is zero or '
+                + 'many.',
             'Choose the color of a line under ‘Line color’ in the Style section of the Properties panel. Its end '
                 + 'markers take the same color.',
             'Choose a marker size from the list, or click the number, type a whole number from 10 to 500 and press '
-                + '`Enter`. ‘Copy Style’ (`Ctrl+Shift+C`) copies the end markers, marker size, dash and color of a '
-                + 'line. Select other lines and press ‘Paste Style’ (`Ctrl+Shift+V`) to give them the same style.',
+                + '`Enter`. ‘Copy Style’ (`Ctrl+Shift+C`) copies the end markers, marker size, dash, color and '
+                + 'straightness of a line. Select other lines and press ‘Paste Style’ (`Ctrl+Shift+V`) to give them '
+                + 'the same style.',
             'With boxes and lines selected together, such as everything after `Ctrl+A`, the arrow settings at the '
                 + 'bottom of the Properties panel and pasting a style apply only to arrows, which have end markers. '
                 + 'Lines without end markers stay as they are.',

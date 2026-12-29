@@ -1,6 +1,7 @@
 import resources from '../guidelines/blackthunder-conventions/conventions/resources/resources.drawio?raw';
 import classSample from '../samples/class.ttd?raw';
 import stateSample from '../samples/state.ttd?raw';
+import erdSample from '../samples/erd.ttd?raw';
 import ttcSample from '../samples/ttc.ttd?raw';
 import type {
     DesktopApi, ExportFormat, ExportRequest, FolderEntry, OpenedFile, OpenFileSource, TextFileResult,
@@ -8,11 +9,14 @@ import type {
 import { resolveLanguage } from '../src/shared/language';
 import { App } from '../src/renderer/src/App';
 import { Canvas } from '../src/renderer/src/canvas/Canvas';
-import { getResizeHandles } from '../src/renderer/src/canvas/canvasGeometry';
+import { getAnchorHits, getResizeHandles, getShapedLine } from '../src/renderer/src/canvas/canvasGeometry';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
+import { getMarkerPath } from '../src/renderer/src/canvas/lineMarkers';
 import { getLanguage, getMessages, setLanguage } from '../src/renderer/src/i18n/messages';
 import { DEFAULT_NODE_FONT_SIZES, FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
-import { LINE_MARKERS, LINE_SIDES } from '../src/renderer/src/model/constants';
+import {
+    LINE_MARKERS, LINE_SIDES, MARKER_DIMENSIONS, RELATIONSHIP_MARKERS,
+} from '../src/renderer/src/model/constants';
 import {
     alignOrigin, buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment,
     measureDiagram, moveItems, ORIGIN_MARGIN, removeItems, updateNode,
@@ -42,8 +46,8 @@ import { crossesRect, layOutLabels } from '../src/renderer/src/model/lineLabels'
 import { searchBoxes } from '../src/renderer/src/model/boxSearch';
 import { describeSelection } from '../src/renderer/src/model/selectionReference';
 import {
-    canSeparateGridLines, getBoxMerge, insertCellBeside, insertGridLine, mergeBoxes, mergeGridCells, moveGridLine,
-    removeGridLines, resizeBox, separateGridLines, splitGridCells, updateCells, type GridAxis, type ResizeMode,
+    canSeparateGridLines, getBoxMerge, getMovableLines, insertCellBeside, insertGridLine, mergeBoxes, mergeGridCells,
+    moveGridLine, removeGridLines, reorderGridLines, resizeBox, separateGridLines, splitGridCells, updateCells, type GridAxis, type ResizeMode,
 } from '../src/renderer/src/model/gridEditing';
 import { getManualRoute, moveSegment, routeLine, SIDE_DIRECTIONS } from '../src/renderer/src/model/routing';
 import type {
@@ -352,6 +356,206 @@ tests.set('Marks have no text, keep their size and take lines at the middle of t
     check(diamond.getAttribute('points') === '10,0.71 19.29,10 10,19.29 0.71,10', 'diamond');
     check(diamond.getAttribute('transform') === 'translate(300 0)', 'in its place');
     check(formatRoute(routeLine(branch, buildNodeMap(branches))) === '220,20 260,20 260,10 300,10', 'corner');
+});
+
+/** An ellipse or a diamond of 120 by 60 pixels with a text. */
+function figure(id: string, type: 'ellipse' | 'diamond', x: number, y: number, text = id): DiagramNode {
+    const node = createNode(type, { x, y }, null);
+    return { ...node, id, cells: node.cells.map((cell) => ({ ...cell, text })) };
+}
+
+tests.set('Figures hold a text, resize as boxes do and take lines at the middle of their sides', async () => {
+    const attribute = figure('e', 'ellipse', 0, 0, 'City');
+    const relationship = figure('d', 'diamond', 200, 0, 'Pay');
+    relationship.cells = relationship.cells.map((cell) => ({ ...cell, fill: '#333333', color: '#ffffff', bold: true }));
+    const diagram: Diagram = { nodes: [attribute, relationship, box('a', 200, 200)], lines: [
+        link('ed', 'e', undefined, 'd', undefined), link('da', 'd', 'bottom', 'a', undefined),
+    ] };
+    const text = serializeDiagram(diagram);
+    const [saved] = JSON.parse(text).pages[0].nodes;
+    check(JSON.stringify(saved) === '{"id":"e","type":"ellipse","text":"City","x":0,"y":0,"width":120,"height":60,'
+        + '"fontSize":12}', 'saved figure ' + JSON.stringify(saved));
+    check(serializeDiagram(parseDiagram(text)) === text, 'saved again');
+    await roundTrip(diagram);
+
+    // A file may leave out the size of a figure. Cells and pictures written into one are not read.
+    const file = JSON.parse(text);
+    file.pages[0].nodes = [{
+        id: 'e', type: 'diamond', x: 0, y: 0, text: 'x', image: 'a.png', columns: [60, 60],
+        cells: [{ row: 0, column: 0 }, { row: 0, column: 1 }],
+    }];
+    file.pages[0].lines = [];
+    const [read] = parseDiagram(JSON.stringify(file)).nodes;
+    check(read.type === 'diamond' && read.width === 120 && read.height === 60, 'default size');
+    check(getNodeName(read) === 'x' && read.cells.length === 1 && !read.cells[0].picture, 'one cell without a picture');
+
+    const nodeMap = buildNodeMap(diagram);
+    check(formatRoute(routeLine(diagram.lines[0], nodeMap)) === '120,30 200,30', 'between the corners');
+    check(formatRoute(routeLine(diagram.lines[1], nodeMap)) === '260,60 260,200', 'from the bottom corner');
+    // Off the middle of a side, an end has no place on the outline.
+    const off = link('off', 'e', 'top', 'a', undefined);
+    off.start.position = 20;
+    check(getEndPosition(attribute, off.start) === undefined, 'no place beside the middle');
+    const viewport = { x: 0, y: 0, zoom: 1 };
+    check(getAnchorHits(attribute, { x: 63, y: 4 }, viewport)[0]?.anchor.side === 'top', 'near the middle');
+    check(getAnchorHits(attribute, { x: 20, y: 0 }, viewport).length === 0, 'nothing at the corner of the rectangle');
+
+    // Figures resize together with boxes, take styles and no cells, and hold no nodes.
+    loadDocument(toDocument(diagram), null);
+    const get = useEditorStore.getState;
+    const find = (id: string) => get().diagram.nodes.find((node) => node.id === id)!;
+    setSelection({ nodeIds: ['e', 'a'], lineIds: [] });
+    check(getResizeHandles(attribute, get().selection, viewport).length === 8, 'handles with a box');
+    const resized = resizeBox(diagram, 'e', 'e', { x: 150, y: 30 }, { symmetric: false, proportional: false },
+        ['e', 'a']);
+    check(resized.nodes[0].width === 150 && resized.nodes[2].width === 150, 'resized with a box');
+    setSelection({ nodeIds: ['e'], lineIds: [] });
+    toggleStyle('underline');
+    toggleStyle('dashed');
+    setNodeFill(['e'], '#8ce69d');
+    const [cell] = find('e').cells;
+    check(cell.underline && cell.dashed && cell.fill === '#8ce69d', 'styled');
+    check(insertGridLine(get().diagram, 'e', 'column', 1) === get().diagram, 'no more cells');
+    insertPaletteItem('ellipse', getCenter(find('d')));
+    const inserted = get().diagram.nodes.at(-1)!;
+    check(inserted.type === 'ellipse' && inserted.parentId === null, 'nothing goes into a diamond');
+    insertPaletteItem('diamond', getCenter(find('a')));
+    check(get().diagram.nodes.at(-1)!.parentId === 'a', 'a figure goes into a box');
+
+    const svg = readSvg(drawDiagram({ nodes: [find('e'), relationship], lines: [] })!.toSvg());
+    const ellipse = svg.querySelector('ellipse')!;
+    check(ellipse.getAttribute('rx') === '59.5' && ellipse.getAttribute('ry') === '29.5', 'inside the node');
+    check(ellipse.getAttribute('fill') === '#8ce69d' && ellipse.hasAttribute('stroke-dasharray'), 'fill and dashes');
+    const diamond = svg.querySelector('polygon')!;
+    check(diamond.getAttribute('points') === '60,0.56 118.88,30 60,59.44 1.12,30', diamond.getAttribute('points')!);
+    check(diamond.getAttribute('fill') === '#333333', 'filled diamond');
+    check([...svg.querySelectorAll('text')].map((item) => item.textContent).join() === 'City,Pay', 'texts');
+});
+
+tests.set('Straight lines join two shapes at any angle, from outline to outline', async () => {
+    const straight = (line: DiagramLine): DiagramLine => ({ ...line, straight: true });
+    const nodes = [
+        box('a', 0, 0), box('b', 200, 200), figure('e', 'ellipse', 200, 0), figure('d', 'diamond', 0, 200),
+    ];
+    const diagram: Diagram = { nodes, lines: [] };
+    const nodeMap = buildNodeMap(diagram);
+    const route = (line: DiagramLine) => formatRoute(routeLine(straight(line), nodeMap)
+        .map(({ x, y }) => ({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 })));
+
+    // A box of 120 by 40 whose line leaves through the bottom at 45 degrees.
+    const between = route(link('l', 'a', undefined, 'b', undefined));
+    check(between === '80,40 240,200', 'boxes ' + between);
+    const [from, to] = routeLine(straight(link('l', 'e', undefined, 'd', undefined)), nodeMap);
+    const share = (point: Point, id: string) => {
+        const { x, y, width, height } = nodeMap.get(id)!;
+        return [(point.x - x) / width * 2 - 1, (point.y - y) / height * 2 - 1].map(Math.abs);
+    };
+    check(Math.abs(Math.hypot(...share(from, 'e')) - 1) < 0.001, 'on the ellipse');
+    check(Math.abs(share(to, 'd')[0] + share(to, 'd')[1] - 1) < 0.001, 'on the diamond');
+    check(route(link('l', 'a', 'right', 'e', 'bottom')) === '120,20 260,60', 'fixed ends stay on their sides');
+    const free = { ...link('l', 'a', undefined, 'b', undefined), end: { nodeId: null, x: 60, y: 300 } };
+    check(route(free) === '60,40 60,300', 'free end');
+    const loop = link('l', 'a', 'right', 'a', 'top');
+    check(formatRoute(routeLine(straight(loop), nodeMap)) === formatRoute(routeLine(loop, nodeMap)), 'a loop bends');
+
+    // A cell between two others lies on the left and right sides only, so its line leaves through one of them.
+    const rows = insertGridLine(insertGridLine({ nodes: [{ ...box('r', 0, 0), height: 120 }, box('b', 200, 300)],
+        lines: [] }, 'r', 'row', 1), 'r', 'row', 2);
+    const middle = link('l', 'r', undefined, 'b', undefined);
+    middle.start.cell = { row: 1, column: 0 };
+    const [leaving] = routeLine(straight(middle), buildNodeMap(rows));
+    const cellRect = getCellRect(rows.nodes[0], rows.nodes[0].cells[1]);
+    check(leaving.x === 120 && leaving.y === getCenter(cellRect).y, `from the row ${leaving.x},${leaving.y}`);
+
+    // A straight line is saved as one and keeps no route of its own, in files and in draw.io.
+    const manualRoute = [{ x: 60, y: 40 }, { x: 60, y: 100 }, { x: 260, y: 100 }, { x: 260, y: 200 }];
+    const shaped = { ...link('ab', 'a', undefined, 'b', undefined), manualRoute };
+    const lines = [link('ed', 'e', 'left', 'd', undefined), link('ad', 'a', undefined, 'd', undefined)].map(straight);
+    const text = serializeDiagram({ nodes, lines: [straight(shaped), ...lines] });
+    check(text.split('"straight": true').length === 4 && !text.includes('manualRoute'), 'saved');
+    check(serializeDiagram(parseDiagram(text)) === text, 'saved again');
+    await roundTrip(parseDiagram(text));
+
+    // The panel makes a line straight, which gives up the route that the user shaped.
+    loadDocument(toDocument({ nodes, lines: [shaped] }), null);
+    const get = useEditorStore.getState;
+    setSelection({ nodeIds: [], lineIds: ['ab'] });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    root.render(createElement(PropertyPanel));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    await settle();
+
+    try {
+        check(getShapedLine(get().diagram.lines, get().selection)?.id === 'ab', 'segments to move');
+        const toggle = [...container.querySelectorAll('label')]
+            .find((label) => label.textContent === '직선으로 잇기')!.querySelector('input')!;
+        toggle.click();
+        await settle();
+        const [line] = get().diagram.lines;
+        check(line.straight && line.manualRoute === undefined && toggle.checked, 'made straight');
+        check(getShapedLine(get().diagram.lines, get().selection) === null, 'no segments to move');
+        undo();
+        check(!get().diagram.lines[0].straight && get().diagram.lines[0].manualRoute !== undefined, 'undone');
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('Relationship markers stay within their size and come from draw.io and back', async () => {
+    for (const marker of RELATIONSHIP_MARKERS) {
+        const { length, halfWidth } = MARKER_DIMENSIONS[marker as Exclude<LineMarker, 'none'>];
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        path.setAttribute('d', getMarkerPath(marker, 200)!);
+        svg.append(path);
+        document.body.append(svg);
+        const { x, y, width, height } = path.getBBox();
+        svg.remove();
+        const isInside = Math.abs(x + length * 2) < 0.01 && Math.abs(x + width) < 0.01
+            && Math.abs(y + halfWidth * 2) < 0.01 && Math.abs(height - halfWidth * 4) < 0.01;
+        check(isInside, `${marker}: ${x},${y} ${width}x${height}`);
+    }
+
+    // The attributes, entities and relationships of a diagram in Chen's notation, as draw.io's own shapes draw them.
+    const vertex = (id: string, x: number, y: number, style: string, value = id, parent = '1') => `<mxCell id="${id}"
+        value="${value}" style="${style}" vertex="1" parent="${parent}"><mxGeometry x="${x}" y="${y}" width="120"
+        height="60" as="geometry"/></mxCell>`;
+    const edge = (id: string, source: string, target: string, style: string) => `<mxCell id="${id}" edge="1"
+        source="${source}" target="${target}" parent="1" style="${style}"><mxGeometry relative="1" as="geometry"/>
+        </mxCell>`;
+    const model = await read(`<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        ${vertex('City', 200, 0, 'ellipse;whiteSpace=wrap;html=1;fillColor=#8CE69D;')}
+        ${vertex('Phones', 0, 0, 'ellipse;shape=doubleEllipse;margin=3;whiteSpace=wrap;')}
+        ${vertex('Customer', 190, 200, 'whiteSpace=wrap;html=1;')}
+        ${vertex('Pay', 190, 400, 'shape=rhombus;perimeter=rhombusPerimeter;whiteSpace=wrap;')}
+        ${vertex('Bill', 193, 600, 'whiteSpace=wrap;html=1;')}
+        ${vertex('Group', 600, 0, 'ellipse;')}${vertex('Inside', 10, 10, '', 'Inside', 'Group')}
+        ${edge('city', 'City', 'Customer', 'endArrow=none;')}
+        ${edge('phones', 'Phones', 'Customer', 'endArrow=none;edgeStyle=none;')}
+        ${edge('bent', 'Phones', 'Customer', 'endArrow=none;edgeStyle=orthogonalEdgeStyle;')}
+        ${edge('pay', 'Customer', 'Pay', 'startArrow=ERoneToMany;endArrow=ERzeroToOne;startSize=12;endSize=12;')}
+        ${edge('direct', 'Customer', 'Bill', 'endArrow=ERmandOne;')}
+    </root></mxGraphModel>`);
+    const { diagram, changes } = importDrawio(model, IMPORT);
+    const types = diagram.nodes.map((node) => `${node.id} ${node.type}`).join();
+    check(types === 'City ellipse,Phones ellipse,Customer box,Pay diamond,Bill box,Group box,Inside box', types);
+    check(diagram.nodes[0].cells[0].fill === '#8ce69d', 'fill');
+    const lines = new Map(diagram.lines.map((line) => [line.id, line]));
+    const isStraight = (id: string) => lines.get(id)!.straight;
+    check(isStraight('city') && isStraight('phones') && !isStraight('bent'), 'lines that fan out stay straight');
+    // Drawn 3 pixels out of line, two boxes keep the vertical line that the editor finds.
+    check(!isStraight('direct') && !isStraight('pay'), 'nearly vertical lines');
+    const pay = lines.get('pay')!;
+    check(pay.startMarker === 'one-or-many' && pay.endMarker === 'zero-or-one', `${pay.startMarker} ${pay.endMarker}`);
+    check(pay.markerSize === 100 && lines.get('direct')!.endMarker === 'exactly-one', 'size ' + pay.markerSize);
+    check([...changes.keys()].sort().join() === 'borders,unsupportedShapes', [...changes.keys()].join());
+    await roundTrip(diagram);
+
+    // An empty diamond is not a choice mark.
+    await roundTrip({ nodes: [figure('d', 'diamond', 0, 0, '')], lines: [] });
 });
 
 tests.set('A line loops from a box to another anchor of it, goes along with the box and keeps its shape', async () => {
@@ -730,7 +934,7 @@ tests.set('Labels, loops and state symbols drawn in draw.io', async () => {
     check(Math.hypot(x - 220, y - 60) < 0.1, `a label off the line keeps its place ${x} ${y}`);
     check(loop.start.nodeId === 'a' && loop.end.nodeId === 'a' && loop.labels?.middle?.text === 'again', 'loop');
     const types = diagram.nodes.map((node) => node.type).join();
-    check(types === 'start,box,choice,box,box,box', 'a symbol with text is a box ' + types);
+    check(types === 'start,box,choice,diamond,box,box', 'a symbol with text is a diamond or a box ' + types);
     const reported = [...changes.keys()].sort().join();
     check(reported === 'lineLabelStyles,lineShapes,unsupportedShapes', reported);
 });
@@ -1069,7 +1273,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 10') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 11') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -1236,7 +1440,9 @@ tests.set('draw.io waypoints on right angles stay as a shaped route', async () =
 });
 
 tests.set('Page-free TTD samples, fitted size, origin and complete model round trip', async () => {
-    const samples = [[classSample, 760, 560], [stateSample, 740, 470], [ttcSample, 1260, 1000]] as const;
+    const samples = [
+        [classSample, 760, 560], [stateSample, 740, 470], [erdSample, 1225, 450], [ttcSample, 1260, 1000],
+    ] as const;
 
     for (const [source, width, height] of samples) {
         const diagram = parseDiagram(source);
@@ -1468,9 +1674,9 @@ tests.set('Invalid XML, compressed data, cyclic parents, duplicate IDs and unsup
         check(failed, 'invalid input accepted');
     }
 
-    const xml = wrap('<mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="ellipse;"/>');
+    const xml = wrap('<mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="shape=cloud;"/>');
     const result = importDrawio(await read(xml), IMPORT);
-    check(result.changes.size && result.diagram.nodes[0].type === 'box', 'ellipse conversion');
+    check(result.changes.size && result.diagram.nodes[0].type === 'box', 'cloud conversion');
     check(!result.diagram.paper, 'unspecified paper');
 });
 
@@ -1542,7 +1748,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 10') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 11') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -1991,6 +2197,7 @@ tests.set('New arrows take the default arrow style, and plain lines the default 
 
         const style = {
             startMarker: 'hollow-diamond', endMarker: 'triangle', markerSize: 50, dashed: true, color: '#dc2626',
+            straight: true,
         } as const;
         setDefaultLineStyle({ ...style, extra: 1 } as typeof style);
         check(JSON.stringify(get().lineStyle) === JSON.stringify(style), 'only the style is kept');
@@ -1998,12 +2205,14 @@ tests.set('New arrows take the default arrow style, and plain lines the default 
         const styled = createNewLine(free(0), free(100), 'arrow');
         check(styled.startMarker === 'hollow-diamond' && styled.endMarker === 'triangle', 'arrow markers');
         check(styled.markerSize === 50 && styled.dashed && styled.color === '#dc2626', 'arrow size, dash and color');
+        check(styled.straight, 'straight arrow');
         const plain = createNewLine(free(0), free(100), 'line');
         check(plain.startMarker === 'none' && plain.endMarker === 'none', 'plain line has no markers');
         check(plain.markerSize === 100 && !plain.dashed && plain.color === '#111111', 'arrow style leaves plain lines');
+        check(!plain.straight, 'plain line still bends');
 
         const plainStyle = {
-            startMarker: 'none', endMarker: 'none', markerSize: 150, dashed: true, color: '#2563eb',
+            startMarker: 'none', endMarker: 'none', markerSize: 150, dashed: true, color: '#2563eb', straight: false,
         } as const;
         setDefaultLineStyle(plainStyle);
         check(JSON.stringify(get().lineStyle) === JSON.stringify(style), 'a line without markers is no arrow style');
@@ -2180,7 +2389,7 @@ tests.set('Line styles copy and paste, and boxes selected with lines leave the p
         const endPicker = container.querySelectorAll('.marker-picker')[1];
         (endPicker.querySelector('[aria-label="채운 원"]') as HTMLButtonElement).click();
         await settle();
-        const dashed = [...container.querySelectorAll<HTMLInputElement>('.checkbox-row input')].at(-1)!;
+        const [dashed] = container.querySelectorAll<HTMLInputElement>('.checkbox-row input');
         dashed.click();
         await settle();
         const arrows = stylesOf('styled', 'plain-arrow', 'other');
@@ -2587,6 +2796,147 @@ tests.set('Whole rows or columns separate into a box of their own, which merges 
     check(get().diagram.nodes.length === 5 && node(get().diagram, selected).height === 100, 'two rows separated');
     undo();
     check(get().diagram.nodes.length === 4 && node(get().diagram, 't').height === 120, 'undo joins them');
+});
+
+tests.set('Whole rows and columns move within their box, with their children and line ends', async () => {
+    const name = (node: DiagramNode): DiagramNode => {
+        return { ...node, cells: node.cells.map((cell) => ({ ...cell, text: `${cell.row}${cell.column}` })) };
+    };
+    const texts = (node: DiagramNode) => node.cells.map((cell) => cell.text).join();
+    const block = (row: number, column: number, rowEnd: number, columnEnd: number) => ({
+        row, column, rowEnd, columnEnd,
+    });
+
+    // Rows of 30, 20 and 50 pixels, with a child in the first and lines on the first and the last.
+    const table = { ...name(grid('g', 0, 0, 3, 2)), height: 100, rowLines: [30, 50] };
+    const child = { ...box('k', 10, 10), width: 20, height: 10, parentId: 'g', parentCell: { row: 0, column: 0 } };
+    const lines = [
+        attach(link('first', 'g', 'right', 'o', undefined), { row: 0, column: 1 }),
+        attach(link('last', 'g', 'left', 'o', undefined), { row: 2, column: 0 }),
+        attach(link('top', 'g', 'top', 'o', undefined), { row: 0, column: 0 }),
+    ];
+    const diagram: Diagram = { nodes: [table, child, box('o', 400, 0)], lines };
+    const rows = getMovableLines(table, block(0, 0, 1, 2))!;
+    check(rows.axis === 'row' && rows.targets.join() === '1,2', 'places of a row ' + rows.targets);
+    const moved = reorderGridLines(diagram, 'g', rows, 2);
+    const [node, inside] = moved.nodes;
+    check(texts(node) === '10,11,20,21,00,01', 'row order ' + texts(node));
+    check(node.rowLines.join() === '20,70' && node.height === 100, 'rows keep their heights ' + node.rowLines);
+    check(inside.y === 80 && inside.x === 10 && inside.parentCell?.row === 2, `child follows ${inside.y}`);
+    check(formatEndCells(moved).split(' ').map((ends) => ends.slice(0, 2)).join() === '21,10,00', 'line ends '
+        + formatEndCells(moved));
+    check(reorderGridLines(diagram, 'g', rows, 0) === diagram, 'the same place changes nothing');
+    const back = reorderGridLines(moved, 'g', getMovableLines(node, block(2, 0, 3, 2))!, 0);
+    check(texts(back.nodes[0]) === texts(table) && back.nodes[1].y === 10, 'moves back');
+
+    const columns = getMovableLines(table, block(0, 1, 3, 2))!;
+    check(columns.axis === 'column' && columns.targets.join() === '0', 'places of a column');
+    check(texts(reorderGridLines(diagram, 'g', columns, 0).nodes[0]) === '01,00,11,10,21,20', 'column order');
+    check(getMovableLines(table, block(0, 0, 1, 1)) === null, 'part of a row stays');
+    check(getMovableLines(table, block(0, 0, 3, 2)) === null, 'the whole box stays');
+
+    // A title across every column stays while the columns under it move.
+    const wide = name(grid('w', 0, 0, 3, 3));
+    const titled = {
+        ...wide,
+        cells: wide.cells.filter((cell) => cell.row > 0 || cell.column === 0)
+            .map((cell) => cell.row === 0 ? { ...cell, columnSpan: 3 } : cell),
+    };
+    const under = getMovableLines(titled, block(1, 0, 3, 1))!;
+    const result = reorderGridLines({ nodes: [titled], lines: [] }, 'w', under, 1).nodes[0];
+    check(texts(result) === '00,11,10,12,21,20,22' && result.cells[0].columnSpan === 3, 'title ' + texts(result));
+    check(getMovableLines(titled, block(1, 0, 2, 1)) === null, 'part of the column under the title');
+
+    // Rows do not go into a merged cell.
+    const merged = mergeGridCells({ nodes: [name(grid('m', 0, 0, 4, 2))], lines: [] }, 'm', block(1, 0, 3, 1)).nodes[0];
+    const past = getMovableLines(merged, block(0, 0, 1, 2))!;
+    check(past.targets.join() === '2,3', 'past the merged cell ' + past.targets);
+});
+
+tests.set('Dragging a selected row moves it within the box, and Alt with the arrow keys moves it by one', async () => {
+    const table = grid('g', 100, 100, 3, 2);
+    table.cells = table.cells.map((cell) => ({ ...cell, text: `${cell.row}${cell.column}` }));
+    loadDocument(toDocument({ nodes: [table], lines: [] }), null);
+    setViewport({ x: 0, y: 0, zoom: 1 });
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; top: 0; left: 0; width: 700px; height: 500px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+    function Editor() {
+        useShortcuts();
+        return createElement(Canvas);
+    }
+
+    root.render(createElement(Editor));
+    await settle();
+
+    const get = useEditorStore.getState;
+    const node = () => get().diagram.nodes[0];
+    const texts = () => node().cells.map((cell) => cell.text).join();
+    const canvas = container.querySelector<HTMLElement>('.canvas')!;
+    // Pointers of scripted events do not exist, so they cannot be captured.
+    canvas.setPointerCapture = () => undefined;
+    const drag = async (from: Point, to: Point, init: PointerEventInit = {}) => {
+        const send = (type: string, point: Point) => canvas.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, pointerId: 1, clientX: point.x, clientY: point.y, ...init,
+        }));
+        send('pointerdown', from);
+
+        if (from.x !== to.x || from.y !== to.y)
+            send('pointermove', to);
+
+        send('pointerup', to);
+        await settle();
+    };
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+    };
+
+    try {
+        selectCells('g', { row: 0, column: 0 }, { row: 0, column: 1 });
+        await settle();
+        await drag({ x: 115, y: 106 }, { x: 118, y: 129 });
+        check(texts() === '10,11,00,01,20,21' && node().y === 100, 'row dragged ' + texts());
+        check(get().selection.cells?.anchor.row === 1 && get().selection.cells?.focus.row === 1, 'row stays selected');
+        undo();
+        check(texts() === '00,01,10,11,20,21', 'one step to undo');
+
+        // A click on the row still selects one cell, and that cell drags the box.
+        selectCells('g', { row: 0, column: 0 }, { row: 0, column: 1 });
+        await settle();
+        await drag({ x: 115, y: 106 }, { x: 115, y: 106 });
+        check(get().selection.cells?.focus.column === 0, 'a click selects the cell');
+        await drag({ x: 115, y: 106 }, { x: 115, y: 136 });
+        check(texts() === '00,01,10,11,20,21' && node().y === 130, 'a cell moves the box ' + node().y);
+        undo();
+
+        // So does a drag of the selected row with a modifier key.
+        selectCells('g', { row: 0, column: 0 }, { row: 0, column: 1 });
+        await settle();
+        await drag({ x: 115, y: 106 }, { x: 115, y: 136 }, { shiftKey: true });
+        check(texts() === '00,01,10,11,20,21' && node().y === 130, 'Shift moves the box');
+        undo();
+
+        selectCells('g', { row: 1, column: 0 }, { row: 1, column: 1 });
+        press('ArrowDown', { altKey: true });
+        check(texts() === '00,01,20,21,10,11' && get().selection.cells?.anchor.row === 2, 'Alt+Down ' + texts());
+        press('ArrowDown', { altKey: true });
+        press('ArrowLeft', { altKey: true });
+        check(texts() === '00,01,20,21,10,11' && node().x === 100 && node().y === 100, 'no further, and not the box');
+        press('ArrowUp', { altKey: true });
+        check(texts() === '00,01,10,11,20,21', 'Alt+Up ' + texts());
+        press('ArrowDown');
+        check(node().y === 101, 'without Alt, the box moves');
+
+        selectCells('g', { row: 0, column: 0 }, { row: 2, column: 0 });
+        press('ArrowRight', { altKey: true });
+        check(texts() === '01,00,11,10,21,20', 'Alt+Right ' + texts());
+    } finally {
+        root.unmount();
+        container.remove();
+    }
 });
 
 tests.set('Copying puts the file, the page and the names and ids of the selected shapes on the clipboard', async () => {
@@ -4376,7 +4726,7 @@ tests.set('The property panel and the memo box resize by dragging their edges an
     }
 });
 
-tests.set('The shape panel shows the shapes on keys 1 to 3, the marks on 4 to 6, and the text in rows', async () => {
+tests.set('The shape panel shows shapes, marks and figures on keys 1 to 8, and the text in rows', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -4388,7 +4738,7 @@ tests.set('The shape panel shows the shapes on keys 1 to 3, the marks on 4 to 6,
         .map((grid) => [...grid.querySelectorAll('.shape-item')].map(describe).join(', '));
     root.unmount();
     container.remove();
-    const expected = '1 상자, 2 제목 상자, 3 선 / 4 시작 표시, 5 종료 표시, 6 분기 표시 / T 텍스트';
+    const expected = '1 상자, 2 제목 상자, 3 선 / 4 시작 표시, 5 종료 표시, 6 분기 표시 / 7 타원, 8 마름모 / T 텍스트';
     check(groups.join(' / ') === expected, groups.join(' / '));
 });
 
@@ -4867,7 +5217,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 42, `focused search over ${allRows} rows`);
+        check(document.activeElement === input && allRows === 45, `focused search over ${allRows} rows`);
         check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기,'
             + '파일 경로 복사 (아무것도 고르지 않았을 때)', 'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
@@ -4880,7 +5230,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await settle();
         const rows = container.querySelectorAll('.shortcut-table tr').length;
-        check(input.value === '' && rows === 42 && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
+        check(input.value === '' && rows === allRows && useEditorStore.getState().helpTopic === 'shortcuts', 'cleared');
     } finally {
         root.unmount();
         container.remove();
@@ -4901,7 +5251,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 10 && file.pages.length === 3 && !('nodes' in file), 'version 10 with pages');
+    check(file.version === 11 && file.pages.length === 3 && !('nodes' in file), 'version 11 with pages');
     check(Object.keys(file).join() === 'about,format,version,summary,detail,pages', 'memo ahead of the pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
@@ -5233,7 +5583,7 @@ tests.set('Files name pictures by their paths, in images and in the cells of box
     ];
     const text = serializeDiagram({ nodes, lines: [] });
     const [savedImage, savedPlain, savedTitled] = JSON.parse(text).pages[0].nodes;
-    check(JSON.parse(text).version === 10, 'version');
+    check(JSON.parse(text).version === 11, 'version');
     check(JSON.stringify(savedImage) === '{"id":"image","type":"image","image":"a.images/shot.png","x":0,"y":0,'
         + '"width":400,"height":200,"summary":"첫 화면"}', JSON.stringify(savedImage));
     check(savedPlain.image === 'icon.svg' && savedPlain.imageFit === 'cover', 'picture of a plain box');

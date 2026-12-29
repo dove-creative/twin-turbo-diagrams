@@ -1,12 +1,18 @@
 import { GRID_SIZE } from './constants';
 import { containsPoint, containsRect, getBottom, getCenter, getRight } from './geometry';
 import { getCellRect } from './grid';
-import { getCellSides, getEndPosition, getSidePoint, resolveEndCell } from './lineCells';
-import { isMark } from './marks';
+import {
+    attachesAtMiddles,
+    getCellSides,
+    getEndPosition,
+    getSideMiddle,
+    getSidePoint,
+    resolveEndCell,
+} from './lineCells';
 import type { DiagramLine, DiagramNode, LineEnd, LineSide, Point, Rect } from './types';
 
-// Orthogonal routes for lines. Routes are derived data: they are recomputed whenever nodes move. An attached end
-// leaves its box through the part of the outline that its cell covers.
+// Routes for lines, orthogonal unless the line is straight. Routes are derived data: they are recomputed whenever nodes
+// move. An attached end leaves its box through the part of the outline that its cell covers.
 
 /** Distance a detour keeps from the boxes it goes around. */
 const DETOUR_MARGIN = 20;
@@ -55,6 +61,10 @@ export function routeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, Diagra
     const hasFixedSide = (start.node && start.side) || (end.node && end.side);
     const isLoop = start.node !== undefined && start.node === end.node;
 
+    // Straight from a box to itself, a line would run through the box.
+    if (line.straight && !isLoop)
+        return [getOutlinePoint(start, getReference(end)), getOutlinePoint(end, getReference(start))];
+
     if (hasFixedSide || isLoop)
         return routeFromSides(start, end);
 
@@ -75,6 +85,58 @@ function getAnchor(terminal: Terminal, side: LineSide): Point {
     return getSidePoint(terminal.cell, side, terminal.position);
 }
 
+// Straight routes
+
+/**
+ * Point where a straight line that heads for `toward` starts. A fixed end keeps its place on its side. An automatic
+ * end comes from the middle of its cell and starts where it leaves the outline of the node. A cell that the line would
+ * leave through the inside of its box gives the middle of its nearest outer side instead.
+ */
+function getOutlinePoint(terminal: Terminal, toward: Point): Point {
+    const { node, cell, side, sides } = terminal;
+
+    if (!node)
+        return terminal.point;
+
+    if (side)
+        return getAnchor(terminal, side);
+
+    const center = getCenter(cell);
+
+    // Overlapping nodes, such as a node and its container.
+    if (containsPoint(node, toward))
+        return center;
+
+    // Distances from the middle in units of half the size, in which every outline below lies one unit away.
+    const x = (toward.x - center.x) / (cell.width / 2);
+    const y = (toward.y - center.y) / (cell.height / 2);
+    const getPoint = (distance: number): Point => ({
+        x: center.x + (toward.x - center.x) / distance,
+        y: center.y + (toward.y - center.y) / distance,
+    });
+
+    switch (node.type) {
+        case 'ellipse':
+        case 'start':
+        case 'end':
+            return getPoint(Math.hypot(x, y));
+
+        case 'diamond':
+        case 'choice':
+            return getPoint(Math.abs(x) + Math.abs(y));
+    }
+
+    const isSideways = Math.abs(x) > Math.abs(y);
+    const exit: LineSide = isSideways ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'bottom' : 'top');
+
+    if (sides.includes(exit))
+        return getPoint(Math.max(Math.abs(x), Math.abs(y)));
+
+    const getDistance = (point: Point): number => Math.hypot(point.x - toward.x, point.y - toward.y);
+    return sides.map((item) => getSideMiddle(cell, item))
+        .reduce((nearest, point) => getDistance(point) < getDistance(nearest) ? point : nearest);
+}
+
 // Routes shaped by the user
 
 /** Route that the user shaped, fitted to the current boxes, or `null` when the line has none or it no longer fits. */
@@ -82,7 +144,7 @@ export function getManualRoute(line: DiagramLine, nodeMap: ReadonlyMap<string, D
     const start = getTerminal(line.start, nodeMap);
     const end = getTerminal(line.end, nodeMap);
 
-    if (!line.manualRoute)
+    if (!line.manualRoute || line.straight)
         return null;
 
     const route = fitManualRoute(line.manualRoute, start, end);
@@ -178,10 +240,10 @@ function getFreeTerminal(point: Point): Terminal {
 
 /**
  * Range of the cell's part of the outline that an automatic end segment running across `axis` may attach to. The
- * outline of a mark is no rectangle, so only the middle of its sides takes lines.
+ * outline of a figure or a mark is no rectangle, so only the middle of its sides takes lines.
  */
 function getAttachRange({ node, cell }: Terminal, axis: Axis): [number, number] {
-    if (node !== undefined && isMark(node)) {
+    if (node !== undefined && attachesAtMiddles(node)) {
         const middle = getCenter(cell)[axis];
         return [middle, middle];
     }

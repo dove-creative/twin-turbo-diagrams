@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { getMessages } from '../i18n/messages';
 import { FONT_FAMILY, FONT_SIZE, LABEL_FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { buildNodeMap, getRenderOrder } from '../model/diagram';
+import { getFigureOutline, isFigure } from '../model/figures';
 import { hasGrid } from '../model/grid';
 import { getMarkShapes, isMark } from '../model/marks';
 import { holdsText, type EmbeddedPictures } from '../model/pictures';
@@ -340,6 +341,16 @@ function drawNode(node: DiagramNode, text: string, pictures: EmbeddedPictures): 
             const box = getCellBox(node, cell);
             fill({ ...box, x: node.x + 1 + box.x, y: node.y + 1 + box.y }, cell.fill);
         }
+    } else if (isFigure(node)) {
+        const { tag, attributes } = getFigureOutline(node);
+        const [cell] = node.cells;
+        parts.push(element(tag, {
+            ...attributes,
+            transform: `translate(${node.x} ${node.y})`,
+            fill: cell.fill,
+            stroke: INK,
+            'stroke-dasharray': cell.dashed ? BORDER_DASH_ARRAY : undefined,
+        }));
     } else {
         fill(node, node.cells[0].fill);
     }

@@ -12,6 +12,7 @@ import {
     TRANSPARENT_FILL,
 } from './constants';
 import { buildChildrenMap, buildNodeMap, createId } from './diagram';
+import { isFigureType } from './figures';
 import { getCenter } from './geometry';
 import { createCell, createSingleCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from './grid';
 import {
@@ -55,7 +56,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 10;
+export const FILE_VERSION = 11;
 
 /** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
 export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
@@ -110,7 +111,7 @@ interface FileNode extends FileTextStyle, FilePicture {
     type: NodeType;
     /** Cell of the container that holds this node, as `[row, column]`, when the container has several cells. */
     cell?: [number, number];
-    /** Text of a box or text with one cell. */
+    /** Text of a figure, or of a box or text with one cell. */
     text?: string;
     x: number;
     y: number;
@@ -156,6 +157,8 @@ interface FileLine {
     dashed?: true;
     /** Color of the line and its end markers. */
     color?: string;
+    /** The line runs straight from end to end, at any angle. */
+    straight?: true;
     summary?: string;
     detail?: string;
     /** The points are a route the user shaped, and they are kept instead of an automatic route. */
@@ -293,6 +296,7 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
         ...(line.dashed ? { dashed: true as const } : {}),
         ...(line.color === DEFAULT_LINE_COLOR ? {} : { color: line.color }),
+        ...(line.straight ? { straight: true as const } : {}),
         ...(line.summary === '' ? {} : { summary: line.summary }),
         ...(line.detail === '' ? {} : { detail: line.detail }),
         ...(getManualRoute(line, nodeMap) === null ? {} : { manualRoute: true as const }),
@@ -446,7 +450,7 @@ export function parseDocument(text: string): DiagramDocument {
     };
 }
 
-const NODE_TYPES: readonly NodeType[] = ['box', 'text', 'image', 'start', 'end', 'choice'];
+const NODE_TYPES: readonly NodeType[] = ['box', 'ellipse', 'diamond', 'text', 'image', 'start', 'end', 'choice'];
 
 /** Reads the nodes and lines of one canvas. */
 function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
@@ -460,7 +464,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
 
         const isTitledBox = value.type === 'titled-box';
         const type = NODE_TYPES.includes(value.type as NodeType) ? value.type as NodeType : 'box';
-        const defaultSize = DEFAULT_NODE_SIZES[isMarkType(type) || type === 'image' ? type : 'box'];
+        const defaultSize = DEFAULT_NODE_SIZES[type === 'text' ? 'box' : type];
         const node: DiagramNode = {
             id: value.id,
             type,
@@ -492,7 +496,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
         } else if (isTitledBox) {
             readTitledBox(node, value);
             titledBoxIds.add(node.id);
-        } else if (Array.isArray(value.cells)) {
+        } else if (Array.isArray(value.cells) && !isFigureType(type)) {
             readGrid(node, value);
         } else {
             const cell = readCell({ ...value, row: 0, column: 0 }, DEFAULT_NODE_FILLS[type], type);
@@ -559,6 +563,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             markerSize: readMarkerSize(value.markerSize),
             dashed: value.dashed === true,
             color: readColor(value.color, DEFAULT_LINE_COLOR),
+            straight: value.straight === true,
             summary: readText(value.summary),
             detail: readText(value.detail),
         };
@@ -568,7 +573,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
         if (labels !== undefined)
             line.labels = labels;
 
-        if (value.manualRoute === true && points.length >= 2)
+        if (value.manualRoute === true && !line.straight && points.length >= 2)
             line.manualRoute = points.map(([x, y]) => ({ x, y }));
 
         lines.push(line);

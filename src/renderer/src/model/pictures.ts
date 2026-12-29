@@ -1,6 +1,7 @@
 import { DEFAULT_NODE_SIZES, MIN_NODE_SIZE } from './constants';
 import { createNode, updateNode } from './diagram';
 import { growContainers } from './containment';
+import { isFigureType } from './figures';
 import { getBottom, getRight } from './geometry';
 import type { Diagram, DiagramDocument, DiagramNode, Picture, Point } from './types';
 
@@ -26,7 +27,7 @@ const MAX_NEW_IMAGE_SIDE = 480;
 
 /** Whether a node has text, cells and a background to edit, which images and marks lack. */
 export function holdsText({ type }: Pick<DiagramNode, 'type'>): boolean {
-    return type === 'box' || type === 'text';
+    return type === 'box' || type === 'text' || isFigureType(type);
 }
 
 /** Name of a picture's file. */

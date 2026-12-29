@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
 import { FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
+import { getFigureOutline, isFigure } from '../model/figures';
 import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
 import { getMarkShapes, isMark } from '../model/marks';
 import { hasMemo } from '../model/pages';
@@ -193,6 +194,23 @@ function NodeBorder({ node }: { node: DiagramNode }) {
     );
 }
 
+/** Background and border of a figure, which its text shows over. */
+function FigureShape({ node }: { node: DiagramNode }) {
+    const { tag: Shape, attributes } = getFigureOutline(node);
+    const [{ fill, dashed }] = node.cells;
+
+    return (
+        <svg className="node-border" width={node.width} height={node.height} aria-hidden="true">
+            <Shape
+                className="figure-shape"
+                fill={toCssColor(fill)}
+                strokeDasharray={dashed ? BORDER_DASH_ARRAY : undefined}
+                {...attributes}
+            />
+        </svg>
+    );
+}
+
 function MarkShapes({ node }: { node: DiagramNode }) {
     return (
         <svg className="node-border" width={node.width} height={node.height} aria-hidden="true">
@@ -210,7 +228,7 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
         top: node.y,
         width: node.width,
         height: node.height,
-        background: isGrid ? 'transparent' : toCssColor(node.cells[0].fill),
+        background: isGrid || isFigure(node) ? 'transparent' : toCssColor(node.cells[0].fill),
     };
     const isEditing = (cell: GridCell): boolean => editingCell !== null && isSameCell(cell, editingCell);
     const showsMemoIcon = hasMemo(node);
@@ -233,6 +251,7 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
                     <CellLabel cell={cell} isEditing={isEditing(cell)} showsAllLines={false} />
                 </div>
             ))}
+            {isFigure(node) && <FigureShape node={node} />}
             {!isGrid && node.cells[0].picture !== undefined && <CellPicture {...node.cells[0].picture} />}
             {!isGrid && holdsText(node) && (
                 <CellLabel

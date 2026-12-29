@@ -2,17 +2,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { getMessages } from '../src/renderer/src/i18n/messages';
-import { TITLE_HEIGHT } from '../src/renderer/src/model/constants';
+import { RELATIONSHIP_MARKERS, TITLE_HEIGHT } from '../src/renderer/src/model/constants';
 import { buildChildrenMap, buildNodeMap } from '../src/renderer/src/model/diagram';
+import { isFigure } from '../src/renderer/src/model/figures';
 import { parseDocument } from '../src/renderer/src/model/fileFormat';
 import { getBottom, getCenter, getRight } from '../src/renderer/src/model/geometry';
 import { getChildCellIndex, getColumnCount, getNodeName } from '../src/renderer/src/model/grid';
-import type { Diagram, DiagramNode, GridCell } from '../src/renderer/src/model/types';
+import type { Diagram, DiagramNode, GridCell, LineMarker } from '../src/renderer/src/model/types';
 import { FILE_EXTENSION } from '../src/shared/diagramFile';
 
 const HELP = [
     'class  도서 대출 클래스 다이어그램 읽기',
     'state  소장본 상태 다이어그램 읽기',
+    'erd    도서 대출 ERD 읽기',
     'ttc    도서 대출 TTC 다이어그램을 Rack 구획과 관계로 읽기',
     'help   명령 목록 보기',
     'exit   종료',
@@ -24,13 +26,13 @@ const INDENT = '    ';
 const { lineMarkers: MARKER_NAMES, nodeTypes: NODE_TYPE_NAMES } = getMessages('ko');
 
 /** Reads a sample. Each sample has one page, and a page is read on its own like a separate diagram. */
-function readSample(name: 'class' | 'state' | 'ttc'): { file: string; diagram: Diagram } {
+function readSample(name: 'class' | 'state' | 'erd' | 'ttc'): { file: string; diagram: Diagram } {
     const file = join('samples', `${name}${FILE_EXTENSION}`);
     return { file, diagram: parseDocument(readFileSync(file, 'utf8')).pages[0].diagram };
 }
 
 /** Prints the boxes in their containment tree and the lines between boxes, without reading their meaning. */
-function showStructure(sample: 'class' | 'state'): void {
+function showStructure(sample: 'class' | 'state' | 'erd'): void {
     const { file, diagram } = readSample(sample);
     const children = buildChildrenMap(diagram);
     const paths = new Map<string, string>();
@@ -42,7 +44,7 @@ function showStructure(sample: 'class' | 'state'): void {
             // Marks where a flow starts and ends have no text.
             const name = getNodeName(node) || NODE_TYPE_NAMES[node.type];
             paths.set(node.id, prefix + name);
-            console.log(indent + name.replaceAll('\n', '\n' + indent));
+            console.log(indent + name.replaceAll('\n', '\n' + indent) + describeFigure(node));
             printNodes(node.id, indent + INDENT);
         }
     };
@@ -51,21 +53,38 @@ function showStructure(sample: 'class' | 'state'): void {
     printNodes(null, '');
     console.log('\n상자 사이의 연결');
 
-    for (const { start, end, endMarker, labels } of diagram.lines) {
+    for (const { start, end, startMarker, endMarker, labels } of diagram.lines) {
         if (start.nodeId === null || end.nodeId === null)
             continue;
 
+        const isArrow = endMarker !== 'none' && !RELATIONSHIP_MARKERS.includes(endMarker);
         const connection = [
             paths.get(start.nodeId),
             labels?.start?.text,
-            endMarker === 'none' ? '─' : '→',
+            describeCount(startMarker),
+            isArrow ? '→' : '─',
+            describeCount(endMarker),
             labels?.end?.text,
             paths.get(end.nodeId),
         ].filter((part) => part !== undefined).join(' ');
         const label = labels?.middle === undefined ? '' : `: ${labels.middle.text}`;
-        const marker = endMarker === 'none' ? '' : ` (${MARKER_NAMES[endMarker]})`;
+        const marker = isArrow ? ` (${MARKER_NAMES[endMarker]})` : '';
         console.log(connection + label + marker);
     }
+}
+
+/** Shape and styles of an ellipse or a diamond, which tell what it is in an entity-relationship diagram. */
+function describeFigure(node: DiagramNode): string {
+    if (!isFigure(node))
+        return '';
+
+    const [cell] = node.cells;
+    return formatNotes([NODE_TYPE_NAMES[node.type], ...getStyleNotes(cell), ...(cell.dashed ? ['점선'] : [])]);
+}
+
+/** How many take part in a relationship at an end of a line, without the shape of its marker. */
+function describeCount(marker: LineMarker): string | undefined {
+    return RELATIONSHIP_MARKERS.includes(marker) ? `[${MARKER_NAMES[marker].replace(/ \(.*\)$/, '')}]` : undefined;
 }
 
 /**
@@ -266,7 +285,7 @@ function runCommand([command, ...args]: string[]): number {
         if (args.length > 0)
             throw new Error(`추가 인자를 받지 않는 명령입니다.\n${HELP}`);
 
-        if (command === 'class' || command === 'state')
+        if (command === 'class' || command === 'state' || command === 'erd')
             showStructure(command);
         else if (command === 'ttc')
             showComposition();

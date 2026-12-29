@@ -2,7 +2,7 @@
 
 [한국어](README.ko.md)
 
-The three samples cover a library loan, in which a member borrows one book. The class diagram shows the objects connected to a loan, the state diagram shows the states that one book copy goes through, and the TTC sample divides the same subject by Rack sections and the rules of Twin Turbo Composition (TTC) to show the order in which a loan is handled and the direction of dependencies.
+The four samples cover a library loan, in which a member borrows one book. The class diagram shows the objects connected to a loan, the state diagram shows the states that one book copy goes through, the ERD shows the entities, attributes and relationships of the data that a loan needs, and the TTC sample divides the same subject by Rack sections and the rules of Twin Turbo Composition (TTC) to show the order in which a loan is handled and the direction of dependencies.
 
 ## Opening in the Editor
 
@@ -30,6 +30,17 @@ In [state.ttd](state.ttd), follow the arrows from the filled circle to see how o
 - The text beside an arrow is the event that changes the state. `renew`, which leaves `On Loan` and comes back to it, shows that renewing a loan does not change the state.
 - Arrows have memos too. Two arrows are labeled `check out`, but select the one leaving `Reserved` and the Properties panel shows a memo saying that only the member who reserved the copy can borrow it.
 - `Available` and `On Loan` are titled boxes, and `entry /` in their content cells is what is done on entering the state. `check out` and `return`, which go both ways between the two states, are attached to the connection points of different cells so that they do not overlap.
+
+### ERD
+
+In [erd.ttd](erd.ttd), follow the lines on both sides of the green diamond `Loan` to find the member and the book copy joined by the loan relationship.
+
+<img src="../docs/images/erd.png" alt="ERD in which Member and BookCopy are joined by the Loan relationship and BookCopy and Book by the Copy Of relationship, with attributes drawn as ellipses on each entity and relationship" width="900">
+
+- A rectangle is an entity, a diamond is a relationship between entities, and an ellipse is an attribute. A relationship can have attributes too, as `Borrowed On` and `Due Date` show.
+- An underlined attribute is a key that tells entities apart, and `Active Loans`, a dashed ellipse, is an attribute worked out from other data. Select it and the Properties panel shows a memo on how it is worked out.
+- The marker at the end of a line shows how many of the entity that it touches take part in the relationship. A circle with a crow's foot is zero or many, and two bars are exactly one. A book has zero or many copies, and a copy belongs to exactly one book.
+- Every line has 'Straight line' turned on. When an ellipse moves, its line follows while still pointing at the middle of the entity.
 
 ### Twin Turbo Composition
 
@@ -67,6 +78,7 @@ npm run sample
 | --- | --- |
 | `class` | Prints the attributes and operations of the classes and the connections between classes with their multiplicities. |
 | `state` | Prints the states and the transitions between them with the events that cause them. |
+| `erd` | Prints the entities, attributes and relationships, and how many take part in each relationship. |
 | `ttc` | Prints the attributes, actions and values of the Units in each Rack section, with refinement, order and dependency, and inheritance. |
 | `help` | Shows the list of commands. |
 | `exit` | Leaves the `sample>` prompt. |
@@ -76,14 +88,15 @@ To run a command only once, pass it as an argument at the root of the repository
 ```powershell
 npm run sample -- class
 npm run sample -- state
+npm run sample -- erd
 npm run sample -- ttc
 ```
 
 ## Output
 
-The console sample reads the three files with the same code as the editor. The build output goes to `dist/`, and the console commands neither change the sample files nor make separate output files.
+The console sample reads the four files with the same code as the editor. The build output goes to `dist/`, and the console commands neither change the sample files nor make separate output files.
 
-The `class` and `state` commands print the containment of boxes as indentation, and the connections between boxes with the labels and shapes of their lines. Check the positions of separate horizontal lines in the editor.
+The `class`, `state` and `erd` commands print the containment of boxes as indentation, and the connections between boxes with the labels and shapes of their lines. They add the kind of shape and the text styles to an ellipse or a diamond, and write how many take part in a relationship beside the entity, as in `[없거나 여럿]` (zero or many). Check the positions of separate horizontal lines in the editor.
 
 The `ttc` command shows how an agent interprets the file. The file records only shapes and positions, so the meaning is read by the following rules.
 

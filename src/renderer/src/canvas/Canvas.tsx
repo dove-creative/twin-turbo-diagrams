@@ -37,8 +37,16 @@ import {
     snapToGrid,
     unionRects,
 } from '../model/geometry';
-import { findCellIndex, getCellIndexAt, hasGrid } from '../model/grid';
-import { moveGridLine, resizeBox, type GridAxis } from '../model/gridEditing';
+import { findCellIndex, getCellIndexAt, getRangeRect, hasGrid } from '../model/grid';
+import {
+    getDraggedLinesIndex,
+    getMovableLines,
+    moveGridLine,
+    reorderGridLines,
+    resizeBox,
+    type GridAxis,
+    type MovableLines,
+} from '../model/gridEditing';
 import { findAttachCell, getEndPosition, type CellAnchor } from '../model/lineCells';
 import { layOutLabels, withLineLabel } from '../model/lineLabels';
 import { isMark } from '../model/marks';
@@ -74,6 +82,7 @@ import {
     openNodeLink,
     PALETTE_ITEMS,
     selectCells,
+    selectMovedCells,
     setCanvasPointer,
     setCanvasSize,
     setSelection,
@@ -84,6 +93,7 @@ import {
     updateGesture,
     useEditorStore,
     zoomAt,
+    type CellSelection,
     type EditorState,
     type PaletteItem,
     type Selection,
@@ -102,10 +112,11 @@ import {
     getGridLineSegments,
     getResizeHandles,
     getSegmentHandlePoints,
-    getShapedLineId,
+    getShapedLine,
     hasResizeHandles,
     isSameAnchor,
     RESIZE_CURSORS,
+    resizesWithOthers,
     toScreen,
     type AnchorRef,
     type ResizeHandle,
@@ -227,12 +238,19 @@ function createCopySource(source: MoveSource): MoveSource {
     return createMoveSource(result.diagram, result.nodeIds, result.lineIds);
 }
 
+/** What a press that may become a drag was on, for when it turns out to be a click. */
+interface Press {
+    startWorld: Point;
+    clickedNodeId: string | null;
+    clickedLineId: string | null;
+    wasSelected: boolean;
+}
+
 type Gesture =
     | { kind: 'pan'; startClient: Point; startViewport: Viewport }
-    | {
+    | Press & {
         kind: 'move';
         startClient: Point;
-        startWorld: Point;
         original: MoveSource;
         /** Copy that Alt moves, made when Alt is first held during the drag. */
         copy: MoveSource | null;
@@ -240,17 +258,24 @@ type Gesture =
         selection: Selection;
         baseBounds: Rect | null;
         hasMoved: boolean;
-        clickedNodeId: string | null;
-        clickedLineId: string | null;
-        wasSelected: boolean;
         /** Origin of the item that the pointer holds, which decides whether nodes enter the target. */
         held: Origin;
         /** Where each moved node goes, which is empty until the first move. */
         drops: Drop[];
     }
-    /** `boxIds` are all the selected boxes, which change size with the dragged one. */
+    /** `boxIds` are all the selected boxes and figures, which change size with the dragged one. */
     | { kind: 'resize'; nodeId: string; boxIds: string[]; handle: ResizeHandle; baseDiagram: Diagram }
     | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
+    /** `cells` is the selected block of cells whose rows or columns move, before the move. */
+    | Press & {
+        kind: 'grid-order';
+        startClient: Point;
+        node: DiagramNode;
+        lines: MovableLines;
+        cells: CellSelection;
+        baseDiagram: Diagram;
+        hasMoved: boolean;
+    }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
     | {
         kind: 'line-end';
@@ -429,9 +454,9 @@ export function Canvas() {
                 return { kind: 'grid-line', node, axis: segment.axis, index: segment.index };
         }
 
-        const shapedLine = current.lines.find((candidate) => candidate.id === getShapedLineId(selected));
+        const shapedLine = getShapedLine(current.lines, selected);
 
-        if (shapedLine !== undefined) {
+        if (shapedLine !== null) {
             const route = routeLine(shapedLine, currentNodeMap);
             const hit = getSegmentHandlePoints(route, view)
                 .find(([, point]) => Math.hypot(point.x - screen.x, point.y - screen.y) <= SEGMENT_HIT_DISTANCE);
@@ -517,6 +542,21 @@ export function Canvas() {
 
         const { row, column } = topmost.cells[findAttachCell(topmost, world)];
         return { node: topmost, cell: { row, column }, side: null };
+    };
+
+    /** Selected rows or columns under a point that can move within their box, unless a child lies there. */
+    const hitTestMovableLines = (
+        state: EditorState,
+        world: Point,
+    ): { node: DiagramNode; lines: MovableLines } | null => {
+        const target = getSelectedCells(state.diagram, state.selection);
+
+        if (target === null || !containsPoint(getRangeRect(target.node, target.range), world)
+            || findTopmostNodeAt(state.diagram, world)?.id !== target.node.id)
+            return null;
+
+        const lines = getMovableLines(target.node, target.range);
+        return lines === null ? null : { node: target.node, lines };
     };
 
     const hitTestLine = (state: EditorState, world: Point): string | null => {
@@ -673,7 +713,7 @@ export function Canvas() {
                 kind: 'resize',
                 nodeId: handleHit.node.id,
                 boxIds: state.diagram.nodes
-                    .filter((node) => node.type === 'box' && state.selection.nodeIds.includes(node.id))
+                    .filter((node) => resizesWithOthers(node) && state.selection.nodeIds.includes(node.id))
                     .map((node) => node.id),
                 handle: handleHit.handle,
                 baseDiagram: state.diagram,
@@ -754,6 +794,29 @@ export function Canvas() {
                 ? wasSelected ? state.selection : { ...state.selection, lineIds: [...state.selection.lineIds, lineId] }
                 : wasSelected ? state.selection : { nodeIds: [], lineIds: [lineId] };
             startMove(event, world, nextSelection, { nodeId: null, lineId, wasSelected });
+            return;
+        }
+
+        const movable = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+            ? null
+            : hitTestMovableLines(state, world);
+
+        // Selected rows or columns move within their box. With a modifier key, or by another cell, the box moves.
+        if (movable !== null) {
+            beginGesture();
+            startGesture(event, {
+                kind: 'grid-order',
+                startClient: { x: event.clientX, y: event.clientY },
+                startWorld: world,
+                clickedNodeId: movable.node.id,
+                clickedLineId: null,
+                wasSelected: true,
+                node: movable.node,
+                lines: movable.lines,
+                cells: state.selection.cells!,
+                baseDiagram: state.diagram,
+                hasMoved: false,
+            });
             return;
         }
 
@@ -906,6 +969,24 @@ export function Canvas() {
 
                 // Past the children and the smallest cells on either side, the line pushes the cells beyond it out.
                 updateGesture(moveGridLine(gesture.baseDiagram, gesture.nodeId, gesture.axis, gesture.index, position));
+                break;
+            }
+
+            case 'grid-order': {
+                const { node, lines, cells, baseDiagram, startClient, startWorld } = gesture;
+                const distance = Math.hypot(event.clientX - startClient.x, event.clientY - startClient.y);
+
+                if (!gesture.hasMoved && distance < DRAG_THRESHOLD)
+                    return;
+
+                gesture.hasMoved = true;
+                containerRef.current!.style.cursor = 'grabbing';
+
+                // The rows or columns change places with the others as the pointer passes them.
+                const dragged = lines.axis === 'column' ? world.x - startWorld.x : world.y - startWorld.y;
+                const index = getDraggedLinesIndex(node, lines, dragged);
+                updateGesture(reorderGridLines(baseDiagram, node.id, lines, index));
+                selectMovedCells(node.id, cells, lines, index);
                 break;
             }
 
@@ -1087,6 +1168,18 @@ export function Canvas() {
                 return;
             }
 
+            case 'grid-order': {
+                if (!gesture.hasMoved) {
+                    cancelGesture();
+                    handleClick(event, gesture, state);
+                    return;
+                }
+
+                containerRef.current!.style.cursor = 'grab';
+                endGesture();
+                return;
+            }
+
             case 'resize':
             case 'grid-line':
             case 'segment': {
@@ -1145,13 +1238,13 @@ export function Canvas() {
 
     const handleClick = (
         event: ReactPointerEvent<HTMLDivElement>,
-        gesture: Extract<Gesture, { kind: 'move' }>,
+        press: Press,
         state: EditorState,
     ): void => {
         const { selection: selected } = state;
 
-        if (gesture.clickedNodeId !== null) {
-            const nodeId = gesture.clickedNodeId;
+        if (press.clickedNodeId !== null) {
+            const nodeId = press.clickedNodeId;
 
             if (event.ctrlKey || event.metaKey) {
                 void openNodeLink(nodeId);
@@ -1163,8 +1256,8 @@ export function Canvas() {
             const node = state.diagram.nodes.find((candidate) => candidate.id === nodeId);
             const isOnlySelected = selected.nodeIds.length === 1 && selected.lineIds.length === 0;
 
-            if (node !== undefined && hasGrid(node) && gesture.wasSelected && isOnlySelected) {
-                const cell = node.cells[getCellIndexAt(node, gesture.startWorld)];
+            if (node !== undefined && hasGrid(node) && press.wasSelected && isOnlySelected) {
+                const cell = node.cells[getCellIndexAt(node, press.startWorld)];
                 const ref = { row: cell.row, column: cell.column };
                 const anchor = selected.cells !== undefined && findCellIndex(node, selected.cells.anchor) >= 0
                     ? selected.cells.anchor
@@ -1173,7 +1266,7 @@ export function Canvas() {
                 return;
             }
 
-            if (event.shiftKey && gesture.wasSelected)
+            if (event.shiftKey && press.wasSelected)
                 setSelection({ ...selected, nodeIds: selected.nodeIds.filter((id) => id !== nodeId) });
             else if (!event.shiftKey && selected.nodeIds.length + selected.lineIds.length > 1)
                 setSelection({ nodeIds: [nodeId], lineIds: [] });
@@ -1181,10 +1274,10 @@ export function Canvas() {
             return;
         }
 
-        if (gesture.clickedLineId !== null) {
-            const lineId = gesture.clickedLineId;
+        if (press.clickedLineId !== null) {
+            const lineId = press.clickedLineId;
 
-            if (event.shiftKey && gesture.wasSelected)
+            if (event.shiftKey && press.wasSelected)
                 setSelection({ ...selected, lineIds: selected.lineIds.filter((id) => id !== lineId) });
             else if (!event.shiftKey && selected.nodeIds.length + selected.lineIds.length > 1)
                 setSelection({ nodeIds: [], lineIds: [lineId] });
@@ -1250,6 +1343,9 @@ export function Canvas() {
 
         if (hitTestLine(state, world) !== null)
             return 'pointer';
+
+        if (hitTestMovableLines(state, world) !== null)
+            return 'grab';
 
         return findTopmostNodeAt(state.diagram, world) === null ? 'default' : 'move';
     };
@@ -1490,6 +1586,7 @@ export function Canvas() {
                 </div>
                 <Overlay
                     nodeMap={nodeMap}
+                    lines={diagram.lines}
                     routes={routes}
                     selection={selection}
                     viewport={viewport}

@@ -10,9 +10,11 @@ export type TextStyleName = typeof TEXT_STYLE_NAMES[number];
 export const DEFAULT_TEXT_COLOR = '#111111';
 
 export const TEXT_ALIGNS: readonly TextAlign[] = ['left', 'center', 'right'];
-/** A box centers its text, and a text node starts its lines at the left. */
+/** A box and a figure center their text, and a text node starts its lines at the left. */
 export const DEFAULT_TEXT_ALIGNS: Record<NodeType, TextAlign> = {
     box: 'center',
+    ellipse: 'center',
+    diamond: 'center',
     text: 'left',
     image: 'center',
     start: 'center',

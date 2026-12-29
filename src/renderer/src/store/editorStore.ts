@@ -54,16 +54,19 @@ import {
 import {
     canSeparateGridLines,
     getBoxMerge,
+    getMovableLines,
     insertCellBeside,
     insertGridLine,
     mergeBoxes,
     mergeGridCells,
     removeGridLines,
+    reorderGridLines,
     separateGridLines,
     splitGridCells,
     updateCells,
     type CellPatch,
     type GridAxis,
+    type MovableLines,
 } from '../model/gridEditing';
 import { getNextFontSize, hasSameStyle, hasSameText, withTextRuns, type TextStyleName } from '../model/richText';
 import {
@@ -155,9 +158,9 @@ export type FileNotice =
 export type PaletteItem = Exclude<NodeType, 'image'> | 'titled-box' | 'line';
 export type NodeItem = Exclude<PaletteItem, 'line'>;
 
-/** Shape panel items in order: the shapes, the marks and the text. */
+/** Shape panel items in order: the shapes, the marks, the figures and the text. */
 export const PALETTE_ITEMS: readonly PaletteItem[] = [
-    'box', 'titled-box', 'line', 'start', 'end', 'choice', 'text',
+    'box', 'titled-box', 'line', 'start', 'end', 'choice', 'ellipse', 'diamond', 'text',
 ];
 
 /** Keys that add shape panel items under the pointer. `T` starts a text with its editor open. */
@@ -168,6 +171,8 @@ export const PALETTE_KEYS: Record<PaletteItem, string> = {
     start: '4',
     end: '5',
     choice: '6',
+    ellipse: '7',
+    diamond: '8',
     text: 'T',
 };
 
@@ -1333,8 +1338,10 @@ export function updateNodeProperties(nodeId: string, patch: Partial<DiagramNode>
     commitDiagram(updateNode(getState().diagram, nodeId, patch));
 }
 
+/** Changes lines in one history step. A line made straight gives up the route that the user shaped. */
 export function updateLineProperties(lineIds: string[], patch: Partial<DiagramLine>): void {
-    commitDiagram(updateLines(getState().diagram, lineIds, patch));
+    const change = patch.straight ? { ...patch, manualRoute: undefined } : patch;
+    commitDiagram(updateLines(getState().diagram, lineIds, change));
 }
 
 /** Shows a line color while a color picker is open. The picker's first change starts one history step. */
@@ -1489,6 +1496,42 @@ export function removeSelectedGridLines(axis: GridAxis): void {
     const [start, end] = axis === 'column' ? [range.column, range.columnEnd] : [range.row, range.rowEnd];
     commitDiagram(removeGridLines(diagram, node.id, axis, start, end));
     setState({ selection: { nodeIds: [node.id], lineIds: [] } });
+}
+
+/**
+ * Selects the same block of cells after its columns or rows moved from the index `start` to `to`. `cells` is the
+ * selected block before the move.
+ */
+export function selectMovedCells(
+    nodeId: string,
+    cells: CellSelection,
+    { axis, start }: MovableLines,
+    to: number,
+): void {
+    const move = ({ row, column }: CellRef): CellRef => {
+        return axis === 'column' ? { row, column: column + to - start } : { row: row + to - start, column };
+    };
+    selectCells(nodeId, move(cells.anchor), move(cells.focus));
+}
+
+/** Moves the selected columns or rows one place back or on, past any place where they cannot go. */
+export function moveSelectedGridLines(axis: GridAxis, direction: -1 | 1): void {
+    const { diagram, selection } = getState();
+    const target = getSelectedCells(diagram, selection);
+    const lines = target === null ? null : getMovableLines(target.node, target.range);
+
+    if (target === null || lines === null || lines.axis !== axis)
+        return;
+
+    const to = direction < 0
+        ? lines.targets.filter((index) => index < lines.start).at(-1)
+        : lines.targets.find((index) => index > lines.start);
+
+    if (to === undefined)
+        return;
+
+    commitDiagram(reorderGridLines(diagram, target.node.id, lines, to));
+    selectMovedCells(target.node.id, selection.cells!, lines, to);
 }
 
 export function mergeSelectedCells(): void {
@@ -1822,16 +1865,19 @@ export function isArrow(line: LineStyle): boolean {
 
 export function hasLineStyle(line: LineStyle, style: LineStyle): boolean {
     return line.startMarker === style.startMarker && line.endMarker === style.endMarker
-        && line.markerSize === style.markerSize && line.dashed === style.dashed && line.color === style.color;
+        && line.markerSize === style.markerSize && line.dashed === style.dashed && line.color === style.color
+        && line.straight === style.straight;
 }
 
 /** The style that every line shares, or `null` when there are no lines or their styles differ. */
 export function getCommonLineStyle(lines: DiagramLine[]): LineStyle | null {
-    if (lines.length === 0 || !lines.every((line) => hasLineStyle(line, lines[0])))
-        return null;
+    return lines.length > 0 && lines.every((line) => hasLineStyle(line, lines[0])) ? pickLineStyle(lines[0]) : null;
+}
 
-    const { startMarker, endMarker, markerSize, dashed, color } = lines[0];
-    return { startMarker, endMarker, markerSize, dashed, color };
+/** The style among the fields of a line, without its other fields. */
+function pickLineStyle(line: LineStyle): LineStyle {
+    const { startMarker, endMarker, markerSize, dashed, color, straight } = line;
+    return { startMarker, endMarker, markerSize, dashed, color, straight };
 }
 
 /**
@@ -1864,7 +1910,7 @@ export function pasteLineStyle(): void {
         .map((line) => line.id);
 
     if (lineIds.length > 0)
-        commitDiagram(updateLines(diagram, lineIds, copiedLineStyle));
+        updateLineProperties(lineIds, copiedLineStyle);
 }
 
 // Preferences
@@ -1879,8 +1925,7 @@ export function setLanguagePreference(language: LanguageSetting): void {
  * line without them the style of new plain lines.
  */
 export function setDefaultLineStyle(style: LineStyle): void {
-    const { startMarker, endMarker, markerSize, dashed, color } = style;
-    const kept = { startMarker, endMarker, markerSize, dashed, color };
+    const kept = pickLineStyle(style);
     applyPreferences(isArrow(style) ? { lineStyle: kept } : { plainLineStyle: kept });
 }
 

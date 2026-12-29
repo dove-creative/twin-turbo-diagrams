@@ -10,6 +10,7 @@ import {
     LINE_MARKERS,
     MARKER_SIZE_RANGE,
     MARKER_SIZES,
+    RELATIONSHIP_MARKERS,
     TEXT_COLOR_SWATCHES,
     TRANSPARENT_FILL,
 } from '../model/constants';
@@ -280,7 +281,8 @@ function NodeStyleSections({ node, range }: { node: DiagramNode; range: CellRang
 
     return (
         <>
-            {node.type === 'box' ? <CellSection node={node} range={range} /> : <TextSizeSection node={node} />}
+            {node.type === 'box' && <CellSection node={node} range={range} />}
+            {node.type === 'text' && <TextSizeSection node={node} />}
 
             <section className="panel-section">
                 <h3 className="panel-section-title">{messages.propertyPanel.textStyle}</h3>
@@ -517,7 +519,7 @@ function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
 
 /** Describes a line style in a few words, such as the copied style under the copy and paste buttons. */
 function describeLineStyle(style: LineStyle, messages: Messages): string {
-    const { startMarker, endMarker, markerSize, dashed, color } = style;
+    const { startMarker, endMarker, markerSize, dashed, color, straight } = style;
     const { propertyPanel, lineMarkers, colors } = messages;
     const swatch = TEXT_COLOR_SWATCHES.find((candidate) => candidate.color === color);
     return [
@@ -526,6 +528,7 @@ function describeLineStyle(style: LineStyle, messages: Messages): string {
         `${markerSize}%`,
         dashed ? propertyPanel.dashed : propertyPanel.solid,
         swatch === undefined ? color : colors[swatch.name],
+        ...(straight ? [propertyPanel.straight] : []),
     ].join(' · ');
 }
 
@@ -569,7 +572,7 @@ function LineStyleClipboard({ lines }: { lines: DiagramLine[] }) {
     );
 }
 
-/** End markers, marker size and dash of lines, which apply to every line given. */
+/** End markers, marker size, color, dash and straightness of lines, which apply to every line given. */
 function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
     const messages = useMessages();
     const lineIds = lines.map((line) => line.id);
@@ -607,6 +610,14 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
                         onChange={(event) => updateLineProperties(lineIds, { dashed: event.target.checked })}
                     />
                     {messages.propertyPanel.dashed}
+                </label>
+                <label className="checkbox-row" title={messages.propertyPanel.straightTitle}>
+                    <input
+                        type="checkbox"
+                        checked={lines.every((line) => line.straight)}
+                        onChange={(event) => updateLineProperties(lineIds, { straight: event.target.checked })}
+                    />
+                    {messages.propertyPanel.straight}
                 </label>
                 <LineStyleClipboard lines={lines} />
                 <DefaultLineStyleButton lines={lines} />
@@ -682,7 +693,11 @@ function LineProperties({ lines, nodes }: { lines: DiagramLine[]; nodes: Diagram
             <LineStyleSections lines={lines} />
             <section className="panel-section">
                 <h3 className="panel-section-title">{messages.propertyPanel.route}</h3>
-                <p className="hint">{messages.propertyPanel.routeHint}</p>
+                <p className="hint">
+                    {lines.every((line) => line.straight)
+                        ? messages.propertyPanel.straightRouteHint
+                        : messages.propertyPanel.routeHint}
+                </p>
                 <div className="button-row">
                     <button
                         type="button"
@@ -1297,9 +1312,12 @@ interface MarkerPickerProps {
     onChange: (marker: LineMarker) => void;
 }
 
-/** Marker choices drawn on a short line, pointing the way the line leaves through that end. */
-const MARKER_PREVIEW_SIZE = 50;
+/** Size of a marker in its button. The markers of a relationship have finer parts, so they show larger. */
+function getPreviewSize(marker: LineMarker): number {
+    return RELATIONSHIP_MARKERS.includes(marker) ? 75 : 50;
+}
 
+/** Marker choices drawn on a short line, pointing the way the line leaves through that end. */
 function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
     const messages = useMessages();
     const isStart = which === 'start';
@@ -1324,13 +1342,13 @@ function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
                         <line
                             x1={tail}
                             y1="11"
-                            x2={tip.x + Math.sign(tail - tip.x) * getMarkerInset(marker, MARKER_PREVIEW_SIZE)}
+                            x2={tip.x + Math.sign(tail - tip.x) * getMarkerInset(marker, getPreviewSize(marker))}
                             y2="11"
                             stroke="#111"
                         />
                         <MarkerShape
                             marker={marker}
-                            size={MARKER_PREVIEW_SIZE}
+                            size={getPreviewSize(marker)}
                             tip={tip}
                             angle={isStart ? 180 : 0}
                         />

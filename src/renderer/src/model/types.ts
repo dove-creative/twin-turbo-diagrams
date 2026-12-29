@@ -1,10 +1,11 @@
 // In-memory diagram model. All coordinates are absolute canvas coordinates.
 
 /**
- * An `image` is a picture on its own. `start`, `end` and `choice` are marks: symbols where a flow, such as a state
- * diagram, starts, ends and branches.
+ * `ellipse` and `diamond` are figures: shapes with text, such as the attributes and relationships of an
+ * entity-relationship diagram. An `image` is a picture on its own. `start`, `end` and `choice` are marks: symbols where
+ * a flow, such as a state diagram, starts, ends and branches.
  */
-export type NodeType = 'box' | 'text' | 'image' | 'start' | 'end' | 'choice';
+export type NodeType = 'box' | 'ellipse' | 'diamond' | 'text' | 'image' | 'start' | 'end' | 'choice';
 
 /** A cell of a node's grid, named by the row and column of its top left. */
 export interface CellRef {
@@ -69,7 +70,8 @@ export interface GridCell extends CellRef, TextStyle {
 
 /**
  * A box is a grid of cells: a plain box has one cell, and a titled box has a title row above its body row.
- * A text node always has one cell, the only cell of an image holds its picture, and that of a mark stays empty.
+ * A text node and a figure always have one cell, the only cell of an image holds its picture, and that of a mark stays
+ * empty.
  */
 export interface DiagramNode {
     id: string;
@@ -105,6 +107,10 @@ export type Memo = Pick<DiagramNode, 'summary' | 'detail'>;
 /** What a memo belongs to: a node or a line of the active page, or the whole document for `null`. */
 export type MemoOwner = { kind: 'node' | 'line'; id: string } | null;
 
+/**
+ * The markers from `one` on tell how many entities take part in a relationship, as in crow's foot notation: a bar for
+ * one, a circle for zero and a crow's foot for many.
+ */
 export type LineMarker =
     | 'none'
     | 'arrow'
@@ -113,7 +119,13 @@ export type LineMarker =
     | 'diamond'
     | 'hollow-diamond'
     | 'circle'
-    | 'hollow-circle';
+    | 'hollow-circle'
+    | 'one'
+    | 'exactly-one'
+    | 'many'
+    | 'zero-or-one'
+    | 'one-or-many'
+    | 'zero-or-many';
 
 export type LineSide = 'top' | 'right' | 'bottom' | 'left';
 
@@ -135,7 +147,7 @@ export interface LineEnd {
     side?: LineSide;
     /**
      * Where on `side` the end stays: the distance from the left or top end of the cell's part of that side. Without
-     * it, the end stays at the middle. Marks take lines only at the middle, so they ignore it.
+     * it, the end stays at the middle. Figures and marks take lines only at the middle, so they ignore it.
      */
     position?: number;
 }
@@ -169,15 +181,20 @@ export interface DiagramLine extends Memo {
     dashed: boolean;
     /** Color of the line and its end markers as `#rrggbb`. */
     color: string;
+    /** Whether the line runs straight from end to end, at any angle, instead of along the axes. */
+    straight: boolean;
     /**
      * Route from start to end that the user shaped by moving its segments. Its middle segments keep their place
-     * and its end segments follow the attached boxes. Without it, the route is automatic.
+     * and its end segments follow the attached boxes. Without it, the route is automatic. A straight line has none.
      */
     manualRoute?: Point[];
 }
 
-/** Look of a line apart from its ends and route. */
-export type LineStyle = Pick<DiagramLine, 'startMarker' | 'endMarker' | 'markerSize' | 'dashed' | 'color'>;
+/** Look of a line apart from the places of its ends and its segments. */
+export type LineStyle = Pick<
+    DiagramLine,
+    'startMarker' | 'endMarker' | 'markerSize' | 'dashed' | 'color' | 'straight'
+>;
 
 /** Optional source paper settings for interchange. They never constrain the canvas. */
 export interface Paper {

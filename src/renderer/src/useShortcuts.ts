@@ -15,6 +15,7 @@ import {
     getPointerOrViewportCenter,
     insertPaletteItem,
     isEditingText,
+    moveSelectedGridLines,
     nudgeSelection,
     openBoxSearch,
     openHelp,
@@ -230,6 +231,14 @@ function runModifierShortcut(event: KeyboardEvent): boolean {
 function runPlainShortcut(event: KeyboardEvent): boolean {
     const { selection, linkPickSourceId } = useEditorStore.getState();
     const step = event.shiftKey ? GRID_SIZE : 1;
+
+    // With cells selected, Alt moves their rows or columns within the box instead of the box.
+    if (event.altKey && selection.cells !== undefined && event.key.startsWith('Arrow')) {
+        const isRow = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+        const isBack = event.key === 'ArrowUp' || event.key === 'ArrowLeft';
+        moveSelectedGridLines(isRow ? 'row' : 'column', isBack ? -1 : 1);
+        return true;
+    }
 
     switch (event.key) {
         case 'Delete':

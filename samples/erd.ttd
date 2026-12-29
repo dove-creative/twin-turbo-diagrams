@@ -1,0 +1,389 @@
+{
+  "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
+  "format": "twin-turbo-diagrams",
+  "version": 11,
+  "summary": "회원이 책 한 권을 빌리는 도서 대출의 데이터를 개체, 속성, 관계로 나누어 그린 ERD이다.",
+  "pages": [
+    {
+      "id": "erd",
+      "name": "ERD",
+      "nodes": [
+        {
+          "id": "member",
+          "type": "box",
+          "text": "Member",
+          "x": 100,
+          "y": 190,
+          "width": 120,
+          "height": 60,
+          "bold": true,
+          "fontSize": 12,
+          "fill": "#dae8fc",
+          "summary": "책을 빌리는 회원이다."
+        },
+        {
+          "id": "loan",
+          "type": "diamond",
+          "text": "Loan",
+          "x": 300,
+          "y": 190,
+          "width": 120,
+          "height": 60,
+          "bold": true,
+          "fontSize": 12,
+          "fill": "#d5e8d4",
+          "summary": "회원이 소장본을 빌린 관계이다.",
+          "detail": "반납한 뒤에도 이력으로 남는다."
+        },
+        {
+          "id": "book-copy",
+          "type": "box",
+          "text": "BookCopy",
+          "x": 500,
+          "y": 190,
+          "width": 120,
+          "height": 60,
+          "bold": true,
+          "fontSize": 12,
+          "fill": "#dae8fc",
+          "summary": "도서관이 소장한 책 한 권이다.",
+          "detail": "같은 책을 여러 권 소장하면 권마다 `Item Id`가 다르다."
+        },
+        {
+          "id": "copy-of",
+          "type": "diamond",
+          "text": "Copy Of",
+          "x": 700,
+          "y": 190,
+          "width": 120,
+          "height": 60,
+          "bold": true,
+          "fontSize": 12,
+          "fill": "#d5e8d4",
+          "summary": "소장본이 어느 책의 한 권인지 나타내는 관계이다."
+        },
+        {
+          "id": "book",
+          "type": "box",
+          "text": "Book",
+          "x": 900,
+          "y": 190,
+          "width": 120,
+          "height": 60,
+          "bold": true,
+          "fontSize": 12,
+          "fill": "#dae8fc",
+          "summary": "제목과 저자가 같은 책의 서지 정보이다.",
+          "detail": "소장본을 아직 들여놓지 않은 책도 있을 수 있다."
+        },
+        {
+          "id": "member-id",
+          "type": "ellipse",
+          "text": "Member Id",
+          "x": 40,
+          "y": 70,
+          "width": 110,
+          "height": 50,
+          "underline": true,
+          "fontSize": 12
+        },
+        {
+          "id": "member-name",
+          "type": "ellipse",
+          "text": "Name",
+          "x": 170,
+          "y": 70,
+          "width": 110,
+          "height": 50,
+          "fontSize": 12
+        },
+        {
+          "id": "active-loans",
+          "type": "ellipse",
+          "text": "Active Loans",
+          "x": 105,
+          "y": 320,
+          "width": 110,
+          "height": 50,
+          "fontSize": 12,
+          "dashed": true,
+          "summary": "아직 반납하지 않은 `Loan`의 수를 세어 구하는 속성이다."
+        },
+        {
+          "id": "borrowed-on",
+          "type": "ellipse",
+          "text": "Borrowed On",
+          "x": 240,
+          "y": 320,
+          "width": 110,
+          "height": 50,
+          "fontSize": 12
+        },
+        {
+          "id": "due-date",
+          "type": "ellipse",
+          "text": "Due Date",
+          "x": 370,
+          "y": 320,
+          "width": 110,
+          "height": 50,
+          "fontSize": 12
+        },
+        {
+          "id": "item-id",
+          "type": "ellipse",
+          "text": "Item Id",
+          "x": 440,
+          "y": 70,
+          "width": 110,
+          "height": 50,
+          "underline": true,
+          "fontSize": 12
+        },
+        {
+          "id": "shelf-code",
+          "type": "ellipse",
+          "text": "Shelf Code",
+          "x": 570,
+          "y": 70,
+          "width": 110,
+          "height": 50,
+          "fontSize": 12
+        },
+        {
+          "id": "isbn",
+          "type": "ellipse",
+          "text": "ISBN",
+          "x": 775,
+          "y": 70,
+          "width": 110,
+          "height": 50,
+          "underline": true,
+          "fontSize": 12
+        },
+        {
+          "id": "title",
+          "type": "ellipse",
+          "text": "Title",
+          "x": 905,
+          "y": 40,
+          "width": 110,
+          "height": 50,
+          "fontSize": 12
+        },
+        {
+          "id": "author",
+          "type": "ellipse",
+          "text": "Author",
+          "x": 1035,
+          "y": 70,
+          "width": 110,
+          "height": 50,
+          "fontSize": 12
+        }
+      ],
+      "lines": [
+        {
+          "id": "member-loan",
+          "from": "member",
+          "fromCell": [0, 0],
+          "to": "loan",
+          "toCell": [0, 0],
+          "startMarker": "zero-or-many",
+          "endMarker": "none",
+          "straight": true,
+          "summary": "소장본 한 권을 빌린 회원은 없거나 여럿이다.",
+          "points": [
+            [220, 220],
+            [300, 220]
+          ]
+        },
+        {
+          "id": "loan-copy",
+          "from": "loan",
+          "fromCell": [0, 0],
+          "to": "book-copy",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "zero-or-many",
+          "straight": true,
+          "summary": "회원 한 명이 빌린 소장본은 없거나 여럿이다.",
+          "points": [
+            [420, 220],
+            [500, 220]
+          ]
+        },
+        {
+          "id": "copy-copy-of",
+          "from": "book-copy",
+          "fromCell": [0, 0],
+          "to": "copy-of",
+          "toCell": [0, 0],
+          "startMarker": "zero-or-many",
+          "endMarker": "none",
+          "straight": true,
+          "summary": "책 한 종의 소장본은 없거나 여럿이다.",
+          "points": [
+            [620, 220],
+            [700, 220]
+          ]
+        },
+        {
+          "id": "copy-of-book",
+          "from": "copy-of",
+          "fromCell": [0, 0],
+          "to": "book",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "exactly-one",
+          "straight": true,
+          "summary": "소장본 한 권은 정확히 한 종의 책에 속한다.",
+          "points": [
+            [820, 220],
+            [900, 220]
+          ]
+        },
+        {
+          "id": "member-id-line",
+          "from": "member",
+          "fromCell": [0, 0],
+          "to": "member-id",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [144.4, 190],
+            [107.65, 119.33]
+          ]
+        },
+        {
+          "id": "member-name-line",
+          "from": "member",
+          "fromCell": [0, 0],
+          "to": "member-name",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [175.6, 190],
+            [212.35, 119.33]
+          ]
+        },
+        {
+          "id": "active-loans-line",
+          "from": "member",
+          "fromCell": [0, 0],
+          "to": "active-loans",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [160, 250],
+            [160, 320]
+          ]
+        },
+        {
+          "id": "borrowed-on-line",
+          "from": "loan",
+          "fromCell": [0, 0],
+          "to": "borrowed-on",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [347.62, 243.81],
+            [307.65, 320.67]
+          ]
+        },
+        {
+          "id": "due-date-line",
+          "from": "loan",
+          "fromCell": [0, 0],
+          "to": "due-date",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [372.38, 243.81],
+            [412.35, 320.67]
+          ]
+        },
+        {
+          "id": "item-id-line",
+          "from": "book-copy",
+          "fromCell": [0, 0],
+          "to": "item-id",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [544.4, 190],
+            [507.65, 119.33]
+          ]
+        },
+        {
+          "id": "shelf-code-line",
+          "from": "book-copy",
+          "fromCell": [0, 0],
+          "to": "shelf-code",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [575.6, 190],
+            [612.35, 119.33]
+          ]
+        },
+        {
+          "id": "isbn-line",
+          "from": "book",
+          "fromCell": [0, 0],
+          "to": "isbn",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [928.8, 190],
+            [853.51, 117.6]
+          ]
+        },
+        {
+          "id": "title-line",
+          "from": "book",
+          "fromCell": [0, 0],
+          "to": "title",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [960, 190],
+            [960, 90]
+          ]
+        },
+        {
+          "id": "author-line",
+          "from": "book",
+          "fromCell": [0, 0],
+          "to": "author",
+          "toCell": [0, 0],
+          "startMarker": "none",
+          "endMarker": "none",
+          "straight": true,
+          "points": [
+            [991.2, 190],
+            [1066.49, 117.6]
+          ]
+        }
+      ]
+    }
+  ]
+}

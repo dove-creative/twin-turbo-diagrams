@@ -399,6 +399,113 @@ export function removeGridLines(diagram: Diagram, nodeId: string, axis: GridAxis
     });
 }
 
+/** Whole columns or rows of a box, from `start` up to `end`, that can change places with the others. */
+export interface MovableLines {
+    axis: GridAxis;
+    start: number;
+    end: number;
+    /** Indexes other than `start` that the first of them can go to, in increasing order. */
+    targets: number[];
+}
+
+/** Indexes of the columns in their new order, once those from `start` to `end` move so that the first is at `to`. */
+function getMovedOrder(count: number, start: number, end: number, to: number): number[] {
+    const columns = Array.from({ length: count }, (_, column) => column);
+    const moved = columns.splice(start, end - start);
+    columns.splice(to, 0, ...moved);
+    return columns;
+}
+
+/** Cells of a node whose columns take a new order, or `null` when that would tear a merged cell apart. */
+function reorderCells(node: DiagramNode, order: number[]): GridCell[] | null {
+    const cells = node.cells.flatMap((cell) => {
+        const places = order.flatMap((column, place) => {
+            return column >= cell.column && column < cell.column + cell.columnSpan ? [place] : [];
+        });
+        return places[places.length - 1] - places[0] < cell.columnSpan ? [{ ...cell, column: places[0] }] : [];
+    });
+    return cells.length === node.cells.length ? cells : null;
+}
+
+/**
+ * The rows or columns that a block of cells fills, when they can move to another place in the box. A cell merged
+ * across the block and beyond it, such as a title above the columns, need not be in the block and stays in place.
+ */
+export function getMovableLines(node: DiagramNode, range: CellRange): MovableLines | null {
+    if (node.type !== 'box')
+        return null;
+
+    for (const axis of ['row', 'column'] as const) {
+        const isRow = axis === 'row';
+        const oriented = isRow ? transposeNode(node) : node;
+        const [start, end] = isRow ? [range.row, range.rowEnd] : [range.column, range.columnEnd];
+        const [from, to] = isRow ? [range.column, range.columnEnd] : [range.row, range.rowEnd];
+        const count = getColumnCount(oriented);
+        const isWhole = oriented.cells.every((cell) => {
+            const cellEnd = cell.column + cell.columnSpan;
+            const isInBlock = cell.row >= from && cell.row + cell.rowSpan <= to;
+            const isAcross = cell.column <= start && cellEnd >= end && cell.columnSpan > end - start;
+            return cell.column >= end || cellEnd <= start || isInBlock || isAcross;
+        });
+
+        if (!isWhole)
+            continue;
+
+        const targets = Array.from({ length: count - (end - start) + 1 }, (_, target) => target).filter((target) => {
+            return target !== start && reorderCells(oriented, getMovedOrder(count, start, end, target)) !== null;
+        });
+
+        if (targets.length > 0)
+            return { axis, start, end, targets };
+    }
+
+    return null;
+}
+
+/** Index that dragging columns or rows by a distance takes the first of them to: the one that puts them nearest. */
+export function getDraggedLinesIndex(node: DiagramNode, lines: MovableLines, distance: number): number {
+    const { axis, start, end, targets } = lines;
+    const edges = getRelativeEdges(axis === 'row' ? transposeNode(node) : node);
+    const position = edges[start] + distance;
+    const getDistance = (target: number): number => {
+        const place = target <= start ? edges[target] : edges[target + end - start] - (edges[end] - edges[start]);
+        return Math.abs(place - position);
+    };
+
+    return targets.reduce((best, target) => getDistance(target) < getDistance(best) ? target : best, start);
+}
+
+/**
+ * Moves columns or rows to another place in their box, so that the first of them is at the index `to`. Every column
+ * keeps its width, and the box its size. Children and line ends go with their cells.
+ */
+export function reorderGridLines(diagram: Diagram, nodeId: string, lines: MovableLines, to: number): Diagram {
+    const { axis, start, end, targets } = lines;
+
+    if (!targets.includes(to))
+        return diagram;
+
+    return editGrid(diagram, nodeId, axis, (node, childCells) => {
+        const order = getMovedOrder(getColumnCount(node), start, end, to);
+        const cells = reorderCells(node, order);
+
+        if (cells === null)
+            return null;
+
+        const edges = getRelativeEdges(node);
+        const nextEdges = [0];
+
+        for (const column of order)
+            nextEdges.push(nextEdges[nextEdges.length - 1] + edges[column + 1] - edges[column]);
+
+        const plans = childCells.map((cell): ChildPlan => {
+            return { cell, shift: nextEdges[cells[cell].column] - edges[node.cells[cell].column], settles: false };
+        });
+
+        return { node: { ...node, columnLines: nextEdges.slice(1, -1), cells }, plans };
+    });
+}
+
 /**
  * Merges the cells of a block into its top left cell. The texts of the merged cells join in reading order, and the
  * first picture among them stays.

@@ -16,6 +16,7 @@ import {
 import { normalizeColor } from '../htmlText';
 import { assignLineCells, getEndPosition, getSidePoint, resolveEndCell, withEndPosition } from '../lineCells';
 import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
+import { isFigureType, type FigureType } from '../figures';
 import type { MarkType } from '../marks';
 import { getManualRoute, routeLine } from '../routing';
 import { measureWidestWord } from '../textMeasure';
@@ -51,6 +52,13 @@ import { A4, DRAWIO_MARKER_SIZE, fromDrawioMarkerSize, numberAttribute } from '.
 
 /** Shapes of draw.io's state diagrams that become marks. */
 const MARK_TYPES: Partial<Record<string, MarkType>> = { startState: 'start', endState: 'end', rhombus: 'choice' };
+
+/** Shapes that become figures. A double ellipse, an attribute with several values in an ERD, loses its inner line. */
+const FIGURE_TYPES: Partial<Record<string, FigureType>> = {
+    ellipse: 'ellipse',
+    doubleEllipse: 'ellipse',
+    rhombus: 'diamond',
+};
 
 export interface DrawioImport {
     diagram: Diagram;
@@ -88,11 +96,13 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
 
     // The parts of a grid, such as the rectangles of its cells, become its cells, and their children become
     // children of the grid.
+    const containerIds = new Set(vertices.map(({ parentId }) => parentId));
     const diagram: Diagram = {
         nodes: vertices.filter(({ cell }) => !cellOwners.has(cell.id)).map(({ cell, position, parentId }) => {
             const owner = parentId === null ? undefined : cellOwners.get(parentId);
             const grid = grids.get(cell.id);
-            const node = readNode(cell, position, owner?.gridId ?? parentId, grid !== undefined, report);
+            const holdsNodes = grid !== undefined || containerIds.has(cell.id);
+            const node = readNode(cell, position, owner?.gridId ?? parentId, grid !== undefined, holdsNodes, report);
 
             if (owner?.cell)
                 node.parentCell = { row: owner.cell.row, column: owner.cell.column };
@@ -183,14 +193,24 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
         const { style } = item;
         const startMarker = marker(style.startArrow ?? 'none', style.startFill, report);
         const endMarker = marker(style.endArrow ?? 'classic', style.endFill, report);
-        const size = Number(endMarker === 'none' ? style.startSize ?? style.endSize : style.endSize);
+        const [sizedMarker, size] = endMarker === 'none'
+            ? [startMarker, Number(style.startSize ?? style.endSize)]
+            : [endMarker, Number(style.endSize)];
         const line: DiagramLine = {
             id: item.id, start, end, startMarker, endMarker, dashed: style.dashed === '1',
-            markerSize: fromDrawioMarkerSize(Number.isFinite(size) && size > 0 ? size : DRAWIO_MARKER_SIZE),
+            markerSize: fromDrawioMarkerSize(
+                Number.isFinite(size) && size > 0 ? size : DRAWIO_MARKER_SIZE,
+                sizedMarker,
+            ),
             color: readStrokeColor(style.strokeColor),
+            straight: false,
             ...readMemo(item.data),
         };
         const points = Array.from(item.geometry?.querySelectorAll('Array[as="points"] > mxPoint') ?? []);
+
+        if (points.length === 0)
+            line.straight = isStraight(style, line, nodes);
+
         const route = routeLine(line, nodes).slice(1, -1);
         const changedPath = points.length > 0 && (points.length !== route.length || points.some((point, i) => {
             const { x, y } = readPoint(point, base);
@@ -278,6 +298,30 @@ function attachLineCells(diagram: Diagram, report: Report): Diagram {
         return isSamePath(routeLine(line, nodes), routeLine(automatic, nodes)) ? automatic : line;
     });
     return { ...attached, lines };
+}
+
+/**
+ * Whether a line without waypoints runs straight at an angle. draw.io draws one so without an edge style. Where the
+ * editor's own route joins two boxes in one horizontal or vertical segment, that route stays, so that boxes drawn a
+ * little out of line do not tilt their line. Lines of figures keep their angle, as those that fan out from an entity
+ * do.
+ */
+function isStraight(style: Cell['style'], line: DiagramLine, nodes: ReadonlyMap<string, DiagramNode>): boolean {
+    const hasEdgeStyle = ![undefined, 'none'].includes(style.edgeStyle) && style.noEdgeStyle !== '1';
+
+    if (hasEdgeStyle || style.curved === '1')
+        return false;
+
+    if (style.ttdStraight === '1')
+        return true;
+
+    const [from, to] = routeLine({ ...line, straight: true }, nodes);
+    const isSlanted = Math.abs(from.x - to.x) > 0.01 && Math.abs(from.y - to.y) > 0.01;
+    const joinsFigure = [line.start, line.end].some(({ nodeId }) => {
+        const type = nodeId === null ? undefined : nodes.get(nodeId)?.type;
+        return type !== undefined && isFigureType(type);
+    });
+    return isSlanted && (joinsFigure || routeLine(line, nodes).length > 2);
 }
 
 /** Canvas position of an end's connection point, whether draw.io fixes the end there or not. */
@@ -542,19 +586,23 @@ function splitSwimlaneBody(node: DiagramNode, offsets: number[]): void {
     ];
 }
 
-/** A box or text. A box that comes with its own cells takes them from its grid afterwards. */
+/**
+ * A box, figure or text. A box that comes with its own cells takes them from its grid afterwards. An ellipse or a
+ * diamond that holds other shapes becomes a box, since a figure holds none.
+ */
 function readNode(
     item: Cell,
     position: Point,
     parentId: string | null,
     isGrid: boolean,
+    holdsNodes: boolean,
     report: Report,
 ): DiagramNode {
     const { id, geometry, data, style } = item;
     const markType = MARK_TYPES[style.shape ?? ''];
 
-    // A mark has no text, so one with a label becomes a box as other shapes do.
-    if (markType !== undefined && item.label === '') {
+    // A mark has no text, so one with a label becomes a figure or a box as other shapes do.
+    if (markType !== undefined && item.label === '' && !data.hasAttribute('ttdDiamond')) {
         const size = DEFAULT_NODE_SIZES[markType];
         return {
             id, type: markType, parentId, ...position,
@@ -568,7 +616,8 @@ function readNode(
     }
 
     const shape = style.shape ?? (style.strokeColor === 'none' && style.fillColor === 'none' ? 'text' : 'rectangle');
-    const type = shape === 'text' ? 'text' : isTitledBox(item) ? 'titled-box' : 'box';
+    const figureType = holdsNodes || style.image ? undefined : FIGURE_TYPES[shape];
+    const type = figureType ?? (shape === 'text' ? 'text' : isTitledBox(item) ? 'titled-box' : 'box');
     const shift = getTitleShift(item);
 
     if (type === 'box' && !isGrid && (shape !== 'rectangle' || style.image))
@@ -609,7 +658,7 @@ function readNode(
         report('widenedText');
 
     return {
-        id, type: type === 'text' ? 'text' : 'box', parentId, ...position, width: fittedWidth, height,
+        id, type: type === 'titled-box' ? 'box' : type, parentId, ...position, width: fittedWidth, height,
         ...(fixedSize ? { fixedSize } : {}),
         columnLines: [],
         rowLines: hasBody ? [TITLE_HEIGHT] : [],
@@ -644,7 +693,8 @@ function readStrokeColor(value: string | undefined): string {
 }
 
 function hasCustomStroke(style: Cell['style']): boolean {
-    return (style.strokeWidth !== undefined && Number(style.strokeWidth) !== 1)
+    return style.shape === 'doubleEllipse' || style.double === '1'
+        || (style.strokeWidth !== undefined && Number(style.strokeWidth) !== 1)
         || (style.strokeColor !== undefined && !['default', '#111111', '#000000', 'none'].includes(style.strokeColor));
 }
 
@@ -757,6 +807,18 @@ function marker(arrow: string, fill: string | undefined, report: Report): LineMa
             return fill === '0' ? 'hollow-diamond' : 'diamond';
         case 'oval':
             return fill === '0' ? 'hollow-circle' : 'circle';
+        case 'ERone':
+            return 'one';
+        case 'ERmandOne':
+            return 'exactly-one';
+        case 'ERmany':
+            return 'many';
+        case 'ERzeroToOne':
+            return 'zero-or-one';
+        case 'ERoneToMany':
+            return 'one-or-many';
+        case 'ERzeroToMany':
+            return 'zero-or-many';
         default:
             report('lineMarkers');
             return 'arrow';

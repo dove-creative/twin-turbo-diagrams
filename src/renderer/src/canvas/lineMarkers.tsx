@@ -40,7 +40,10 @@ export function getMarkerCorners(marker: LineMarker, size: number, { tip, angle 
     return corners.map(([x, y]) => ({ x: tip.x + x * cos - y * sin, y: tip.y + x * sin + y * cos }));
 }
 
-/** How far a line stops short of its tip, so that it does not run through a closed marker. */
+/**
+ * How far a line stops short of its tip, so that it does not run through a closed marker. The markers of a
+ * relationship draw their own part of the line, which stays solid under a dashed line and leaves their circle open.
+ */
 export function getMarkerInset(marker: LineMarker, size: number): number {
     if (marker === 'none' || marker === 'arrow')
         return 0;
@@ -98,12 +101,43 @@ export function getMarkerPath(marker: LineMarker, size: number): string | null {
             return `M0,0 L${-length / 2},${-halfWidth} L${-length},0 L${-length / 2},${halfWidth} Z`;
 
         case 'circle':
-        case 'hollow-circle': {
-            // Two half circles through the tip and the far end.
-            const radius = length / 2;
-            return `M0,0 A${radius},${radius} 0 1,1 ${-length},0 A${radius},${radius} 0 1,1 0,0 Z`;
-        }
+        case 'hollow-circle':
+            return getCirclePath(0, length);
     }
+
+    // The markers of a relationship: bars across the line, a crow's foot that opens toward the tip, and a circle at
+    // the far end.
+    const bar = (offset: number): string => `M${-offset},${-halfWidth} L${-offset},${halfWidth}`;
+    const barOffset = MARKER_DIMENSIONS.one.length * scale;
+    const footLength = MARKER_DIMENSIONS.many.length * scale;
+    const foot = `M0,${-halfWidth} L${-footLength},0 L0,${halfWidth}`;
+    const line = `M${-length},0 L0,0`;
+
+    switch (marker) {
+        case 'one':
+            return `${line} ${bar(length)}`;
+
+        case 'exactly-one':
+            return `${line} ${bar(barOffset)} ${bar(length)}`;
+
+        case 'many':
+            return `${line} ${foot}`;
+
+        case 'one-or-many':
+            return `${line} ${foot} ${bar(length)}`;
+
+        case 'zero-or-one':
+            return `M${-footLength},0 L0,0 ${bar(barOffset)} ${getCirclePath(footLength, length)}`;
+
+        case 'zero-or-many':
+            return `M${-footLength},0 L0,0 ${foot} ${getCirclePath(footLength, length)}`;
+    }
+}
+
+/** A circle between two distances from the tip along the line, as two half circles. */
+function getCirclePath(near: number, far: number): string {
+    const radius = (far - near) / 2;
+    return `M${0 - near},0 A${radius},${radius} 0 1,1 ${-far},0 A${radius},${radius} 0 1,1 ${0 - near},0 Z`;
 }
 
 /** Places a marker's local frame at a route end. */

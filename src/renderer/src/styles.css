@@ -1755,8 +1755,13 @@ kbd {
   border: 1px dashed var(--ink);
 }
 
-/* A box gives its text the whole height, as a cell of a grid does, so that a short box still shows one line. */
+/*
+ * A box gives its text the whole height, as a cell of a grid does, so that a short box still shows one line. A figure
+ * gives it the whole rectangle around its outline, since a short text in the middle of a diamond has almost all of it.
+ */
 .node-box,
+.node-ellipse,
+.node-diamond,
 .node-text {
   display: flex;
   align-items: center;
@@ -1780,6 +1785,11 @@ kbd {
 }
 
 .node-border line {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.figure-shape {
   stroke: var(--ink);
   stroke-width: 1;
 }

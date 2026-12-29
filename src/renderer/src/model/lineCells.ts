@@ -1,6 +1,7 @@
 import { GRID_SIZE, LINE_SIDES } from './constants';
 import { containsPoint, getBottom, getCenter, getRight, snapToGrid } from './geometry';
 import { findCellIndex, getCellRect, getColumnCount, getRowCount } from './grid';
+import { isFigure } from './figures';
 import { isMark } from './marks';
 import type { CellRef, Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, LineSide, Point, Rect } from './types';
 
@@ -28,6 +29,14 @@ export function getCellSides(node: DiagramNode, cell: GridCell): LineSide[] {
                 return cell.column === 0;
         }
     });
+}
+
+/**
+ * Whether line ends attach to a node only at the middle of its sides. The outline of a figure or a mark touches the
+ * node's rectangle nowhere else.
+ */
+export function attachesAtMiddles(node: DiagramNode): boolean {
+    return isFigure(node) || isMark(node);
 }
 
 /** Middle of the part of a side that a cell covers. */
@@ -63,7 +72,7 @@ function getSideMargin(length: number): number {
  * too close to a corner of the cell, as after the cell shrank, moves away from it.
  */
 export function getEndPosition(node: DiagramNode, end: LineEnd): number | undefined {
-    if (end.side === undefined || end.position === undefined || isMark(node))
+    if (end.side === undefined || end.position === undefined || attachesAtMiddles(node))
         return undefined;
 
     const [, length] = getSideSpan(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
@@ -107,7 +116,7 @@ export function snapToSide(rect: Rect, side: LineSide, point: Point, middleReach
 export function withEndPosition(node: DiagramNode, end: LineEnd): LineEnd {
     const { position: _, ...middle } = end;
 
-    if (end.side === undefined || isMark(node))
+    if (end.side === undefined || attachesAtMiddles(node))
         return middle;
 
     const [start, length] = getSideSpan(getCellRect(node, node.cells[resolveEndCell(node, end)]), end.side);
