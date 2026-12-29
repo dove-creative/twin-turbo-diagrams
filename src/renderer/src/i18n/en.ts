@@ -473,7 +473,7 @@ export const en: Messages = {
         deleteRows: 'Delete Rows',
         detachCells: 'Detach Cells',
         cellsHint: 'Click a cell of the selected box to select it, and Shift+click to select several. Drag the lines '
-            + 'between cells to resize them. Drag a selected row or column to reorder it within the box. Select a '
+            + 'between cells to resize them. Drag a selected cell to move its row or column within the box. Select a '
             + 'whole row or column and press ‘Detach Cells’ to make those cells a new box in the same place.',
         defaultStyleHint: 'New arrows take these end markers, marker size, dash and color, and run straight or bent as '
             + 'this one does.',
@@ -493,8 +493,6 @@ export const en: Messages = {
         copyStyleTitle: 'Copy style (Ctrl+Shift+C)',
         pasteStyle: 'Paste Style',
         pasteStyleTitle: 'Paste style (Ctrl+Shift+V)',
-        styleClipboardHint: 'Copies the end markers, marker size, dash, color and straightness to paste them onto '
-            + 'other lines.',
         copiedStyle: (style) => `Copied style: ${style}`,
         lineLabels: 'Line labels',
         labelPlaces: { start: 'Start', middle: 'Middle', end: 'End' },
@@ -502,6 +500,9 @@ export const en: Messages = {
         resetLabels: 'Reset label positions',
         startMarker: 'Start marker',
         endMarker: 'End marker',
+        relationshipMarkers: 'Relationship markers (ERD)',
+        swapMarkers: 'Swap Start and End Markers',
+        swapMarkersTitle: 'Swaps the start and end markers. The line keeps its direction.',
         style: 'Style',
         lineColor: 'Line color',
         line: 'Line',
@@ -597,7 +598,7 @@ export const en: Messages = {
                     ['Bold, italic, underline', ['Ctrl+B', 'Ctrl+I', 'Ctrl+U']],
                     ['Larger and smaller text', ['Ctrl+Shift+>', 'Ctrl+Shift+<']],
                     ['Move by a pixel, move by a grid step', ['Arrow keys', 'Shift+Arrow keys']],
-                    ['Move selected rows up or down, columns left or right', ['Alt+Arrow keys']],
+                    ['Move the rows of selected cells up or down, columns left or right', ['Alt+Arrow keys']],
                     ['From cells back to the box, clear the selection', ['Esc']],
                 ],
             },
@@ -606,7 +607,7 @@ export const en: Messages = {
                 rows: [
                     ['Move out of the parent or into another cell', ['Ctrl+Drag']],
                     ['Select several cells of the selected box', ['Shift+Click']],
-                    ['Move selected rows or columns within the box', ['Drag']],
+                    ['Move the rows or columns of selected cells within the box', ['Drag']],
                     ['Open a link', ['Ctrl+Click']],
                     ['Add to or remove from the selection', ['Shift+Click']],
                     ['Move a copy', ['Alt+Drag']],
@@ -694,11 +695,11 @@ export const en: Messages = {
                 + 'pictures. Select a whole row or column and press `Delete` to delete it, together with the boxes '
                 + 'inside and the lines attached to them. A border between a dashed cell and a solid one is drawn solid. A titled box is a '
                 + 'box with a title row above its body row.',
-            'Select a whole row and drag it up or down, or a whole column and drag it left or right, to change its '
-                + 'place within the box. `Alt`+`Arrow keys` move it one place at a time. Under a cell merged across '
-                + 'several columns, such as a title, selecting all the cells below it is enough to move the column. '
-                + 'Rows and columns cannot go where they would split a merged cell. To move the box, drag a cell that '
-                + 'is not selected, or press `Esc` to deselect the cells first.',
+            'Drag a selected cell up or down to move its row within the box, or left or right to move its column. One '
+                + 'cell is enough. `Alt`+`Arrow keys` move it one place at a time. A cell merged across several '
+                + 'columns, such as a title, stays in place when a column moves. Rows and columns cannot go where they '
+                + 'would split a merged cell. To move the box, drag a cell that is not selected, or press `Esc` to '
+                + 'deselect the cells first.',
             'Select two boxes in the same cell that touch top to bottom with equal widths, or side by side with equal '
                 + 'heights, and ‘Merge Boxes’ in the Properties panel makes them one box. The memo of the box selected '
                 + 'first is kept, and if you selected both at once and both have memos, you are asked which to keep.',

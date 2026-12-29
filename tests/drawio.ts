@@ -66,7 +66,7 @@ import {
     useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
     pasteClipboard, copyLineStyle, mergeSelectedBoxes, setCanvasPointer, separateSelectedCells, openBoxSearch,
     closeBoxSearch, setBoxSearchQuery, startEditing, stepBoxSearch, setLanguagePreference, type Selection,
-    removeCellPictures, setPictureFit, splitSelectedCells,
+    removeCellPictures, setPictureFit, splitSelectedCells, updateLineProperties,
 } from '../src/renderer/src/store/editorStore';
 import {
     autoSaveDocument, exportDocument, importDrawioDocument, importFile, openDocument, openDroppedFiles, saveDocument,
@@ -2380,6 +2380,30 @@ tests.set('Line styles copy and paste, and boxes selected with lines leave the p
         check(styleOf('plain-arrow') === 'none>arrow 200', 'picked from the list');
         check(container.querySelector('[role="listbox"]') === null, 'list closed');
 
+        // The relationship markers are folded, apart from the chosen one.
+        const picker = (index: number) => container.querySelectorAll('.marker-picker')[index];
+        const markerCount = (index: number) => picker(index).querySelectorAll('.marker-option').length;
+        const toggle = (index: number) => picker(index).querySelector<HTMLButtonElement>('.section-toggle')!;
+        const basicCount = LINE_MARKERS.length - RELATIONSHIP_MARKERS.length;
+        check(markerCount(0) === basicCount && markerCount(1) === basicCount, 'folded ' + markerCount(1));
+        toggle(1).click();
+        await settle();
+        check(markerCount(0) === basicCount && markerCount(1) === LINE_MARKERS.length, 'open ' + markerCount(1));
+        picker(1).querySelector<HTMLButtonElement>('[aria-label="여럿 (까마귀발)"]')!.click();
+        toggle(1).click();
+        await settle();
+        check(styleOf('plain-arrow') === 'none>many 200' && markerCount(1) === basicCount + 1, 'the chosen one shows');
+
+        // The two ends swap their markers, and swap them back.
+        const swap = () => button('시작/끝 모양 바꾸기');
+        swap().click();
+        await settle();
+        check(styleOf('plain-arrow') === 'many>none 200', 'swapped ' + styleOf('plain-arrow'));
+        swap().click();
+        updateLineProperties(['plain-arrow'], { endMarker: 'arrow' });
+        await settle();
+        check(styleOf('plain-arrow') === 'none>arrow 200', 'swapped back ' + styleOf('plain-arrow'));
+
         // With a box, the arrow settings and the pasted style change only the arrows.
         selectAll();
         await settle();
@@ -2820,7 +2844,7 @@ tests.set('Whole rows and columns move within their box, with their children and
         attach(link('top', 'g', 'top', 'o', undefined), { row: 0, column: 0 }),
     ];
     const diagram: Diagram = { nodes: [table, child, box('o', 400, 0)], lines };
-    const rows = getMovableLines(table, block(0, 0, 1, 2))!;
+    const rows = getMovableLines(table, block(0, 0, 1, 2), 'row')!;
     check(rows.axis === 'row' && rows.targets.join() === '1,2', 'places of a row ' + rows.targets);
     const moved = reorderGridLines(diagram, 'g', rows, 2);
     const [node, inside] = moved.nodes;
@@ -2830,14 +2854,21 @@ tests.set('Whole rows and columns move within their box, with their children and
     check(formatEndCells(moved).split(' ').map((ends) => ends.slice(0, 2)).join() === '21,10,00', 'line ends '
         + formatEndCells(moved));
     check(reorderGridLines(diagram, 'g', rows, 0) === diagram, 'the same place changes nothing');
-    const back = reorderGridLines(moved, 'g', getMovableLines(node, block(2, 0, 3, 2))!, 0);
+    const back = reorderGridLines(moved, 'g', getMovableLines(node, block(2, 0, 3, 2), 'row')!, 0);
     check(texts(back.nodes[0]) === texts(table) && back.nodes[1].y === 10, 'moves back');
 
-    const columns = getMovableLines(table, block(0, 1, 3, 2))!;
+    const columns = getMovableLines(table, block(0, 1, 3, 2), 'column')!;
     check(columns.axis === 'column' && columns.targets.join() === '0', 'places of a column');
     check(texts(reorderGridLines(diagram, 'g', columns, 0).nodes[0]) === '01,00,11,10,21,20', 'column order');
-    check(getMovableLines(table, block(0, 0, 1, 1)) === null, 'part of a row stays');
-    check(getMovableLines(table, block(0, 0, 3, 2)) === null, 'the whole box stays');
+    const whole = block(0, 0, 3, 2);
+    check(getMovableLines(table, whole, 'row') === null && getMovableLines(table, whole, 'column') === null, 'the box');
+
+    // One cell is enough to move its whole row or column.
+    const cell = block(0, 1, 1, 2);
+    const cellRow = reorderGridLines(diagram, 'g', getMovableLines(table, cell, 'row')!, 1).nodes[0];
+    check(texts(cellRow) === '10,11,00,01,20,21', 'row of a cell ' + texts(cellRow));
+    const cellColumn = reorderGridLines(diagram, 'g', getMovableLines(table, cell, 'column')!, 0).nodes[0];
+    check(texts(cellColumn) === '01,00,11,10,21,20', 'column of a cell ' + texts(cellColumn));
 
     // A title across every column stays while the columns under it move.
     const wide = name(grid('w', 0, 0, 3, 3));
@@ -2846,14 +2877,14 @@ tests.set('Whole rows and columns move within their box, with their children and
         cells: wide.cells.filter((cell) => cell.row > 0 || cell.column === 0)
             .map((cell) => cell.row === 0 ? { ...cell, columnSpan: 3 } : cell),
     };
-    const under = getMovableLines(titled, block(1, 0, 3, 1))!;
+    const under = getMovableLines(titled, block(1, 0, 2, 1), 'column')!;
     const result = reorderGridLines({ nodes: [titled], lines: [] }, 'w', under, 1).nodes[0];
     check(texts(result) === '00,11,10,12,21,20,22' && result.cells[0].columnSpan === 3, 'title ' + texts(result));
-    check(getMovableLines(titled, block(1, 0, 2, 1)) === null, 'part of the column under the title');
+    check(getMovableLines(titled, block(0, 0, 1, 3), 'column') === null, 'the title fills every column');
 
     // Rows do not go into a merged cell.
     const merged = mergeGridCells({ nodes: [name(grid('m', 0, 0, 4, 2))], lines: [] }, 'm', block(1, 0, 3, 1)).nodes[0];
-    const past = getMovableLines(merged, block(0, 0, 1, 2))!;
+    const past = getMovableLines(merged, block(0, 0, 1, 1), 'row')!;
     check(past.targets.join() === '2,3', 'past the merged cell ' + past.targets);
 });
 
@@ -2879,6 +2910,10 @@ tests.set('Dragging a selected row moves it within the box, and Alt with the arr
     const get = useEditorStore.getState;
     const node = () => get().diagram.nodes[0];
     const texts = () => node().cells.map((cell) => cell.text).join();
+    const formatCells = () => {
+        const { anchor, focus } = get().selection.cells!;
+        return `${anchor.row},${anchor.column} ${focus.row},${focus.column}`;
+    };
     const canvas = container.querySelector<HTMLElement>('.canvas')!;
     // Pointers of scripted events do not exist, so they cannot be captured.
     canvas.setPointerCapture = () => undefined;
@@ -2907,13 +2942,28 @@ tests.set('Dragging a selected row moves it within the box, and Alt with the arr
         undo();
         check(texts() === '00,01,10,11,20,21', 'one step to undo');
 
-        // A click on the row still selects one cell, and that cell drags the box.
+        // A click on the row still selects one cell. The cell moves its row or its column, by the way it is dragged.
         selectCells('g', { row: 0, column: 0 }, { row: 0, column: 1 });
         await settle();
         await drag({ x: 115, y: 106 }, { x: 115, y: 106 });
         check(get().selection.cells?.focus.column === 0, 'a click selects the cell');
-        await drag({ x: 115, y: 106 }, { x: 115, y: 136 });
-        check(texts() === '00,01,10,11,20,21' && node().y === 130, 'a cell moves the box ' + node().y);
+        await drag({ x: 115, y: 106 }, { x: 119, y: 129 });
+        check(texts() === '10,11,00,01,20,21' && node().y === 100, 'a cell moves its row ' + texts());
+        check(formatCells() === '1,0 1,0', 'the cell stays selected ' + formatCells());
+        undo();
+        selectCells('g', { row: 1, column: 0 });
+        await settle();
+        const { width } = getCellRect(node(), node().cells[0]);
+        await drag({ x: 115, y: 126 }, { x: 115 + width, y: 131 });
+        check(texts() === '01,00,11,10,21,20' && node().x === 100, 'a cell moves its column ' + texts());
+        check(formatCells() === '1,1 1,1', 'the cell goes with its column ' + formatCells());
+        undo();
+
+        // A cell that is not selected still moves the box.
+        selectCells('g', { row: 0, column: 0 });
+        await settle();
+        await drag({ x: 115, y: 126 }, { x: 115, y: 156 });
+        check(texts() === '00,01,10,11,20,21' && node().y === 130, 'another cell moves the box ' + node().y);
         undo();
 
         // So does a drag of the selected row with a modifier key.
@@ -2937,6 +2987,10 @@ tests.set('Dragging a selected row moves it within the box, and Alt with the arr
         selectCells('g', { row: 0, column: 0 }, { row: 2, column: 0 });
         press('ArrowRight', { altKey: true });
         check(texts() === '01,00,11,10,21,20', 'Alt+Right ' + texts());
+        selectCells('g', { row: 1, column: 1 });
+        press('ArrowLeft', { altKey: true });
+        press('ArrowUp', { altKey: true });
+        check(texts() === '10,11,00,01,20,21' && formatCells() === '0,0 0,0', 'one cell with Alt ' + texts());
     } finally {
         root.unmount();
         container.remove();
@@ -2948,7 +3002,7 @@ tests.set('Moved rows slide from where they show to their places, with the child
     const child = { ...box('k', 10, 110), width: 20, height: 10, parentId: 'g', parentCell: { row: 0, column: 0 } };
     const line = attach(link('l', 'g', 'right', 'o', 'left'), { row: 0, column: 1 }, { row: 0, column: 0 });
     const diagram: Diagram = { nodes: [table, child, box('o', 400, 100)], lines: [line] };
-    const lines = getMovableLines(table, { row: 0, column: 0, rowEnd: 1, columnEnd: 2 })!;
+    const lines = getMovableLines(table, { row: 0, column: 0, rowEnd: 1, columnEnd: 2 }, 'row')!;
     const place = (index: number) => {
         const next = reorderGridLines(diagram, 'g', lines, index);
         return { next, placement: { node: next.nodes.find((node) => node.id === 'g')!, index } };

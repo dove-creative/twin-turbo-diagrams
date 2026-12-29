@@ -428,38 +428,23 @@ function reorderCells(node: DiagramNode, order: number[]): GridCell[] | null {
 }
 
 /**
- * The rows or columns that a block of cells fills, when they can move to another place in the box. A cell merged
- * across the block and beyond it, such as a title above the columns, need not be in the block and stays in place.
+ * The rows or columns that a block of cells lies in, when they can move to another place in the box. They move as a
+ * whole, so one cell is enough to move its row or column. A cell merged across them and beyond, such as a title above
+ * the columns, stays in place.
  */
-export function getMovableLines(node: DiagramNode, range: CellRange): MovableLines | null {
+export function getMovableLines(node: DiagramNode, range: CellRange, axis: GridAxis): MovableLines | null {
     if (node.type !== 'box')
         return null;
 
-    for (const axis of ['row', 'column'] as const) {
-        const isRow = axis === 'row';
-        const oriented = isRow ? transposeNode(node) : node;
-        const [start, end] = isRow ? [range.row, range.rowEnd] : [range.column, range.columnEnd];
-        const [from, to] = isRow ? [range.column, range.columnEnd] : [range.row, range.rowEnd];
-        const count = getColumnCount(oriented);
-        const isWhole = oriented.cells.every((cell) => {
-            const cellEnd = cell.column + cell.columnSpan;
-            const isInBlock = cell.row >= from && cell.row + cell.rowSpan <= to;
-            const isAcross = cell.column <= start && cellEnd >= end && cell.columnSpan > end - start;
-            return cell.column >= end || cellEnd <= start || isInBlock || isAcross;
-        });
+    const isRow = axis === 'row';
+    const oriented = isRow ? transposeNode(node) : node;
+    const [start, end] = isRow ? [range.row, range.rowEnd] : [range.column, range.columnEnd];
+    const count = getColumnCount(oriented);
+    const targets = Array.from({ length: count - (end - start) + 1 }, (_, target) => target).filter((target) => {
+        return target !== start && reorderCells(oriented, getMovedOrder(count, start, end, target)) !== null;
+    });
 
-        if (!isWhole)
-            continue;
-
-        const targets = Array.from({ length: count - (end - start) + 1 }, (_, target) => target).filter((target) => {
-            return target !== start && reorderCells(oriented, getMovedOrder(count, start, end, target)) !== null;
-        });
-
-        if (targets.length > 0)
-            return { axis, start, end, targets };
-    }
-
-    return null;
+    return targets.length > 0 ? { axis, start, end, targets } : null;
 }
 
 /** Index that dragging columns or rows by a distance takes the first of them to: the one that puts them nearest. */

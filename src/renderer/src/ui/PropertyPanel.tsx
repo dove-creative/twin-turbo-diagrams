@@ -86,6 +86,7 @@ import {
     togglePropertyPanel,
     updateGesture,
     updateLineLabel,
+    swapLineMarkers,
     updateLineProperties,
     useEditorStore,
 } from '../store/editorStore';
@@ -106,6 +107,7 @@ import {
     LinkIcon,
     MinusIcon,
     PlusIcon,
+    SwapIcon,
     TargetIcon,
 } from './icons';
 
@@ -501,19 +503,17 @@ function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
         hint = isArrowStyle ? propertyPanel.defaultStyleCurrent : propertyPanel.defaultPlainStyleCurrent;
 
     return (
-        <>
-            <div className="button-row">
-                <button
-                    type="button"
-                    className="button"
-                    disabled={style === null || isDefault}
-                    onClick={() => style !== null && setDefaultLineStyle(style)}
-                >
-                    {messages.propertyPanel.setDefaultStyle}
-                </button>
-            </div>
-            <p className="hint">{hint}</p>
-        </>
+        <div className="button-row">
+            <button
+                type="button"
+                className="button"
+                title={hint}
+                disabled={style === null || isDefault}
+                onClick={() => style !== null && setDefaultLineStyle(style)}
+            >
+                {messages.propertyPanel.setDefaultStyle}
+            </button>
+        </div>
     );
 }
 
@@ -563,11 +563,11 @@ function LineStyleClipboard({ lines }: { lines: DiagramLine[] }) {
                     {messages.propertyPanel.pasteStyle}
                 </button>
             </div>
-            <p className="hint">
-                {copiedLineStyle === null
-                    ? messages.propertyPanel.styleClipboardHint
-                    : messages.propertyPanel.copiedStyle(describeLineStyle(copiedLineStyle, messages))}
-            </p>
+            {copiedLineStyle !== null && (
+                <p className="hint">
+                    {messages.propertyPanel.copiedStyle(describeLineStyle(copiedLineStyle, messages))}
+                </p>
+            )}
         </>
     );
 }
@@ -586,6 +586,18 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
                     value={getCommonValue(lines.map((line) => line.startMarker))}
                     onChange={(marker) => updateLineProperties(lineIds, { startMarker: marker })}
                 />
+                <div className="button-row">
+                    <button
+                        type="button"
+                        className="button"
+                        title={messages.propertyPanel.swapMarkersTitle}
+                        disabled={lines.every((line) => line.startMarker === line.endMarker)}
+                        onClick={() => swapLineMarkers(lineIds)}
+                    >
+                        <SwapIcon size={14} />
+                        {messages.propertyPanel.swapMarkers}
+                    </button>
+                </div>
             </section>
             <section className="panel-section">
                 <h3 className="panel-section-title">{messages.propertyPanel.endMarker}</h3>
@@ -1317,16 +1329,27 @@ function getPreviewSize(marker: LineMarker): number {
     return RELATIONSHIP_MARKERS.includes(marker) ? 75 : 50;
 }
 
-/** Marker choices drawn on a short line, pointing the way the line leaves through that end. */
+/**
+ * Whether the relationship markers of each end are open. They start folded and stay as the user leaves them while the
+ * app runs.
+ */
+const areRelationshipMarkersOpen = { start: false, end: false };
+
+/**
+ * Marker choices drawn on a short line, pointing the way the line leaves through that end. The markers of a
+ * relationship are folded until they are needed, but the chosen one always shows.
+ */
 function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
     const messages = useMessages();
     const isStart = which === 'start';
     const tip = { x: isStart ? 4 : 32, y: 11 };
     const tail = isStart ? 32 : 4;
+    const [isOpen, setIsOpen] = useState(areRelationshipMarkersOpen[which]);
+    const listId = useId();
 
-    return (
-        <div className="marker-picker" role="radiogroup">
-            {LINE_MARKERS.map((marker) => (
+    const renderMarkers = (markers: readonly LineMarker[]) => (
+        <div className="marker-grid">
+            {markers.map((marker) => (
                 <button
                     key={marker}
                     type="button"
@@ -1355,6 +1378,28 @@ function MarkerPicker({ which, value, onChange }: MarkerPickerProps) {
                     </svg>
                 </button>
             ))}
+        </div>
+    );
+
+    return (
+        <div className="marker-picker" role="radiogroup">
+            {renderMarkers(LINE_MARKERS.filter((marker) => {
+                return !RELATIONSHIP_MARKERS.includes(marker) || (!isOpen && marker === value);
+            }))}
+            <button
+                type="button"
+                className={joinClassNames('section-toggle', isOpen && 'is-open')}
+                aria-expanded={isOpen}
+                aria-controls={listId}
+                onClick={() => {
+                    areRelationshipMarkersOpen[which] = !isOpen;
+                    setIsOpen(!isOpen);
+                }}
+            >
+                <ChevronRightIcon size={12} />
+                <span className="field-label">{messages.propertyPanel.relationshipMarkers}</span>
+            </button>
+            {isOpen && <div id={listId}>{renderMarkers(RELATIONSHIP_MARKERS)}</div>}
         </div>
     );
 }

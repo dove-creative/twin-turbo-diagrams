@@ -110,6 +110,11 @@ export const ChevronRightIcon = (props: IconProps) => (
     <Icon {...props}><path d="M9 6l6 6-6 6" /></Icon>
 );
 
+/** Two arrows that point past each other, for things that change places. */
+export const SwapIcon = (props: IconProps) => (
+    <Icon {...props}><path d="M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4" /></Icon>
+);
+
 export const ArrowUpIcon = (props: IconProps) => (
     <Icon {...props}><path d="M12 19V5M6 11l6-6 6 6" /></Icon>
 );

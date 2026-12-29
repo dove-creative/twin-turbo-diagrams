@@ -1345,6 +1345,15 @@ export function updateLineProperties(lineIds: string[], patch: Partial<DiagramLi
     commitDiagram(updateLines(getState().diagram, lineIds, change));
 }
 
+/** Gives the start of each line its end marker and the other way around, in one history step. */
+export function swapLineMarkers(lineIds: string[]): void {
+    const { diagram } = getState();
+    const lines = diagram.lines.map((line) => {
+        return lineIds.includes(line.id) ? { ...line, startMarker: line.endMarker, endMarker: line.startMarker } : line;
+    });
+    commitDiagram({ ...diagram, lines });
+}
+
 /** Shows a line color while a color picker is open. The picker's first change starts one history step. */
 export function previewLineColor(lineIds: string[], color: string): void {
     if (getState().gestureBase === null)
@@ -1515,13 +1524,13 @@ export function selectMovedCells(
     selectCells(nodeId, move(cells.anchor), move(cells.focus));
 }
 
-/** Moves the selected columns or rows one place back or on, past any place where they cannot go. */
+/** Moves the columns or rows of the selected cells one place back or on, past any place where they cannot go. */
 export function moveSelectedGridLines(axis: GridAxis, direction: -1 | 1): void {
     const { diagram, selection } = getState();
     const target = getSelectedCells(diagram, selection);
-    const lines = target === null ? null : getMovableLines(target.node, target.range);
+    const lines = target === null ? null : getMovableLines(target.node, target.range, axis);
 
-    if (target === null || lines === null || lines.axis !== axis)
+    if (target === null || lines === null)
         return;
 
     const to = direction < 0

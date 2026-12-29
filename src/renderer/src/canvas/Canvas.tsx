@@ -134,6 +134,8 @@ export const NODE_DRAG_TYPE = 'application/x-twin-turbo-node';
 export const LINE_DRAG_TYPE = 'application/x-twin-turbo-line';
 
 const DRAG_THRESHOLD = 3;
+/** Distance that tells which way a drag goes, when cells can move either with their rows or with their columns. */
+const DRAG_AXIS_THRESHOLD = 6;
 const HANDLE_HIT_DISTANCE = 6;
 const LINE_END_HIT_DISTANCE = 7;
 const SEGMENT_HIT_DISTANCE = 7;
@@ -268,17 +270,20 @@ type Gesture =
     /** `boxIds` are all the selected boxes and figures, which change size with the dragged one. */
     | { kind: 'resize'; nodeId: string; boxIds: string[]; handle: ResizeHandle; baseDiagram: Diagram }
     | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
-    /** `cells` is the selected block of cells whose rows or columns move, before the move. */
+    /**
+     * `cells` is the selected block of cells whose rows or columns move, before the move. `choices` are the rows and
+     * the columns that can move, and `lines` those that do, once the drag shows which way it goes.
+     */
     | Press & {
         kind: 'grid-order';
         startClient: Point;
         node: DiagramNode;
-        lines: MovableLines;
+        choices: MovableLines[];
+        lines: MovableLines | null;
         cells: CellSelection;
         baseDiagram: Diagram;
         /** The box as it shows now. */
-        shown: GridPlacement;
-        hasMoved: boolean;
+        shown: GridPlacement | null;
     }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
     | {
@@ -557,19 +562,21 @@ export function Canvas() {
         return { node: topmost, cell: { row, column }, side: null };
     };
 
-    /** Selected rows or columns under a point that can move within their box, unless a child lies there. */
+    /** Rows and columns of the selected cells under a point that can move in their box, unless a child lies there. */
     const hitTestMovableLines = (
         state: EditorState,
         world: Point,
-    ): { node: DiagramNode; lines: MovableLines } | null => {
+    ): { node: DiagramNode; choices: MovableLines[] } | null => {
         const target = getSelectedCells(state.diagram, state.selection);
 
         if (target === null || !containsPoint(getRangeRect(target.node, target.range), world)
             || findTopmostNodeAt(state.diagram, world)?.id !== target.node.id)
             return null;
 
-        const lines = getMovableLines(target.node, target.range);
-        return lines === null ? null : { node: target.node, lines };
+        const choices = (['row', 'column'] as const)
+            .map((axis) => getMovableLines(target.node, target.range, axis))
+            .filter((lines) => lines !== null);
+        return choices.length === 0 ? null : { node: target.node, choices };
     };
 
     const hitTestLine = (state: EditorState, world: Point): string | null => {
@@ -814,7 +821,8 @@ export function Canvas() {
             ? null
             : hitTestMovableLines(state, world);
 
-        // Selected rows or columns move within their box. With a modifier key, or by another cell, the box moves.
+        // Selected cells move their rows or columns within the box. With a modifier key, or by another cell, the box
+        // moves.
         if (movable !== null) {
             beginGesture();
             startGesture(event, {
@@ -825,11 +833,11 @@ export function Canvas() {
                 clickedLineId: null,
                 wasSelected: true,
                 node: movable.node,
-                lines: movable.lines,
+                choices: movable.choices,
+                lines: null,
                 cells: state.selection.cells!,
                 baseDiagram: state.diagram,
-                shown: { node: movable.node, index: movable.lines.start },
-                hasMoved: false,
+                shown: null,
             });
             return;
         }
@@ -987,13 +995,21 @@ export function Canvas() {
             }
 
             case 'grid-order': {
-                const { node, lines, cells, baseDiagram, startClient, startWorld } = gesture;
-                const distance = Math.hypot(event.clientX - startClient.x, event.clientY - startClient.y);
+                const { node, choices, cells, baseDiagram, startClient, startWorld } = gesture;
 
-                if (!gesture.hasMoved && distance < DRAG_THRESHOLD)
-                    return;
+                if (gesture.lines === null) {
+                    const dx = Math.abs(event.clientX - startClient.x);
+                    const dy = Math.abs(event.clientY - startClient.y);
 
-                gesture.hasMoved = true;
+                    if (Math.hypot(dx, dy) < (choices.length > 1 ? DRAG_AXIS_THRESHOLD : DRAG_THRESHOLD))
+                        return;
+
+                    // Up or down moves the rows, and left or right the columns.
+                    const axis = dx > dy ? 'column' : 'row';
+                    gesture.lines = choices.find((choice) => choice.axis === axis) ?? choices[0];
+                }
+
+                const { lines } = gesture;
                 containerRef.current!.style.cursor = 'grabbing';
 
                 // The rows or columns follow the pointer and change places with the others as they pass them.
@@ -1003,7 +1019,7 @@ export function Canvas() {
                 const placement = { node: next.nodes.find((candidate) => candidate.id === node.id)!, index };
                 updateGesture(next);
                 selectMovedCells(node.id, cells, lines, index);
-                slideGridLines(node, lines, gesture.shown, placement, dragged);
+                slideGridLines(node, lines, gesture.shown ?? { node, index: lines.start }, placement, dragged);
                 gesture.shown = placement;
                 break;
             }
@@ -1187,7 +1203,7 @@ export function Canvas() {
             }
 
             case 'grid-order': {
-                if (!gesture.hasMoved) {
+                if (gesture.lines === null) {
                     cancelGesture();
                     handleClick(event, gesture, state);
                     return;

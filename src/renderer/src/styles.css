@@ -1399,10 +1399,14 @@ kbd {
   border-top: 1px solid var(--border);
 }
 
-.marker-picker {
+.marker-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
+}
+
+.marker-picker .section-toggle {
+  margin-top: 8px;
 }
 
 .marker-option,
