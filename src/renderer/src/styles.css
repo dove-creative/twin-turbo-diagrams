@@ -1814,6 +1814,15 @@ kbd {
 }
 
 /* A picture lies over the background of its cell and under the text. The canvas takes the pointer. */
+/* Rows or columns that the user moves pass over the others, and seem lifted while the pointer holds them. */
+.node-cell.is-moved {
+  z-index: 2;
+}
+
+.node-cell.is-moved.is-held {
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.18);
+}
+
 .cell-picture {
   position: absolute;
   top: 0;

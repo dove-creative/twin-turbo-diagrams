@@ -475,6 +475,13 @@ export function getDraggedLinesIndex(node: DiagramNode, lines: MovableLines, dis
     return targets.reduce((best, target) => getDistance(target) < getDistance(best) ? target : best, start);
 }
 
+/** Where each cell of a node goes when columns or rows move so that the first is at `to`, in the order of the cells. */
+export function getMovedCells(node: DiagramNode, { axis, start, end }: MovableLines, to: number): CellRef[] {
+    const oriented = axis === 'row' ? transposeNode(node) : node;
+    const cells = reorderCells(oriented, getMovedOrder(getColumnCount(oriented), start, end, to)) ?? oriented.cells;
+    return cells.map(({ row, column }) => (axis === 'row' ? { row: column, column: row } : { row, column }));
+}
+
 /**
  * Moves columns or rows to another place in their box, so that the first of them is at the index `to`. Every column
  * keeps its width, and the box its size. Children and line ends go with their cells.

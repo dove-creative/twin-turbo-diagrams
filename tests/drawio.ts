@@ -10,6 +10,7 @@ import { resolveLanguage } from '../src/shared/language';
 import { App } from '../src/renderer/src/App';
 import { Canvas } from '../src/renderer/src/canvas/Canvas';
 import { getAnchorHits, getResizeHandles, getShapedLine } from '../src/renderer/src/canvas/canvasGeometry';
+import { getSlidNodes, getSlidRoutes } from '../src/renderer/src/canvas/gridSlideView';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
 import { getMarkerPath } from '../src/renderer/src/canvas/lineMarkers';
 import { getLanguage, getMessages, setLanguage } from '../src/renderer/src/i18n/messages';
@@ -72,6 +73,9 @@ import {
     writeExport,
 } from '../src/renderer/src/store/fileActions';
 import { reloadFromDisk, startFileSync } from '../src/renderer/src/store/fileSync';
+import {
+    advanceSlide, getCellOffset, releaseGridLines, slideGridLines, useGridSlide,
+} from '../src/renderer/src/store/gridSlide';
 import { bringPagePictures, paste } from '../src/renderer/src/store/pictureActions';
 import { embedPictures, refreshPictures } from '../src/renderer/src/store/pictureFiles';
 import {
@@ -2937,6 +2941,55 @@ tests.set('Dragging a selected row moves it within the box, and Alt with the arr
         root.unmount();
         container.remove();
     }
+});
+
+tests.set('Moved rows slide from where they show to their places, with the child and the line on them', async () => {
+    const table = { ...grid('g', 0, 100, 3, 2), height: 90, rowLines: [30, 60] };
+    const child = { ...box('k', 10, 110), width: 20, height: 10, parentId: 'g', parentCell: { row: 0, column: 0 } };
+    const line = attach(link('l', 'g', 'right', 'o', 'left'), { row: 0, column: 1 }, { row: 0, column: 0 });
+    const diagram: Diagram = { nodes: [table, child, box('o', 400, 100)], lines: [line] };
+    const lines = getMovableLines(table, { row: 0, column: 0, rowEnd: 1, columnEnd: 2 })!;
+    const place = (index: number) => {
+        const next = reorderGridLines(diagram, 'g', lines, index);
+        return { next, placement: { node: next.nodes.find((node) => node.id === 'g')!, index } };
+    };
+    const offset = (row: number) => getCellOffset(useGridSlide.getState().slide!, { row, column: 0 }).y;
+    const start = { node: table, index: 0 };
+
+    // The held row is at the pointer, and the row that it passed starts from its old place.
+    const second = place(1);
+    const { node } = second.placement;
+    slideGridLines(table, lines, start, second.placement, 18);
+    const held = useGridSlide.getState().slide!;
+    const top = (row: number) => getCellRect(node, node.cells[row * 2]).y;
+    check(top(1) + offset(1) === 118 && offset(0) === 30 && offset(2) === 0, 'held at the pointer');
+
+    const later = advanceSlide(held, 50)!;
+    check(getCellOffset(later, { row: 1, column: 0 }).y === offset(1), 'the held row stays at the pointer');
+    const rest = getCellOffset(later, { row: 0, column: 0 }).y;
+    check(rest > 0 && rest < offset(0) / 2, 'the other row slides ' + rest);
+
+    // The child and the line show with the row, and the diagram already has their new places.
+    const slidNodes = getSlidNodes(second.next, held);
+    const childPlace = second.next.nodes.find((item) => item.id === 'k')!;
+    check(slidNodes.get('k')!.y === childPlace.y + offset(1) && slidNodes.size === 1, 'child');
+    const nodes = buildNodeMap(second.next);
+    const settled = new Map(second.next.lines.map((item) => [item.id, routeLine(item, nodes)]));
+    const slid = getSlidRoutes(second.next.lines, settled, nodes, held, slidNodes).get('l')!;
+    check(slid[0].y === settled.get('l')![0].y + offset(1) && slid.at(-1)!.y === settled.get('l')!.at(-1)!.y, 'line');
+
+    // The row stops at the end of the box, and goes on from there to its place once it is let go.
+    const last = place(2);
+    slideGridLines(table, lines, second.placement, last.placement, 500);
+    const { node: end } = last.placement;
+    const bottom = getCellRect(end, end.cells[4]);
+    check(bottom.y === 160 && offset(2) === 0, 'within the box ' + (bottom.y + offset(2)));
+    slideGridLines(table, lines, last.placement, second.placement, 40);
+    releaseGridLines();
+    const released = useGridSlide.getState().slide!;
+    check(!released.isHeld && Math.abs(offset(1)) > 0, 'slides after it is let go');
+    check(advanceSlide(released, 1000) === null, 'ends in its place');
+    useGridSlide.setState({ slide: null });
 });
 
 tests.set('Copying puts the file, the page and the names and ids of the selected shapes on the clipboard', async () => {

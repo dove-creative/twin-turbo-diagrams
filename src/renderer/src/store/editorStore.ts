@@ -116,6 +116,7 @@ import {
     savePreferences,
     type Preferences,
 } from './preferences';
+import { slideGridLines } from './gridSlide';
 
 export type Tool = 'select' | 'hand' | 'arrow' | 'line';
 export type ToggleStyle = TextStyleName | 'dashed';
@@ -1530,8 +1531,11 @@ export function moveSelectedGridLines(axis: GridAxis, direction: -1 | 1): void {
     if (to === undefined)
         return;
 
-    commitDiagram(reorderGridLines(diagram, target.node.id, lines, to));
-    selectMovedCells(target.node.id, selection.cells!, lines, to);
+    const next = reorderGridLines(diagram, target.node.id, lines, to);
+    const node = next.nodes.find((candidate) => candidate.id === target.node.id)!;
+    commitDiagram(next);
+    selectMovedCells(node.id, selection.cells!, lines, to);
+    slideGridLines(target.node, lines, { node: target.node, index: lines.start }, { node, index: to });
 }
 
 export function mergeSelectedCells(): void {

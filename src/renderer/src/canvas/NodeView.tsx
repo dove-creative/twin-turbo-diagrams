@@ -2,17 +2,20 @@ import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
 import { FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
 import { getFigureOutline, isFigure } from '../model/figures';
-import { getBorderSegments, hasGrid, isSameCell } from '../model/grid';
+import { createCell, getBorderSegments, getCellRect, hasGrid, isSameCell } from '../model/grid';
 import { getMarkShapes, isMark } from '../model/marks';
 import { hasMemo } from '../model/pages';
 import { holdsText } from '../model/pictures';
 import { DEFAULT_TEXT_COLOR, getTextRuns } from '../model/richText';
 import { getLineHeight } from '../model/textMeasure';
 import type { CellRef, DiagramNode, GridCell, Picture, Rect } from '../model/types';
+import { getCellKey, getCellOffset, type GridSlide } from '../store/gridSlide';
 import { usePicture } from '../store/pictureFiles';
 import { LinkIcon, MemoIcon } from '../ui/icons';
 
 export const BORDER_DASH_ARRAY = '4 3';
+/** Background of a transparent cell while the user moves it. */
+const MOVED_CELL_FILL = 'rgba(255, 255, 255, 0.92)';
 
 export interface BorderLine {
     x1: number;
@@ -26,6 +29,8 @@ interface NodeViewProps {
     node: DiagramNode;
     /** Cell whose text is being edited, which hides its label under the editor. */
     editingCell: CellRef | null;
+    /** Cells of the node that are sliding to their places, if any are. */
+    slide: GridSlide | null;
 }
 
 function toCssColor(fill: string): string {
@@ -160,13 +165,27 @@ function getCellStyle(node: DiagramNode, cell: GridCell): CSSProperties {
     return { left: box.x, top: box.y, width: box.width, height: box.height, background: toCssColor(cell.fill) };
 }
 
+/** Places a sliding cell where it shows. A moved cell hides the cells that it passes over. */
+function getSlidCellStyle(node: DiagramNode, cell: GridCell, slide: GridSlide): CSSProperties {
+    const { x, y } = getCellOffset(slide, cell);
+    const isSeeThrough = cell.fill === TRANSPARENT_FILL && slide.movedCells.has(getCellKey(cell));
+    return {
+        ...getCellStyle(node, cell),
+        ...(isSeeThrough ? { background: MOVED_CELL_FILL } : {}),
+        transform: x === 0 && y === 0 ? undefined : `translate(${x}px, ${y}px)`,
+    };
+}
+
+/** Middle of a line of one pixel, just inside the cell before it. */
+function toPixel(offset: number): number {
+    return offset === 0 ? 0.5 : offset - 0.5;
+}
+
 /**
  * Border of a box and the lines between its cells, relative to the node. Each line is one pixel wide and lies just
  * inside the cell before it, as the node's own right and bottom border lie inside the node.
  */
 export function getBorderLines(node: DiagramNode): BorderLine[] {
-    const toPixel = (offset: number): number => (offset === 0 ? 0.5 : offset - 0.5);
-
     return getBorderSegments(node).map((segment) => {
         const position = toPixel(segment.offset);
         const isColumn = segment.axis === 'column';
@@ -180,10 +199,32 @@ export function getBorderLines(node: DiagramNode): BorderLine[] {
     });
 }
 
-function NodeBorder({ node }: { node: DiagramNode }) {
+/** Lines around one cell, relative to its box. In its place, they lie on those of the node's border. */
+function getCellLines(node: DiagramNode, cell: GridCell): BorderLine[] {
+    const box = getCellBox(node, cell);
+    const rect = getCellRect(node, cell);
+    const left = rect.x - node.x;
+    const top = rect.y - node.y;
+    const [x1, x2] = [left - box.x, left + rect.width - box.x];
+    const [y1, y2] = [top - box.y, top + rect.height - box.y];
+    const { dashed } = cell;
+
+    return [
+        ...[left, left + rect.width].map((x) => ({ x1: toPixel(x) - box.x, y1, x2: toPixel(x) - box.x, y2, dashed })),
+        ...[top, top + rect.height].map((y) => ({ x1, y1: toPixel(y) - box.y, x2, y2: toPixel(y) - box.y, dashed })),
+    ];
+}
+
+/** While cells slide, each of them takes its lines along, and only the outline of the node stays. */
+function getOutlineLines(node: DiagramNode): BorderLine[] {
+    return getBorderLines({ ...node, columnLines: [], rowLines: [], cells: [createCell(0, 0)] })
+        .map((line) => ({ ...line, dashed: node.cells.every((cell) => cell.dashed) }));
+}
+
+function BorderLines({ width, height, lines }: { width: number; height: number; lines: BorderLine[] }) {
     return (
-        <svg className="node-border" width={node.width} height={node.height} aria-hidden="true">
-            {getBorderLines(node).map(({ dashed, ...ends }) => (
+        <svg className="node-border" width={width} height={height} aria-hidden="true">
+            {lines.map(({ dashed, ...ends }) => (
                 <line
                     key={`${ends.x1},${ends.y1},${ends.x2},${ends.y2}`}
                     strokeDasharray={dashed ? BORDER_DASH_ARRAY : undefined}
@@ -221,7 +262,7 @@ function MarkShapes({ node }: { node: DiagramNode }) {
     );
 }
 
-export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewProps) {
+export const NodeView = memo(function NodeView({ node, editingCell, slide }: NodeViewProps) {
     const isGrid = hasGrid(node);
     const style: CSSProperties = {
         left: node.x,
@@ -246,9 +287,15 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
             title={(node.summary || node.detail) || undefined}
         >
             {isGrid && node.cells.map((cell) => (
-                <div key={`${cell.row}-${cell.column}`} className="node-cell" style={getCellStyle(node, cell)}>
+                <div
+                    key={`${cell.row}-${cell.column}`}
+                    className={joinClassNames('node-cell', slide?.movedCells.has(getCellKey(cell)) && 'is-moved',
+                        slide?.isHeld && 'is-held')}
+                    style={slide === null ? getCellStyle(node, cell) : getSlidCellStyle(node, cell, slide)}
+                >
                     {cell.picture !== undefined && <CellPicture {...cell.picture} />}
                     <CellLabel cell={cell} isEditing={isEditing(cell)} showsAllLines={false} />
+                    {slide !== null && <BorderLines {...getCellBox(node, cell)} lines={getCellLines(node, cell)} />}
                 </div>
             ))}
             {isFigure(node) && <FigureShape node={node} />}
@@ -261,7 +308,13 @@ export const NodeView = memo(function NodeView({ node, editingCell }: NodeViewPr
                 />
             )}
             {isMark(node) && <MarkShapes node={node} />}
-            {node.type === 'box' && <NodeBorder node={node} />}
+            {node.type === 'box' && (
+                <BorderLines
+                    width={node.width}
+                    height={node.height}
+                    lines={slide === null ? getBorderLines(node) : getOutlineLines(node)}
+                />
+            )}
             {(showsMemoIcon || node.link !== '') && (
                 <span className="node-badges">
                     {showsMemoIcon && <MemoIcon size={10} />}

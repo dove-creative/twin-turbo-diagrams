@@ -2,6 +2,7 @@ import { findCellIndex, getCellRect, getRangeRect, type CellRange } from '../mod
 import { isMark } from '../model/marks';
 import type { CellRef, DiagramLine, DiagramNode, Point, Rect } from '../model/types';
 import type { Selection, Viewport } from '../store/editorStore';
+import { getCellOffset, type GridSlide } from '../store/gridSlide';
 import {
     getAnchorKey,
     getAnchorPoint,
@@ -55,6 +56,8 @@ interface OverlayProps {
     isPickingLink: boolean;
     /** Selected block of cells of the only selected box. */
     cellRange: CellRange | null;
+    /** Cells that are sliding to their places. The outline of the selected cells goes with them. */
+    slide: GridSlide | null;
     /** Shows the buttons that add cells and the handles of the lines between cells of the selected box. */
     showsGridControls: boolean;
     /** Index of the add button under the pointer, among the buttons of the selected box. */
@@ -118,6 +121,12 @@ export function Overlay(props: OverlayProps) {
         );
     };
 
+    const renderCellSelection = (node: DiagramNode, range: CellRange) => {
+        const rect = getRangeRect(node, range);
+        const offset = props.slide?.node === node ? getCellOffset(props.slide, range) : { x: 0, y: 0 };
+        return renderRect({ ...rect, x: rect.x + offset.x, y: rect.y + offset.y }, 'overlay-cell-selection');
+    };
+
     const renderRect = (rect: Rect, className: string, key?: string) => {
         const screen = toScreenRect(rect, viewport);
         return (
@@ -172,7 +181,7 @@ export function Overlay(props: OverlayProps) {
             })}
 
             {singleNode !== null && props.cellRange !== null
-                && renderRect(getRangeRect(singleNode, props.cellRange), 'overlay-cell-selection')}
+                && renderCellSelection(singleNode, props.cellRange)}
 
             {gridNode !== null && getGridLineSegments(gridNode).map((segment) => {
                 const from = toScreen(segment.from, viewport);

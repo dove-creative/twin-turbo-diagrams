@@ -180,7 +180,7 @@ function layOutTexts(nodes: DiagramNode[]): NodeText[] {
 
     try {
         flushSync(() => root.render(nodes.map((node) => (
-            <NodeView key={node.id} node={node} editingCell={null} />
+            <NodeView key={node.id} node={node} editingCell={null} slide={null} />
         ))));
 
         const origin = host.getBoundingClientRect();

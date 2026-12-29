@@ -99,6 +99,7 @@ import {
     type Selection,
     type Viewport,
 } from '../store/editorStore';
+import { releaseGridLines, slideGridLines, useGridSlide, type GridPlacement } from '../store/gridSlide';
 import { countPictures, dropPictures } from '../store/pictureActions';
 import { getPictureSize } from '../store/pictureFiles';
 import { ContextMenu } from '../ui/ContextMenu';
@@ -121,6 +122,7 @@ import {
     type AnchorRef,
     type ResizeHandle,
 } from './canvasGeometry';
+import { getSlidNodes, getSlidRoutes } from './gridSlideView';
 import { LabelEditor } from './LabelEditor';
 import { LinesLayer } from './LinesLayer';
 import { NodeView } from './NodeView';
@@ -274,6 +276,8 @@ type Gesture =
         lines: MovableLines;
         cells: CellSelection;
         baseDiagram: Diagram;
+        /** The box as it shows now. */
+        shown: GridPlacement;
         hasMoved: boolean;
     }
     | { kind: 'marquee'; startWorld: Point; baseSelection: Selection }
@@ -373,9 +377,18 @@ export function Canvas() {
 
     const nodeMap = useMemo(() => buildNodeMap(diagram), [diagram]);
     const orderedNodes = useMemo(() => getRenderOrder(diagram), [diagram]);
-    const routes = useMemo(
+    const settledRoutes = useMemo(
         () => new Map(diagram.lines.map((line) => [line.id, routeLine(line, nodeMap)])),
         [diagram.lines, nodeMap],
+    );
+    const lastSlide = useGridSlide((state) => state.slide);
+    const slide = lastSlide !== null && nodeMap.get(lastSlide.node.id) === lastSlide.node ? lastSlide : null;
+    const slidNodes = useMemo(() => slide === null ? null : getSlidNodes(diagram, slide), [diagram, slide]);
+    const routes = useMemo(
+        () => slide === null || slidNodes === null
+            ? settledRoutes
+            : getSlidRoutes(diagram.lines, settledRoutes, nodeMap, slide, slidNodes),
+        [diagram.lines, settledRoutes, nodeMap, slide, slidNodes],
     );
     const editingNode = editingNodeId === null ? null : nodeMap.get(editingNodeId) ?? null;
     const editingLine = editingLabel === null
@@ -815,6 +828,7 @@ export function Canvas() {
                 lines: movable.lines,
                 cells: state.selection.cells!,
                 baseDiagram: state.diagram,
+                shown: { node: movable.node, index: movable.lines.start },
                 hasMoved: false,
             });
             return;
@@ -982,11 +996,15 @@ export function Canvas() {
                 gesture.hasMoved = true;
                 containerRef.current!.style.cursor = 'grabbing';
 
-                // The rows or columns change places with the others as the pointer passes them.
+                // The rows or columns follow the pointer and change places with the others as they pass them.
                 const dragged = lines.axis === 'column' ? world.x - startWorld.x : world.y - startWorld.y;
                 const index = getDraggedLinesIndex(node, lines, dragged);
-                updateGesture(reorderGridLines(baseDiagram, node.id, lines, index));
+                const next = reorderGridLines(baseDiagram, node.id, lines, index);
+                const placement = { node: next.nodes.find((candidate) => candidate.id === node.id)!, index };
+                updateGesture(next);
                 selectMovedCells(node.id, cells, lines, index);
+                slideGridLines(node, lines, gesture.shown, placement, dragged);
+                gesture.shown = placement;
                 break;
             }
 
@@ -1176,6 +1194,7 @@ export function Canvas() {
                 }
 
                 containerRef.current!.style.cursor = 'grab';
+                releaseGridLines();
                 endGesture();
                 return;
             }
@@ -1578,8 +1597,9 @@ export function Canvas() {
                     {orderedNodes.map((node) => (
                         <NodeView
                             key={node.id}
-                            node={node}
+                            node={slidNodes?.get(node.id) ?? node}
                             editingCell={node.id === editingNodeId ? editingCell : null}
+                            slide={node === slide?.node ? slide : null}
                         />
                     ))}
                     <LinesLayer lines={diagram.lines} routes={routes} editingLabel={editingLabel} />
@@ -1597,6 +1617,7 @@ export function Canvas() {
                     hoveredAnchor={hoveredAnchor}
                     isPickingLink={linkPickSourceId !== null}
                     cellRange={getSelectedCells(diagram, selection)?.range ?? null}
+                    slide={slide}
                     showsGridControls={showsControls}
                 />
                 {editingNode !== null && editingCell !== null && (
