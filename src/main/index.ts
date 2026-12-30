@@ -28,25 +28,32 @@ import {
 import { DRAWIO_EXTENSION, FILE_EXTENSION, hasDiagramExtension, hasDrawioExtension } from '../shared/diagramFile';
 import { isLanguage } from '../shared/language';
 import { getPictureType } from '../shared/pictures';
-import { DocumentFile } from './documentFile';
+import { APP_ID, EditorWindow, findEditor, type LaunchRequest } from './editorWindow';
 import { writeExportPages } from './exportFile';
 import { EXPORT_FORMATS, FILE_FILTER, getExportFilters, getExportFormat, getOpenFilters } from './fileTypes';
 import { resolveLink } from './links';
 import { getMessages, setLanguage } from './messages';
 import { addPicture, copyPictures, readPicture } from './pictures';
-import { getLaunchFileId, getRecentFiles, rememberFile, removeRecentFile, taskbarProgram } from './recentFiles';
+import {
+    getLaunchFileId,
+    getRecentFiles,
+    refreshJumpList,
+    rememberFile,
+    removeRecentFile,
+    taskbarProgram,
+    updateJumpListNow,
+} from './recentFiles';
 import { moveLocalStorage, registerRendererScheme, RENDERER_URL, serveRenderer } from './rendererPage';
-import { readTextFile, TextFileWatch } from './textFile';
-
-const APP_ID = 'com.dove-creative.twin-turbo-diagrams';
+import { readTextFile } from './textFile';
 
 if (taskbarProgram !== null)
     app.setAppUserModelId(APP_ID);
 
-registerRendererScheme();
+// The installed app keeps its profile to itself, since two apps on one profile wait seconds for each other's storage.
+if (!app.isPackaged && app.getPath('userData') === join(app.getPath('appData'), app.getName()))
+    app.setPath('userData', join(app.getPath('appData'), `${app.getName()} Development`));
 
-/** File that each window chose to export to, by the id of its web contents, until it writes there. */
-const exportTargets = new Map<number, ExportTarget>();
+registerRendererScheme();
 
 /** Order of names in the file explorer, with numbers in names compared by value. */
 const NAME_ORDER = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
@@ -54,94 +61,20 @@ const NAME_ORDER = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' 
 /** Address of the page while `npm run dev` serves it, or `null` for the built page. */
 const DEV_SERVER_URL = app.isPackaged ? null : process.env['ELECTRON_RENDERER_URL'] || null;
 
-let mainWindow: BrowserWindow | null = null;
-let isDocumentDirty = false;
-/** Set once the renderer has saved or given up unsaved changes, so that the window may close. */
-let isCloseAllowed = false;
-
-const documentFile = new DocumentFile((path, content) => {
-    if (mainWindow !== null && !mainWindow.isDestroyed())
-        mainWindow.webContents.send(IpcChannel.FileChanged, { path, content } satisfies OpenedFile);
-});
-
-const textFileWatch = new TextFileWatch((path) => {
-    if (mainWindow !== null && !mainWindow.isDestroyed())
-        mainWindow.webContents.send(IpcChannel.TextFileChanged, path);
-});
-
-function createMainWindow(): BrowserWindow {
-    const window = new BrowserWindow({
-        width: 1440,
-        height: 900,
-        // Two windows fit side by side on a laptop screen of 1280 pixels after scaling, such as 1920 at 150%.
-        minWidth: 640,
-        minHeight: 560,
-        icon: join(app.getAppPath(), 'resources/icon.png'),
-        show: false,
-        backgroundColor: '#f3f4f6',
-        webPreferences: {
-            preload: join(__dirname, '../preload/index.js'),
-            contextIsolation: true,
-            sandbox: true,
-        },
-    });
-
-    if (taskbarProgram !== null) {
-        window.setAppDetails({
-            appId: APP_ID,
-            appIconPath: taskbarProgram,
-            relaunchCommand: `"${taskbarProgram}"`,
-            relaunchDisplayName: app.getName(),
-        });
-    }
-
-    window.once('ready-to-show', () => window.show());
-
-    // The renderer saves unsaved changes, or asks about them, and then closes the window itself.
-    window.on('close', (event) => {
-        if (!isDocumentDirty || isCloseAllowed || window.webContents.isCrashed())
-            return;
-
-        event.preventDefault();
-        window.webContents.send(IpcChannel.CloseRequested);
-    });
-    window.on('closed', () => {
-        documentFile.dispose();
-        textFileWatch.dispose();
-        mainWindow = null;
-    });
-
-    // Links never navigate the editor window itself.
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    window.webContents.on('will-navigate', (event) => event.preventDefault());
-
-    if (!app.isPackaged) {
-        window.webContents.on('before-input-event', (_event, input) => {
-            if (input.type === 'keyDown' && input.key === 'F12')
-                window.webContents.toggleDevTools();
-        });
-    }
-
-    void window.loadURL(DEV_SERVER_URL ?? RENDERER_URL);
-    return window;
-}
-
 function registerIpcHandlers(): void {
-    const getWindow = (event: IpcMainInvokeEvent): BrowserWindow => {
-        const window = BrowserWindow.fromWebContents(event.sender);
+    const getEditor = (event: IpcMainInvokeEvent): EditorWindow => {
+        const editor = findEditor(event.sender);
 
-        if (window === null)
+        if (editor === undefined)
             throw new Error('The request did not come from an editor window.');
 
-        return window;
+        return editor;
     };
 
-    const args = process.argv.slice(process.defaultApp ? 2 : 1);
-    const launchPath = args.find((arg) => !arg.startsWith('-') && hasDiagramExtension(arg));
-    let pendingFile: OpenedFile | null = null;
+    const getWindow = (event: IpcMainInvokeEvent): BrowserWindow => getEditor(event).window;
 
     /** Reads a file that the user chose or dropped. Only a Twin Turbo document waits to be confirmed. */
-    const readChosenFile = async (path: string): Promise<OpenedFile> => {
+    const readChosenFile = async (editor: EditorWindow, path: string): Promise<OpenedFile> => {
         // Interchange files never become the watched document or a recent Twin Turbo document.
         if (hasDrawioExtension(path))
             return { path, content: await readFile(path, 'utf8') };
@@ -150,7 +83,7 @@ function registerIpcHandlers(): void {
             throw new Error(getMessages().onlyDiagramFiles(FILE_EXTENSION, DRAWIO_EXTENSION));
 
         const content = await readFile(path, 'utf8');
-        pendingFile = { path, content };
+        editor.pendingFile = { path, content };
         return { path, content };
     };
 
@@ -177,12 +110,13 @@ function registerIpcHandlers(): void {
 
     // The renderer writes only to a file that the user chose in the save dialog.
     ipcMain.handle(IpcChannel.ChooseExportFile, async (event, suggestedPath: string, format: ExportFormat) => {
-        exportTargets.delete(event.sender.id);
+        const editor = getEditor(event);
+        editor.exportTarget = null;
 
         if (typeof suggestedPath !== 'string' || !EXPORT_FORMATS.includes(format))
             throw new Error(getMessages().invalidExportFormat);
 
-        const result = await dialog.showSaveDialog(getWindow(event), {
+        const result = await dialog.showSaveDialog(editor.window, {
             title: getMessages().exportTitle,
             defaultPath: suggestedPath,
             filters: getExportFilters(format),
@@ -192,18 +126,19 @@ function registerIpcHandlers(): void {
             return null;
 
         const target: ExportTarget = { format: getExportFormat(result.filePath), path: result.filePath };
-        exportTargets.set(event.sender.id, target);
+        editor.exportTarget = target;
         return target;
     });
 
     ipcMain.handle(IpcChannel.ExportFile, async (event, request: ExportRequest): Promise<void> => {
-        const target = exportTargets.get(event.sender.id);
-        exportTargets.delete(event.sender.id);
+        const editor = getEditor(event);
+        const target = editor.exportTarget;
+        editor.exportTarget = null;
         const isBinary = request.format === 'png';
         const isValid = (page: ExportRequest['pages'][number]): boolean => typeof page?.name === 'string'
             && (isBinary ? page.content instanceof Uint8Array : typeof page.content === 'string');
 
-        if (target === undefined || target.format !== request.format)
+        if (target === null || target.format !== request.format)
             throw new Error(getMessages().chooseExportFileAgain);
 
         if (!Array.isArray(request.pages) || request.pages.length === 0 || !request.pages.every(isValid))
@@ -218,11 +153,14 @@ function registerIpcHandlers(): void {
     });
 
     ipcMain.handle(IpcChannel.OpenFile, async (event, source: OpenFileSource): Promise<OpenedFile | null> => {
+        const editor = getEditor(event);
+        const { args, folder } = editor.launch;
+        const launchPath = args.find((arg) => !arg.startsWith('-') && hasDiagramExtension(arg));
         let path: string;
         let recentId: string | null = null;
 
         if (source === 'dialog') {
-            const result = await dialog.showOpenDialog(getWindow(event), {
+            const result = await dialog.showOpenDialog(editor.window, {
                 properties: ['openFile'],
                 filters: getOpenFilters(),
             });
@@ -230,14 +168,14 @@ function registerIpcHandlers(): void {
             if (result.canceled || result.filePaths.length === 0)
                 return null;
 
-            return readChosenFile(result.filePaths[0]);
+            return readChosenFile(editor, result.filePaths[0]);
         } else if (source === 'launch' && launchPath !== undefined) {
-            path = resolve(launchPath);
+            path = resolve(folder, launchPath);
         } else if (typeof source === 'object' && 'path' in source) {
             if (typeof source.path !== 'string' || !isAbsolute(source.path))
                 throw new Error(getMessages().invalidFilePath);
 
-            return readChosenFile(source.path);
+            return readChosenFile(editor, source.path);
         } else {
             recentId = source === 'launch' ? getLaunchFileId(args) : source.recentId;
 
@@ -257,7 +195,7 @@ function registerIpcHandlers(): void {
 
         try {
             const content = await readFile(path, 'utf8');
-            pendingFile = { path, content };
+            editor.pendingFile = { path, content };
             return { path, content };
         } catch (error) {
             if (recentId !== null && (error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -270,24 +208,28 @@ function registerIpcHandlers(): void {
     });
 
     // The preload takes the path from the dropped file, and an empty path means that the file is not on the disk.
-    ipcMain.handle(IpcChannel.OpenDroppedFile, async (_, path: string): Promise<OpenedFile> => {
+    ipcMain.handle(IpcChannel.OpenDroppedFile, async (event, path: string): Promise<OpenedFile> => {
         if (typeof path !== 'string' || !isAbsolute(path))
             throw new Error(getMessages().droppedItemNotFile);
 
-        return readChosenFile(path);
+        return readChosenFile(getEditor(event), path);
     });
 
     // Only remember and follow files that the renderer successfully parsed.
-    ipcMain.on(IpcChannel.ConfirmOpened, (_, path: string) => {
-        if (pendingFile !== null && pendingFile.path === path) {
-            documentFile.follow(path, pendingFile.content);
-            pendingFile = null;
+    ipcMain.on(IpcChannel.ConfirmOpened, (event, path: string) => {
+        const editor = findEditor(event.sender);
+
+        if (editor?.pendingFile?.path === path) {
+            editor.documentFile.follow(path, editor.pendingFile.content);
+            editor.pendingFile = null;
             rememberFile(path);
         }
     });
 
-    ipcMain.on(IpcChannel.CloseFile, () => documentFile.follow(null, null));
-    ipcMain.on(IpcChannel.AcceptFileChange, (_, content: string) => documentFile.acceptChange(content));
+    ipcMain.on(IpcChannel.CloseFile, (event) => findEditor(event.sender)?.documentFile.follow(null, null));
+    ipcMain.on(IpcChannel.AcceptFileChange, (event, content: string) => {
+        findEditor(event.sender)?.documentFile.acceptChange(content);
+    });
 
     ipcMain.handle(IpcChannel.ChooseSaveFile, async (event, suggestedPath: string, isForPicture: boolean) => {
         const result = await dialog.showSaveDialog(getWindow(event), {
@@ -305,13 +247,13 @@ function registerIpcHandlers(): void {
         return result.filePath;
     });
 
-    ipcMain.handle(IpcChannel.SaveFile, async (_event, request: SaveRequest): Promise<SaveResult> => {
+    ipcMain.handle(IpcChannel.SaveFile, async (event, request: SaveRequest): Promise<SaveResult> => {
         const { path } = request;
 
         if (typeof path !== 'string' || !isAbsolute(path) || !hasDiagramExtension(path))
             throw new Error(getMessages().missingFileExtension(FILE_EXTENSION));
 
-        const result = await documentFile.write(path, request.content, request.overwrite);
+        const result = await getEditor(event).documentFile.write(path, request.content, request.overwrite);
 
         if (result.status === 'conflict')
             return result;
@@ -369,8 +311,12 @@ function registerIpcHandlers(): void {
     });
 
     ipcMain.on(IpcChannel.CloseWindow, (event) => {
-        isCloseAllowed = true;
-        BrowserWindow.fromWebContents(event.sender)?.close();
+        const editor = findEditor(event.sender);
+
+        if (editor !== undefined) {
+            editor.isCloseAllowed = true;
+            editor.window.close();
+        }
     });
 
     ipcMain.handle(IpcChannel.ShowError, async (event, message: string): Promise<void> => {
@@ -395,8 +341,9 @@ function registerIpcHandlers(): void {
         return readTextFile(path);
     });
 
-    ipcMain.on(IpcChannel.WatchTextFile, (_event, path: unknown) => {
-        textFileWatch.follow(typeof path === 'string' && isAbsolute(path) ? path : null);
+    ipcMain.on(IpcChannel.WatchTextFile, (event, path: unknown) => {
+        const watched = typeof path === 'string' && isAbsolute(path) ? path : null;
+        findEditor(event.sender)?.textFileWatch.follow(watched);
     });
 
     ipcMain.handle(IpcChannel.OpenLink, async (_event, link: string, documentPath: string | null) => {
@@ -440,14 +387,17 @@ function registerIpcHandlers(): void {
         }
     });
 
-    ipcMain.on(IpcChannel.SetDirty, (_event, isDirty: boolean) => {
-        isDocumentDirty = isDirty === true;
+    ipcMain.on(IpcChannel.SetDirty, (event, isDirty: boolean) => {
+        const editor = findEditor(event.sender);
+
+        if (editor !== undefined)
+            editor.isDocumentDirty = isDirty === true;
     });
 
     // The Jump List shares the language of the editor.
     ipcMain.on(IpcChannel.SetLanguage, (_event, language: unknown) => {
         if (isLanguage(language) && setLanguage(language))
-            getRecentFiles(true);
+            refreshJumpList();
     });
 }
 
@@ -496,17 +446,45 @@ async function printSvgPages(images: string[]): Promise<Buffer> {
     }
 }
 
-void app.whenReady().then(async () => {
+/** Prepares what every editor window needs. */
+async function prepareApp(): Promise<void> {
+    await app.whenReady();
     Menu.setApplicationMenu(null);
-    getRecentFiles(true);
     registerIpcHandlers();
 
     if (DEV_SERVER_URL === null) {
         serveRenderer();
         await moveLocalStorage();
     }
+}
 
-    mainWindow = createMainWindow();
-});
+const launchRequest: LaunchRequest = {
+    args: process.argv.slice(process.defaultApp ? 2 : 1),
+    folder: process.cwd(),
+};
 
-app.on('window-all-closed', () => app.quit());
+// One app opens every window. A second app would start from nothing, and then wait seconds for the storage that the
+// first one holds, so it hands its file over and quits.
+if (app.requestSingleInstanceLock(launchRequest)) {
+    const prepared = prepareApp();
+
+    const openWindow = async (request: LaunchRequest): Promise<void> => {
+        await prepared;
+        new EditorWindow(request, DEV_SERVER_URL ?? RENDERER_URL);
+        refreshJumpList();
+    };
+
+    app.on('second-instance', (_event, _args, _folder, request) => void openWindow(request as LaunchRequest));
+
+    app.on('window-all-closed', () => {
+        // A file opened while this app quits starts an app of its own instead of going to this one.
+        app.releaseSingleInstanceLock();
+        app.quit();
+    });
+    app.on('will-quit', updateJumpListNow);
+
+    void openWindow(launchRequest);
+} else {
+    // Quitting would first set up the caches that the other app holds.
+    app.exit();
+}

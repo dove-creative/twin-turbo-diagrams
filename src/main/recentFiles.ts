@@ -8,8 +8,12 @@ import { getMessages } from './messages';
 
 const MAX_RECENT_FILES = 10;
 const LAUNCH_ARGUMENT = '--ttd-recent=';
+/** Wait before the Jump List is updated. The update blocks the app, so it stays clear of a window that is opening. */
+const JUMP_LIST_DELAY_MS = 1000;
 
 export const taskbarProgram = process.platform === 'win32' && app.isPackaged ? process.execPath : null;
+
+let jumpListTimer: NodeJS.Timeout | null = null;
 
 function recentFile(path: string): RecentFile {
     const key = process.platform === 'win32' ? normalize(path).toLowerCase() : normalize(path);
@@ -74,32 +78,52 @@ function storeHistory(files: RecentFile[]): RecentFile[] {
     const temporary = `${path}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify(files.map((file) => file.path)), 'utf8');
     renameSync(temporary, path);
-    publishJumpList(files);
+    refreshJumpList();
     return files;
 }
 
-export function getRecentFiles(refresh = false): RecentFile[] {
-    // Read on demand so separate editor windows see each other's changes.
+export function getRecentFiles(): RecentFile[] {
     const files = readHistory();
 
     if (taskbarProgram !== null) {
         try {
-            // Windows rejects a category if the next update re-adds a removed destination.
+            // Windows rejects a category if the next update re-adds a removed destination, so this update does not wait
+            // for the file that the user may open next.
             const { removedItems } = app.getJumpListSettings();
 
             if (removedItems.length > 0) {
                 const removed = new Set(removedItems.map((item) => item.args));
-                return storeHistory(files.filter((file) => !removed.has(LAUNCH_ARGUMENT + file.id)));
+                const kept = storeHistory(files.filter((file) => !removed.has(LAUNCH_ARGUMENT + file.id)));
+                publishJumpList(kept);
+                return kept;
             }
         } catch (error) {
             console.warn('Could not synchronize removed Jump List items', error);
         }
     }
 
-    if (refresh)
-        publishJumpList(files);
-
     return files;
+}
+
+/** Updates the Jump List a moment later, once for all changes until then. */
+export function refreshJumpList(): void {
+    if (taskbarProgram === null)
+        return;
+
+    if (jumpListTimer !== null)
+        clearTimeout(jumpListTimer);
+
+    jumpListTimer = setTimeout(updateJumpListNow, JUMP_LIST_DELAY_MS);
+}
+
+/** Makes an update that still waits, as before the app quits. */
+export function updateJumpListNow(): void {
+    if (jumpListTimer === null)
+        return;
+
+    clearTimeout(jumpListTimer);
+    jumpListTimer = null;
+    publishJumpList(getRecentFiles());
 }
 
 export function rememberFile(path: string): void {

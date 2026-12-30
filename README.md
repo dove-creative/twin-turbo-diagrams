@@ -52,6 +52,7 @@ Everything about the content and relationships of a `.ttd` is written in the fil
   - id member-history: Member → Loan (Start label: 1, End label: 0..*)
   ------------------------------
   ```
+- **Several windows** — When another file is opened from File Explorer or the Jump List while the editor is running, the running app opens a new window for it right away. Each window edits and saves its own document, and the app quits when the last window closes.
 - **Auto save and file watching** — Once a file has been saved, every change saves it again automatically after one second. When another program such as an agent changes the file, the editor reads it again right away, and when the editor has unsaved changes it asks which to keep. When the same file is open in two windows, changes saved in one show in the other. When the changed file matches what is on screen, the editor treats it as saved without asking.
 
 ## Requirements and Installation
@@ -70,7 +71,7 @@ npm ci
 npm run dev
 ```
 
-The first command prepares the conventions submodule that holds the Rack and TTC rules. `npm run dev` opens the editor in development mode. To run the built app, run `npm run build` and then `npm start`.
+The first command prepares the conventions submodule that holds the Rack and TTC rules. `npm run dev` opens the editor in development mode. To run the built app, run `npm run build` and then `npm start`. Both keep their settings apart from the installed app.
 
 ### Building the Windows Installer
 
@@ -262,7 +263,7 @@ npm run start:hidden -- --remote-debugging-port=9333 $env:TEMP\check.ttd
 
 - The window opens outside every monitor, does not take the focus and does not appear on the taskbar.
 - Drawing and timers keep running though the window is not visible. Mouse and keyboard input can be sent and the screen captured through the Chrome DevTools Protocol on the remote debugging port. When running several editors, use a different port and `--user-data-dir` for each run.
-- Settings such as the list of recent files are saved separately in `dist/tests/app-profile`. To use another folder, pass `--user-data-dir=<folder>` as well.
+- Settings such as the list of recent files are saved separately in `dist/tests/app-profile`. To use another folder, pass `--user-data-dir=<folder>` as well. When an editor already runs with the same folder, a new run hands its file over to that editor and quits.
 - File dialogs and message boxes are not hidden, and the editor waits while they wait for an answer. 'Open Folder' and opening links also bring up File Explorer or the browser. Handle actions that open such windows in the script, or check them in a normal run.
 
 ## License
