@@ -11,6 +11,7 @@ export const DEFAULT_LINE_STYLE: LineStyle = {
     endMarker: 'arrow',
     markerSize: DEFAULT_MARKER_SIZE,
     dashed: false,
+    double: false,
     color: DEFAULT_LINE_COLOR,
     straight: false,
 };
@@ -165,6 +166,7 @@ function readLineStyle(value: unknown, fallback: LineStyle): LineStyle {
             ? markerSize
             : fallback.markerSize,
         dashed: typeof value.dashed === 'boolean' ? value.dashed : fallback.dashed,
+        double: typeof value.double === 'boolean' ? value.double : fallback.double,
         // Styles saved before lines had colors take the default color.
         color: typeof value.color === 'string' && /^#[0-9a-f]{6}$/.test(value.color)
             ? value.color

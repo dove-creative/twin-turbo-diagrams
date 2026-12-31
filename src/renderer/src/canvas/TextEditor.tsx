@@ -30,6 +30,9 @@ function queryTextStyle(): TextStyle {
 /** Flex alignment that places the text block at the cell's vertical alignment. */
 const VERTICAL_PLACEMENT = { top: 'flex-start', middle: 'center', bottom: 'flex-end' } as const;
 
+/** Part of its width that the editor of a widening text moves left by, so that it widens away from its alignment. */
+const WIDENING_SHIFT = { left: 0, center: 0.5, right: 1 } as const;
+
 /**
  * Inline editor placed over a cell's label. Text styles apply to the selected text, from the keyboard or from the
  * property panel. Escape, Ctrl+Enter or a click elsewhere applies the text.
@@ -123,14 +126,16 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
     const isText = node.type === 'text';
     // A text whose size the user set wraps in its width, and the others widen as their text grows.
     const widens = isText && !node.fixedSize;
+    const shift = widens ? WIDENING_SHIFT[cell.align] : 0;
     const area = hasGrid(node) ? getCellRect(node, cell) : node;
     const lineHeight = getLineHeight(cell) * zoom;
     const areaHeight = area.height * zoom;
     // A line higher than its cell reaches past the cell's edges evenly, as it does outside the editor.
     const height = isText ? areaHeight : Math.max(areaHeight, lineHeight);
     const style: CSSProperties = {
-        left: area.x * zoom + viewport.x,
+        left: (area.x + area.width * shift) * zoom + viewport.x,
         top: area.y * zoom + viewport.y - (height - areaHeight) / 2,
+        transform: shift === 0 ? undefined : `translateX(${-shift * 100}%)`,
         width: widens ? undefined : area.width * zoom,
         height: isText ? undefined : height,
         minWidth: widens ? Math.max(area.width, 48) * zoom : undefined,

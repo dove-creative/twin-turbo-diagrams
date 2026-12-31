@@ -12,6 +12,7 @@ import { Canvas } from '../src/renderer/src/canvas/Canvas';
 import { getAnchorHits, getResizeHandles, getShapedLine } from '../src/renderer/src/canvas/canvasGeometry';
 import { getSlidNodes, getSlidRoutes } from '../src/renderer/src/canvas/gridSlideView';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
+import { getLineShape } from '../src/renderer/src/canvas/LinesLayer';
 import { getMarkerPath } from '../src/renderer/src/canvas/lineMarkers';
 import { getLanguage, getMessages, setLanguage } from '../src/renderer/src/i18n/messages';
 import { DEFAULT_NODE_FONT_SIZES, FONT_FAMILY, FONT_SIZE, TEXT_PADDING } from '../src/renderer/src/model/constants';
@@ -1278,7 +1279,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 11') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 12') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -1753,7 +1754,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 11') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 12') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -2201,7 +2202,8 @@ tests.set('New arrows take the default arrow style, and plain lines the default 
         check(arrow.endMarker === 'arrow' && arrow.markerSize === 100 && !arrow.dashed, 'starts as a plain arrow');
 
         const style = {
-            startMarker: 'hollow-diamond', endMarker: 'triangle', markerSize: 50, dashed: true, color: '#dc2626',
+            startMarker: 'hollow-diamond', endMarker: 'triangle', markerSize: 50, dashed: true, double: true,
+            color: '#dc2626',
             straight: true,
         } as const;
         setDefaultLineStyle({ ...style, extra: 1 } as typeof style);
@@ -2210,14 +2212,15 @@ tests.set('New arrows take the default arrow style, and plain lines the default 
         const styled = createNewLine(free(0), free(100), 'arrow');
         check(styled.startMarker === 'hollow-diamond' && styled.endMarker === 'triangle', 'arrow markers');
         check(styled.markerSize === 50 && styled.dashed && styled.color === '#dc2626', 'arrow size, dash and color');
-        check(styled.straight, 'straight arrow');
+        check(styled.straight && styled.double, 'straight and double arrow');
         const plain = createNewLine(free(0), free(100), 'line');
         check(plain.startMarker === 'none' && plain.endMarker === 'none', 'plain line has no markers');
         check(plain.markerSize === 100 && !plain.dashed && plain.color === '#111111', 'arrow style leaves plain lines');
         check(!plain.straight, 'plain line still bends');
 
         const plainStyle = {
-            startMarker: 'none', endMarker: 'none', markerSize: 150, dashed: true, color: '#2563eb', straight: false,
+            startMarker: 'none', endMarker: 'none', markerSize: 150, dashed: true, double: false,
+            color: '#2563eb', straight: false,
         } as const;
         setDefaultLineStyle(plainStyle);
         check(JSON.stringify(get().lineStyle) === JSON.stringify(style), 'a line without markers is no arrow style');
@@ -5359,7 +5362,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 11 && file.pages.length === 3 && !('nodes' in file), 'version 11 with pages');
+    check(file.version === 12 && file.pages.length === 3 && !('nodes' in file), 'version 12 with pages');
     check(Object.keys(file).join() === 'about,format,version,summary,detail,pages', 'memo ahead of the pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
@@ -5691,7 +5694,7 @@ tests.set('Files name pictures by their paths, in images and in the cells of box
     ];
     const text = serializeDiagram({ nodes, lines: [] });
     const [savedImage, savedPlain, savedTitled] = JSON.parse(text).pages[0].nodes;
-    check(JSON.parse(text).version === 11, 'version');
+    check(JSON.parse(text).version === 12, 'version');
     check(JSON.stringify(savedImage) === '{"id":"image","type":"image","image":"a.images/shot.png","x":0,"y":0,'
         + '"width":400,"height":200,"summary":"첫 화면"}', JSON.stringify(savedImage));
     check(savedPlain.image === 'icon.svg' && savedPlain.imageFit === 'cover', 'picture of a plain box');
@@ -6122,6 +6125,102 @@ tests.set('Selected lines change length together by the end of one of them', asy
         root.unmount();
         container.remove();
     }
+});
+
+tests.set('A text that follows its text keeps the place that it is aligned to', async () => {
+    const created = createNode('text', { x: 300, y: 100 }, null);
+    const cells = [{ ...created.cells[0], text: 'Name' }];
+    const text = { ...created, id: 't', cells, ...measureTextNode(cells[0]) };
+    const get = () => useEditorStore.getState().diagram.nodes[0];
+    const places = { left: () => get().x, center: () => getCenter(get()).x, right: () => getRight(get()) };
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; top: 0; left: 0; width: 700px; height: 500px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(Canvas));
+
+    try {
+        for (const align of ['left', 'center', 'right'] as const) {
+            loadDocument(toDocument({ nodes: [text], lines: [] }), null);
+            setViewport({ x: 0, y: 0, zoom: 1 });
+            setSelection({ nodeIds: ['t'], lineIds: [] });
+            setTextAlign(align);
+            check(get().x === 300, align + ' alone moves nothing');
+            const place = places[align]();
+            const isKept = (value: number) => Math.abs(value - place) <= 0.5;
+
+            // The open editor widens the same way as the text does.
+            startEditing('t', { row: 0, column: 0 });
+            await settle();
+            const editor = container.querySelector('.text-editor')!;
+            const width = editor.getBoundingClientRect().width;
+            document.execCommand('insertText', false, 'A much longer name than before');
+            const rect = editor.getBoundingClientRect();
+            const shown = align === 'left' ? rect.left : align === 'right' ? rect.right : (rect.left + rect.right) / 2;
+            check(rect.width > width && Math.abs(shown - place) <= 1, `${align} editor ${shown} ${place}`);
+
+            commitNodeText('t', { row: 0, column: 0 }, [piece('A much longer name than before')]);
+            check(get().width > text.width && isKept(places[align]()), `${align} longer ${places[align]()} ${place}`);
+            check(get().height === text.height && get().y === 100, 'one line');
+            commitNodeText('t', { row: 0, column: 0 }, [piece('Two\nlines')]);
+            check(get().height > text.height && get().y === 100 && isKept(places[align]()), align + ' line break');
+            setFontSize(28);
+            check(isKept(places[align]()), align + ' larger font');
+            setFontSize(14);
+            commitNodeText('t', { row: 0, column: 0 }, [piece('Name')]);
+            check(get().x === 300 && get().width === text.width, align + ' back in place ' + get().x);
+        }
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('Double lines draw two strokes, save and round-trip through draw.io', async () => {
+    const line = (id: string, y: number, marker: LineMarker, patch: Partial<DiagramLine> = {}): DiagramLine => ({
+        ...createLine({ nodeId: null, x: 40, y }, { nodeId: null, x: 340, y }, marker), id, double: true, ...patch,
+    });
+    const diagram: Diagram = {
+        nodes: [box('a', 40, 400), box('b', 300, 500)],
+        lines: [
+            line('plain', 40, 'none'), line('dashed', 80, 'none', { dashed: true }), line('arrow', 120, 'arrow'),
+            line('triangle', 160, 'hollow-triangle'), line('diamond', 200, 'diamond'), line('circle', 240, 'circle'),
+            { ...link('bent', 'a', 'right', 'b', 'top'), double: true, endMarker: 'none' },
+            line('single', 280, 'none', { double: false }),
+        ],
+    };
+    const strokes = (id: string) => {
+        const item = diagram.lines.find((candidate) => candidate.id === id)!;
+        return getLineShape(item, routeLine(item, buildNodeMap(diagram))).strokes.map(formatRoute).join(' | ');
+    };
+    check(strokes('single') === '40,280 340,280', 'single ' + strokes('single'));
+    check(strokes('plain') === '40,38 340,38 | 40,42 340,42', 'plain ' + strokes('plain'));
+    check(strokes('bent') === '160,418 362,418 362,500 | 160,422 358,422 358,500', 'corner ' + strokes('bent'));
+    // The strokes end on the outlines of the markers.
+    check(strokes('arrow').startsWith('40,118 336,118'), 'arrow ' + strokes('arrow'));
+    check(strokes('triangle').startsWith('40,158 320,158'), 'triangle ' + strokes('triangle'));
+    const [, tail] = getLineShape(diagram.lines[4], routeLine(diagram.lines[4], new Map())).strokes[0];
+    check(Math.abs(tail.x - (340 - 24 + 2 * 12 / 9)) < 0.01, 'diamond ' + tail.x);
+
+    const svg = readSvg(drawDiagram(diagram)!.toSvg());
+    check(svg.querySelectorAll('polyline').length === 15, 'image ' + svg.querySelectorAll('polyline').length);
+    check(svg.querySelectorAll('polyline[stroke-dasharray]').length === 2, 'both strokes dashed');
+
+    const text = serializeDiagram(diagram);
+    check(text.match(/"double": true/g)?.length === 7, 'saved');
+    check(serializeDiagram(parseDiagram(text)) === text, 'read back');
+
+    const model = await roundTrip(diagram);
+    const styleOf = (id: string) => model.querySelector(`[id="${id}"]`)!.getAttribute('style')!;
+    check(styleOf('plain').includes('shape=link;'), 'draw.io link');
+    check(!styleOf('arrow').includes('shape=link') && styleOf('arrow').includes('ttdDouble=1;'), 'markers stay');
+
+    // A link that draw.io drew names no arrowheads.
+    const edge = model.querySelector('[id="plain"]')!;
+    edge.setAttribute('style', 'shape=link;html=1;');
+    const drawn = importDrawio(model, IMPORT).diagram.lines.find(({ id }) => id === 'plain')!;
+    check(drawn.double && drawn.endMarker === 'none', 'link from draw.io');
 });
 
 async function run() {

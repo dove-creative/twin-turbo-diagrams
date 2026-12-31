@@ -519,7 +519,7 @@ function DefaultLineStyleButton({ lines }: { lines: DiagramLine[] }) {
 
 /** Describes a line style in a few words, such as the copied style under the copy and paste buttons. */
 function describeLineStyle(style: LineStyle, messages: Messages): string {
-    const { startMarker, endMarker, markerSize, dashed, color, straight } = style;
+    const { startMarker, endMarker, markerSize, dashed, double, color, straight } = style;
     const { propertyPanel, lineMarkers, colors } = messages;
     const swatch = TEXT_COLOR_SWATCHES.find((candidate) => candidate.color === color);
     return [
@@ -527,6 +527,7 @@ function describeLineStyle(style: LineStyle, messages: Messages): string {
         propertyPanel.styleEnd(lineMarkers[endMarker]),
         `${markerSize}%`,
         dashed ? propertyPanel.dashed : propertyPanel.solid,
+        ...(double ? [propertyPanel.double] : []),
         swatch === undefined ? color : colors[swatch.name],
         ...(straight ? [propertyPanel.straight] : []),
     ].join(' · ');
@@ -622,6 +623,14 @@ function LineStyleSections({ lines }: { lines: DiagramLine[] }) {
                         onChange={(event) => updateLineProperties(lineIds, { dashed: event.target.checked })}
                     />
                     {messages.propertyPanel.dashed}
+                </label>
+                <label className="checkbox-row">
+                    <input
+                        type="checkbox"
+                        checked={lines.every((line) => line.double)}
+                        onChange={(event) => updateLineProperties(lineIds, { double: event.target.checked })}
+                    />
+                    {messages.propertyPanel.double}
                 </label>
                 <label className="checkbox-row" title={messages.propertyPanel.straightTitle}>
                     <input

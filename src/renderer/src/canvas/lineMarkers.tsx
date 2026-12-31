@@ -51,6 +51,63 @@ export function getMarkerInset(marker: LineMarker, size: number): number {
     return (MARKER_DIMENSIONS[marker].length * size) / 100;
 }
 
+/**
+ * How far the strokes of a double line stop short of the tip. They end on the outline of the marker, which a stroke
+ * beside the middle of the line meets at another place than one in the middle.
+ */
+export function getDoubleInset(marker: LineMarker, size: number, offset: number): number {
+    const inset = getMarkerInset(marker, size);
+
+    if (marker === 'none')
+        return inset;
+
+    const { length, halfWidth } = MARKER_DIMENSIONS[marker];
+    const radius = (halfWidth * size) / 100;
+
+    switch (marker) {
+        case 'arrow':
+            return (Math.min(offset, radius) * length) / halfWidth;
+
+        case 'diamond':
+        case 'hollow-diamond':
+            return inset - (Math.min(offset, radius) * length) / (2 * halfWidth);
+
+        case 'circle':
+        case 'hollow-circle':
+            return radius + Math.sqrt(Math.max(0, radius ** 2 - offset ** 2));
+
+        default:
+            return inset;
+    }
+}
+
+/** A route moved sideways by a distance, to the right of its direction when positive, with its corners kept sharp. */
+export function offsetRoute(route: Point[], distance: number): Point[] {
+    const points = route.filter((point, index) => {
+        return index === 0 || Math.hypot(point.x - route[index - 1].x, point.y - route[index - 1].y) > 0.001;
+    });
+
+    if (points.length < 2)
+        return points;
+
+    const normals = points.slice(1).map((point, index) => {
+        const { x, y } = points[index];
+        const length = Math.hypot(point.x - x, point.y - y);
+        return { x: (y - point.y) / length, y: (point.x - x) / length };
+    });
+
+    return points.map((point, index) => {
+        const before = normals[Math.max(index - 1, 0)];
+        const after = normals[Math.min(index, normals.length - 1)];
+        const spread = 1 + before.x * after.x + before.y * after.y;
+        // A route that turns straight back has no corner to meet at.
+        const { x, y } = spread < 0.01
+            ? before
+            : { x: (before.x + after.x) / spread, y: (before.y + after.y) / spread };
+        return { x: point.x + x * distance, y: point.y + y * distance };
+    });
+}
+
 /** Moves the first and last points of a route inward along their segments. */
 export function trimRoute(points: Point[], startInset: number, endInset: number): Point[] {
     const trimmed = [...points];

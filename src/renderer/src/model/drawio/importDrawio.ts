@@ -192,12 +192,15 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
 
         const { style } = item;
         const startMarker = marker(style.startArrow ?? 'none', style.startFill, report);
-        const endMarker = marker(style.endArrow ?? 'classic', style.endFill, report);
+        // The link shape of draw.io is a double line, which has no arrowhead unless it names one.
+        const isLink = style.shape === 'link';
+        const endMarker = marker(style.endArrow ?? (isLink ? 'none' : 'classic'), style.endFill, report);
         const [sizedMarker, size] = endMarker === 'none'
             ? [startMarker, Number(style.startSize ?? style.endSize)]
             : [endMarker, Number(style.endSize)];
         const line: DiagramLine = {
             id: item.id, start, end, startMarker, endMarker, dashed: style.dashed === '1',
+            double: isLink || style.ttdDouble === '1',
             markerSize: fromDrawioMarkerSize(
                 Number.isFinite(size) && size > 0 ? size : DRAWIO_MARKER_SIZE,
                 sizedMarker,

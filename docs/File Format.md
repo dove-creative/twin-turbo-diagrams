@@ -169,7 +169,7 @@ Fields with their default value are omitted. Boxes, titled boxes, ellipses and d
 
 When the text overflows the height of its cell, the editor narrows the line spacing on screen only, down to the font size, so that as little as possible is cut off, and leaves `lineSpacing` in the file unchanged. Lines that still do not fit are hidden, but if the text is too large for even one line to fit, the first line is shown whole, beyond the cell. A text without an outline shows every line and hides none.
 
-The size of a text follows its text, so changing the text, font size or line spacing in the editor changes the size of the text too. A text whose size the user set by dragging a handle records `fixedSize` as `true`. Such a text keeps its `width` when its text changes, wrapping lines to that width, and its `height` follows the number of lines. If `height` is larger than the text needs, it grows only when the text overflows.
+The size of a text follows its text, so changing the text, font size or line spacing in the editor changes the size of the text too. Its `x` then changes as well when `align` is `"center"` or `"right"`, so that its middle or right edge stays in place. A text whose size the user set by dragging a handle records `fixedSize` as `true`. Such a text keeps its `width` when its text changes, wrapping lines to that width, and its `height` follows the number of lines. If `height` is larger than the text needs, it grows only when the text overflows.
 
 The cell below shows only `hp` in bold red, and places its text at the top left of the cell.
 
@@ -279,6 +279,7 @@ Adding a picture in the editor copies its file into an `.images` folder next to 
 | `endMarker` | String | The marker at the end point. One of the end markers below. |
 | `markerSize` | Number | The size of the end markers at both ends, as a percentage of the default size. Omitted when 100. |
 | `dashed` | `true` | Draws the line dashed. |
+| `double` | `true` | Draws the line as two parallel strokes. `points` runs in the middle between them. It can be used together with `dashed`. |
 | `color` | String | The color of the line and its end markers, in the form `"#rrggbb"`. Omitted when it is the default color `"#111111"`. |
 | `straight` | `true` | Joins the two ends directly without bending. When omitted, the line bends at right angles. |
 | `summary` | String | The summary of the memo attached to the line: a few words on what the line stands for. It is written and recorded the same way as the `summary` of a box in chapter 3. Omitted when empty. |
@@ -368,6 +369,8 @@ Once a file has been saved, the editor saves it automatically one second after t
 
 ## 7. Earlier Versions
 
+Files of version 11 and earlier have no double lines (`double`). The editor reads such a file as it is. Earlier editors, which read files up to version 11, do not open version 12 files.
+
 Files of version 10 and earlier have no ellipses, diamonds, straight lines (`straight`) or end markers that show how many take part in a relationship. The editor reads such a file as it is. Earlier editors, which read files up to version 10, do not open version 11 files.
 
 Files of version 9 and earlier have no pictures. The editor reads such a file as it is. Earlier editors, which read files up to version 9, do not open version 10 files.
@@ -390,7 +393,7 @@ Version 2 files have no cells, and record a titled box as a box whose `type` is 
 - If the vertical divider of the body area, `dividerX`, lies inside the box, the body row is split into two cells at that position, and the title row becomes a cell merged across both columns. Each contained box goes into the body cell on the side where its center lies.
 - If `height` is 30 or less, the box is read as a box with one cell.
 
-Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 11 when it is saved.
+Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 12 when it is saved.
 
 ## 8. Example
 
@@ -400,7 +403,7 @@ The file below is a diagram with one page. The body of the Player titled box is 
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 11,
+  "version": 12,
   "summary": "플레이어의 체력과 능력치의 관계를 보여 준다.",
   "pages": [
     {

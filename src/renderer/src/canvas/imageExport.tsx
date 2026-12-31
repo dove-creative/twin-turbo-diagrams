@@ -153,8 +153,8 @@ function getBounds(boxes: Rect[], lines: DrawnLine[]): Rect | null {
         add({ x: box.x + box.width, y: box.y + box.height });
     }
 
-    for (const { line, points, start, end } of lines) {
-        points.forEach(add);
+    for (const { line, strokes, start, end } of lines) {
+        strokes.flat().forEach(add);
 
         if (start !== null)
             getMarkerCorners(line.startMarker, line.markerSize, start).forEach(add);
@@ -398,17 +398,17 @@ function drawNode(node: DiagramNode, text: string, pictures: EmbeddedPictures): 
     return parts.join('');
 }
 
-function drawLine({ line, points, start, end, labels }: DrawnLine): string {
-    if (points.length < 2)
+function drawLine({ line, strokes, start, end, labels }: DrawnLine): string {
+    if (strokes[0].length < 2)
         return '';
 
-    const parts = [element('polyline', {
+    const parts = strokes.map((points) => element('polyline', {
         points: points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' '),
         fill: 'none',
         stroke: line.color,
         'stroke-linejoin': 'round',
         'stroke-dasharray': line.dashed ? LINE_DASH_ARRAY : undefined,
-    })];
+    }));
 
     const drawMarker = (marker: DiagramLine['startMarker'], routeEnd: RouteEnd | null): void => {
         const path = routeEnd === null ? null : getMarkerPath(marker, line.markerSize);

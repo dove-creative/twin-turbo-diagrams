@@ -179,6 +179,8 @@ export interface DiagramLine extends Memo {
     /** Size of both end markers, in percent of the default size. */
     markerSize: number;
     dashed: boolean;
+    /** Whether the line is drawn as two parallel strokes. */
+    double: boolean;
     /** Color of the line and its end markers as `#rrggbb`. */
     color: string;
     /** Whether the line runs straight from end to end, at any angle, instead of along the axes. */
@@ -193,7 +195,7 @@ export interface DiagramLine extends Memo {
 /** Look of a line apart from the places of its ends and its segments. */
 export type LineStyle = Pick<
     DiagramLine,
-    'startMarker' | 'endMarker' | 'markerSize' | 'dashed' | 'color' | 'straight'
+    'startMarker' | 'endMarker' | 'markerSize' | 'dashed' | 'double' | 'color' | 'straight'
 >;
 
 /** Optional source paper settings for interchange. They never constrain the canvas. */

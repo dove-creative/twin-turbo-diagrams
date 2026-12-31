@@ -2,10 +2,20 @@ import { memo } from 'react';
 import { LABEL_FONT_SIZE } from '../model/constants';
 import { layOutLabels } from '../model/lineLabels';
 import { hasMemo } from '../model/pages';
-import type { DiagramLine, LabelRef, Point, TextAlign } from '../model/types';
-import { getMarkerInset, getRouteEnd, MarkerShape, trimRoute, type RouteEnd } from './lineMarkers';
+import type { DiagramLine, LabelRef, LineMarker, Point, TextAlign } from '../model/types';
+import {
+    getDoubleInset,
+    getMarkerInset,
+    getRouteEnd,
+    MarkerShape,
+    offsetRoute,
+    trimRoute,
+    type RouteEnd,
+} from './lineMarkers';
 
 export const LINE_DASH_ARRAY = '6 4';
+/** Distance of each stroke of a double line from the route, as in draw.io. */
+const DOUBLE_LINE_OFFSET = 2;
 export const LABEL_TEXT_ANCHORS = { left: 'start', center: 'middle', right: 'end' } as const satisfies
     Record<TextAlign, string>;
 
@@ -20,8 +30,8 @@ interface LinesLayerProps {
 }
 
 export interface LineShape {
-    /** Points of the stroke, which stops short of closed end markers. */
-    points: Point[];
+    /** Points of each stroke, which stops short of closed end markers. A double line has two strokes. */
+    strokes: Point[][];
     start: RouteEnd | null;
     end: RouteEnd | null;
 }
@@ -33,12 +43,20 @@ export function formatPoints(points: Point[]): string {
 export function getLineShape(line: DiagramLine, route: Point[]): LineShape {
     const start = getRouteEnd(route, 'start');
     const end = getRouteEnd(route, 'end');
+    const getInset = (marker: LineMarker): number => {
+        return line.double
+            ? getDoubleInset(marker, line.markerSize, DOUBLE_LINE_OFFSET)
+            : getMarkerInset(marker, line.markerSize);
+    };
     const points = trimRoute(
         route,
-        start === null ? 0 : getMarkerInset(line.startMarker, line.markerSize),
-        end === null ? 0 : getMarkerInset(line.endMarker, line.markerSize),
+        start === null ? 0 : getInset(line.startMarker),
+        end === null ? 0 : getInset(line.endMarker),
     );
-    return { points, start, end };
+    const strokes = line.double
+        ? [offsetRoute(points, -DOUBLE_LINE_OFFSET), offsetRoute(points, DOUBLE_LINE_OFFSET)]
+        : [points];
+    return { strokes, start, end };
 }
 
 /** Lines in canvas coordinates, drawn above every node. */
@@ -47,7 +65,7 @@ export const LinesLayer = memo(function LinesLayer({ lines, routes, editingLabel
         <svg className="canvas-lines" width="1" height="1">
             {lines.map((line) => {
                 const route = routes.get(line.id) ?? [];
-                const { points, start, end } = getLineShape(line, route);
+                const { strokes, start, end } = getLineShape(line, route);
                 const labels = layOutLabels(line, route).filter(({ place }) => {
                     return editingLabel?.lineId !== line.id || editingLabel.place !== place;
                 });
@@ -69,14 +87,17 @@ export const LinesLayer = memo(function LinesLayer({ lines, routes, editingLabel
                                 strokeWidth={HOVER_WIDTH}
                             />
                         )}
-                        <polyline
-                            points={formatPoints(points)}
-                            fill="none"
-                            stroke={line.color}
-                            strokeWidth={1}
-                            strokeLinejoin="round"
-                            strokeDasharray={line.dashed ? LINE_DASH_ARRAY : undefined}
-                        />
+                        {strokes.map((points, index) => (
+                            <polyline
+                                key={index}
+                                points={formatPoints(points)}
+                                fill="none"
+                                stroke={line.color}
+                                strokeWidth={1}
+                                strokeLinejoin="round"
+                                strokeDasharray={line.dashed ? LINE_DASH_ARRAY : undefined}
+                            />
+                        ))}
                         {start !== null && (
                             <MarkerShape
                                 marker={line.startMarker}

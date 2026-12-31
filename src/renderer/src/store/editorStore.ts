@@ -80,7 +80,7 @@ import {
     pickMemo,
 } from '../model/pages';
 import { describeSelection } from '../model/selectionReference';
-import { fitTextNode, measureTextNode } from '../model/textMeasure';
+import { fitTextNode, fitToText, measureTextNode } from '../model/textMeasure';
 import type {
     LabelPlace,
     LabelRef,
@@ -1730,7 +1730,7 @@ export function fitTextSize(nodeId: string): void {
     if (node === undefined || node.type !== 'text')
         return;
 
-    const next = updateNode(diagram, nodeId, { ...measureTextNode(node.cells[0]), fixedSize: undefined });
+    const next = updateNode(diagram, nodeId, { ...fitToText(node), fixedSize: undefined });
     commitDiagram(growParentsOf(next, [nodeId], diagram));
 }
 
@@ -1878,8 +1878,8 @@ export function isArrow(line: LineStyle): boolean {
 
 export function hasLineStyle(line: LineStyle, style: LineStyle): boolean {
     return line.startMarker === style.startMarker && line.endMarker === style.endMarker
-        && line.markerSize === style.markerSize && line.dashed === style.dashed && line.color === style.color
-        && line.straight === style.straight;
+        && line.markerSize === style.markerSize && line.dashed === style.dashed
+        && line.double === style.double && line.color === style.color && line.straight === style.straight;
 }
 
 /** The style that every line shares, or `null` when there are no lines or their styles differ. */
@@ -1889,8 +1889,8 @@ export function getCommonLineStyle(lines: DiagramLine[]): LineStyle | null {
 
 /** The style among the fields of a line, without its other fields. */
 function pickLineStyle(line: LineStyle): LineStyle {
-    const { startMarker, endMarker, markerSize, dashed, color, straight } = line;
-    return { startMarker, endMarker, markerSize, dashed, color, straight };
+    const { startMarker, endMarker, markerSize, dashed, double, color, straight } = line;
+    return { startMarker, endMarker, markerSize, dashed, double, color, straight };
 }
 
 /**

@@ -56,7 +56,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 11;
+export const FILE_VERSION = 12;
 
 /** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
 export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
@@ -155,6 +155,8 @@ interface FileLine {
     endMarker: LineMarker;
     markerSize?: number;
     dashed?: true;
+    /** The line is drawn as two parallel strokes. */
+    double?: true;
     /** Color of the line and its end markers. */
     color?: string;
     /** The line runs straight from end to end, at any angle. */
@@ -295,6 +297,7 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         endMarker: line.endMarker,
         ...(line.markerSize === DEFAULT_MARKER_SIZE ? {} : { markerSize: line.markerSize }),
         ...(line.dashed ? { dashed: true as const } : {}),
+        ...(line.double ? { double: true as const } : {}),
         ...(line.color === DEFAULT_LINE_COLOR ? {} : { color: line.color }),
         ...(line.straight ? { straight: true as const } : {}),
         ...(line.summary === '' ? {} : { summary: line.summary }),
@@ -562,6 +565,7 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
             endMarker: readMarker(value.endMarker, value.arrowhead === false ? 'none' : 'arrow'),
             markerSize: readMarkerSize(value.markerSize),
             dashed: value.dashed === true,
+            double: value.double === true,
             color: readColor(value.color, DEFAULT_LINE_COLOR),
             straight: value.straight === true,
             summary: readText(value.summary),

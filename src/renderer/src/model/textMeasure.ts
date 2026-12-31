@@ -114,11 +114,25 @@ export function fitTextHeight(before: DiagramNode, after: DiagramNode): { height
     return { height: before.height > heightBefore ? Math.max(before.height, least) : least, least };
 }
 
+/**
+ * A text node at the size of its text, whose lines break only where the text does. The edge or the middle that the text
+ * is aligned to stays in place, so a centered text widens on both sides and a right-aligned one to the left.
+ */
+export function fitToText(node: DiagramNode): DiagramNode {
+    const { align } = node.cells[0];
+    const size = measureTextNode(node.cells[0]);
+    // Half widths are rounded one by one, so that a text that gets its width back also gets its place back.
+    const getAnchor = (width: number): number => {
+        return align === 'left' ? 0 : align === 'right' ? width : Math.floor(width / 2);
+    };
+    return { ...node, ...size, x: node.x + getAnchor(node.width) - getAnchor(size.width) };
+}
+
 /** Fits a text node to its changed text. A node whose size the user set keeps its width. */
 export function fitTextNode(before: DiagramNode, after: DiagramNode): DiagramNode {
     return after.fixedSize
         ? { ...after, height: fitTextHeight(before, after).height }
-        : { ...after, ...measureTextNode(after.cells[0]) };
+        : fitToText(after);
 }
 
 /** Narrowest width of a text node that wraps the given text without breaking a word. */

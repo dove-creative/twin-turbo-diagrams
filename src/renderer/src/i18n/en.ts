@@ -475,10 +475,10 @@ export const en: Messages = {
         cellsHint: 'Click a cell of the selected box to select it, and Shift+click to select several. Drag the lines '
             + 'between cells to resize them. Drag a selected cell to move its row or column within the box. Select a '
             + 'whole row or column and press ‘Detach Cells’ to make those cells a new box in the same place.',
-        defaultStyleHint: 'New arrows take these end markers, marker size, dash and color, and run straight or bent as '
-            + 'this one does.',
-        defaultPlainStyleHint: 'Lines drawn with the Line tool take this marker size, dash and color, and run straight '
-            + 'or bent as this one does.',
+        defaultStyleHint: 'New arrows take these end markers, marker size, dash, double line and color, and '
+            + 'run straight or bent as this one does.',
+        defaultPlainStyleHint: 'Lines drawn with the Line tool take this marker size, dash, double line and color, '
+            + 'and run straight or bent as this one does.',
         defaultStyleMixed: 'Select lines that share one style to make it the default style.',
         defaultStyleCurrent: 'This is the default arrow style. New arrows take this style.',
         defaultPlainStyleCurrent: 'This is the default line style. Lines drawn with the Line tool take this style.',
@@ -486,6 +486,7 @@ export const en: Messages = {
         styleStart: (marker) => `Start ${marker}`,
         styleEnd: (marker) => `End ${marker}`,
         dashed: 'Dashed',
+        double: 'Double line',
         solid: 'Solid',
         straight: 'Straight line',
         straightTitle: 'Joins both ends directly instead of bending at right angles.',
@@ -677,7 +678,9 @@ export const en: Messages = {
                 + 'they are and the others keep shrinking.',
             'With several boxes selected, dragging a handle of one of them moves the same side of every selected box '
                 + 'by the same amount.',
-            'The size of a text follows its text. Select a single text and drag a handle to set a width that its lines '
+            'The size of a text follows its text, and its lines break only where you press `Enter`. As the text changes, '
+                + 'its left edge, middle or right edge stays in place, whichever it is aligned to. Select a single '
+                + 'text and drag a handle to set a width that its lines '
                 + 'wrap to, and its height grows to hold every line. ‘Fit to Text’ in the Properties panel makes it '
                 + 'follow its text again.',
             'Right-click a cell to open a menu that adds a cell above, below, left or right of it. In a box with '
@@ -708,19 +711,21 @@ export const en: Messages = {
                 + 'the original box.',
             'Drag one of the dots that appear when the mouse is over a box to connect an arrow.',
             'Select a line and press ‘Set as Default Style’ in the Properties panel, and new arrows take its end '
-                + 'markers, marker size, dash, color and straightness. Select a line without end markers instead, and '
-                + 'lines drawn with the Line tool take its marker size, dash, color and straightness.',
+                + 'markers, marker size, dash, double line, color and straightness. Select a line '
+                + 'without end markers instead, and lines drawn with the Line tool take its marker size, dash, double line, color and straightness.',
             'Lines bend at right angles. Turn on ‘Straight line’ in the Properties panel to join both ends directly '
                 + 'at any angle. An end dropped inside a box points at the middle of the box, and one dropped on a '
                 + 'connection point stays there.',
             'The bar, circle and crow\'s foot among the end markers tell how many take part in a relationship. A bar '
                 + 'is one, a circle is zero and a crow\'s foot is many, so a circle with a crow\'s foot is zero or '
                 + 'many.',
+            'Turn on ‘Double line’ in the Style section of the Properties panel to draw the selected lines as two '
+                + 'strokes. It works together with ‘Dashed’.',
             'Choose the color of a line under ‘Line color’ in the Style section of the Properties panel. Its end '
                 + 'markers take the same color.',
             'Choose a marker size from the list, or click the number, type a whole number from 10 to 500 and press '
-                + '`Enter`. ‘Copy Style’ (`Ctrl+Shift+C`) copies the end markers, marker size, dash, color and '
-                + 'straightness of a line. Select other lines and press ‘Paste Style’ (`Ctrl+Shift+V`) to give them '
+                + '`Enter`. ‘Copy Style’ (`Ctrl+Shift+C`) copies the end markers, marker size, dash, double '
+                + 'line, color and straightness of a line. Select other lines and press ‘Paste Style’ (`Ctrl+Shift+V`) to give them '
                 + 'the same style.',
             'With boxes and lines selected together, such as everything after `Ctrl+A`, the arrow settings at the '
                 + 'bottom of the Properties panel and pasting a style apply only to arrows, which have end markers. '

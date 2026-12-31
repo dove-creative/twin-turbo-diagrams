@@ -14,7 +14,7 @@ import {
     DEFAULT_VERTICAL_ALIGN,
     TEXT_STYLE_NAMES,
 } from '../richText';
-import type { Diagram, DiagramNode, DiagramPage, GridCell, LineMarker, Point } from '../types';
+import type { Diagram, DiagramLine, DiagramNode, DiagramPage, GridCell, LineMarker, Point } from '../types';
 import { EDGE_LABEL_POSITIONS, edgeLabelStyle, getEdgeLabelOffset } from './edgeLabels';
 import { A4, toDrawioMarkerSize } from './xml';
 
@@ -189,6 +189,7 @@ function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures,
         const first = points[0];
         const last = points[points.length - 1];
         const style = `rounded=0;strokeColor=${line.color};edgeStyle=none;` + (line.dashed ? 'dashed=1;' : '')
+            + doubleStyle(line)
             + (line.straight ? 'ttdStraight=1;' : '')
             + markerStyle('start', line.startMarker, line.markerSize)
             + markerStyle('end', line.endMarker, line.markerSize)
@@ -359,6 +360,17 @@ function nodeStyle(node: DiagramNode, hasChildren: boolean, pictures: EmbeddedPi
 function cellStyle(node: DiagramNode, cell: GridCell, pictures: EmbeddedPictures): string {
     return 'container=1;collapsible=0;' + pictureStyle(node, cell, pictures) + textStyle(cell)
         + `dashed=${Number(cell.dashed)};strokeColor=#111111;fillColor=${cell.fill};`;
+}
+
+/**
+ * Style of a double line. The link shape of draw.io draws two strokes but no end markers, so a line with markers keeps
+ * them on a single stroke, and only notes for this editor that it is double.
+ */
+function doubleStyle({ double, startMarker, endMarker }: DiagramLine): string {
+    if (!double)
+        return '';
+
+    return startMarker === 'none' && endMarker === 'none' ? 'shape=link;width=4;' : 'ttdDouble=1;';
 }
 
 function markerStyle(side: 'start' | 'end', marker: LineMarker, size: number): string {
