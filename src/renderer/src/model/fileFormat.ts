@@ -10,8 +10,10 @@ import {
     LINE_SIDES,
     TITLE_HEIGHT,
     TRANSPARENT_FILL,
+    MAX_CELL_PADDING,
 } from './constants';
 import { buildChildrenMap, buildNodeMap, createId } from './diagram';
+import { normalizeRotation, withArrowFrame } from './blockArrow';
 import { isFigureType } from './figures';
 import { getCenter } from './geometry';
 import { createCell, createSingleCell, getCellIndexAt, getChildCellIndex, hasGrid, isValidGrid } from './grid';
@@ -32,6 +34,7 @@ import { createDocument } from './pages';
 import { holdsText } from './pictures';
 import { getManualRoute, routeLine } from './routing';
 import type {
+    ArrowShape,
     CellRef,
     Diagram,
     DiagramDocument,
@@ -56,7 +59,7 @@ import type {
 // every coordinate is absolute, and each line records the route that the editor draws.
 
 export const FILE_FORMAT = 'twin-turbo-diagrams';
-export const FILE_VERSION = 12;
+export const FILE_VERSION = 13;
 
 /** Tells whoever opens the file what it is and where its format is described. Readers ignore it. */
 export const FILE_ABOUT = 'Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. '
@@ -102,6 +105,9 @@ interface FileCell extends FileTextStyle, FilePicture {
     rowSpan?: number;
     columnSpan?: number;
     text?: string;
+    /** Space that the cell keeps between its left and right, or top and bottom, edges and its children. */
+    paddingX?: number;
+    paddingY?: number;
     dashed?: true;
     fill?: string;
 }
@@ -119,11 +125,16 @@ interface FileNode extends FileTextStyle, FilePicture {
     height: number;
     /** The user set the size of this text, which wraps in its width. The size of other texts follows their text. */
     fixedSize?: true;
+    /** Angle and shape of an arrow, when it does not point right in the default shape. */
+    arrow?: ArrowShape;
     /** Column widths from left to right, when the node has several columns. */
     columns?: number[];
     /** Row heights from top to bottom, when the node has several rows. */
     rows?: number[];
     cells?: FileCell[];
+    /** Space that a box with one cell keeps around its children. */
+    paddingX?: number;
+    paddingY?: number;
     dashed?: true;
     fill?: string;
     summary?: string;
@@ -232,6 +243,9 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         if (node.fixedSize)
             fileNode.fixedSize = true;
 
+        if (node.arrow !== undefined)
+            fileNode.arrow = node.arrow;
+
         if (hasGrid(node)) {
             if (node.columnLines.length > 0)
                 fileNode.columns = toSizes(node.columnLines, node.width);
@@ -243,6 +257,8 @@ function toFilePage(diagram: Diagram): Omit<FilePage, 'id' | 'name'> {
         } else if (holdsText(node)) {
             const [cell] = node.cells;
             writeTextStyle(fileNode, cell, node.type);
+
+            writePadding(fileNode, cell);
 
             if (cell.dashed)
                 fileNode.dashed = true;
@@ -386,6 +402,14 @@ function writePicture(target: FilePicture, { picture }: GridCell, type: NodeType
         target.imageFit = picture.fit;
 }
 
+function writePadding(target: Pick<FileCell, 'paddingX' | 'paddingY'>, { paddingX, paddingY }: GridCell): void {
+    if (paddingY !== undefined)
+        target.paddingY = paddingY;
+
+    if (paddingX !== undefined)
+        target.paddingX = paddingX;
+}
+
 function toFileCell(cell: GridCell, type: NodeType): FileCell {
     const defaultFill = DEFAULT_NODE_FILLS[type];
     const fileCell: FileCell = { row: cell.row, column: cell.column };
@@ -400,6 +424,8 @@ function toFileCell(cell: GridCell, type: NodeType): FileCell {
         fileCell.text = cell.text;
 
     writeTextStyle(fileCell, cell, type);
+
+    writePadding(fileCell, cell);
 
     if (cell.dashed)
         fileCell.dashed = true;
@@ -453,7 +479,37 @@ export function parseDocument(text: string): DiagramDocument {
     };
 }
 
-const NODE_TYPES: readonly NodeType[] = ['box', 'ellipse', 'diamond', 'text', 'image', 'start', 'end', 'choice'];
+const NODE_TYPES: readonly NodeType[] = [
+    'box', 'ellipse', 'diamond', 'arrow', 'text', 'image', 'start', 'end', 'choice',
+];
+
+/** Angles of the directions that arrows had before they turned freely. */
+const DIRECTION_ANGLES: Partial<Record<string, number>> = { down: 90, left: 180, up: 270 };
+
+/**
+ * Place and shape of an arrow. The rectangle around an arrow at an angle follows from its length and breadth, or from
+ * the size of the node when they are missing, and keeps its middle.
+ */
+function readArrow(node: DiagramNode, value: Record<string, unknown>): Partial<DiagramNode> {
+    const arrow = isRecord(value.arrow) ? value.arrow : {};
+    const readSize = (size: unknown): number | undefined => {
+        return typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : undefined;
+    };
+    const rotation = normalizeRotation(readNumber(arrow.rotation, DIRECTION_ANGLES[String(value.direction)] ?? 0));
+    const isUpright = rotation % 180 === 90;
+    const isSlanted = rotation % 90 !== 0;
+    const length = (isSlanted ? readSize(arrow.length) : undefined) ?? (isUpright ? node.height : node.width);
+    const breadth = (isSlanted ? readSize(arrow.breadth) : undefined) ?? (isUpright ? node.width : node.height);
+    const [head, shaft] = [readSize(arrow.head), readSize(arrow.shaft)];
+    return withArrowFrame(node, {
+        center: getCenter(node),
+        rotation,
+        length,
+        breadth,
+        ...(head === undefined ? {} : { head: breadth * head / 100 }),
+        ...(shaft === undefined ? {} : { shaft: breadth * shaft / 100 }),
+    });
+}
 
 /** Reads the nodes and lines of one canvas. */
 function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
@@ -487,6 +543,9 @@ function readDiagram(file: Record<string, unknown>, paper: unknown): Diagram {
 
         if (type === 'text' && value.fixedSize === true)
             node.fixedSize = true;
+
+        if (type === 'arrow')
+            Object.assign(node, readArrow(node, value));
 
         if (isPair(value.cell))
             node.parentCell = { row: value.cell[0], column: value.cell[1] };
@@ -708,6 +767,13 @@ function readCell(value: Record<string, unknown>, defaultFill: string, type: Nod
 
     if (picture !== null)
         cell.picture = picture;
+
+    for (const name of ['paddingX', 'paddingY'] as const) {
+        const padding = value[name];
+
+        if (type === 'box' && typeof padding === 'number' && padding >= 0)
+            cell[name] = Math.min(MAX_CELL_PADDING, padding);
+    }
 
     // Pieces that no longer join to the text, such as after another program changed only the text, are left out.
     if (runs !== null && runs.map((run) => run.text).join('') === cell.text)

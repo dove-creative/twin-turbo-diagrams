@@ -1,6 +1,7 @@
 import { GRID_SIZE, LINE_SIDES } from './constants';
 import { containsPoint, getBottom, getCenter, getRight, snapToGrid } from './geometry';
 import { findCellIndex, getCellRect, getColumnCount, getRowCount } from './grid';
+import { getArrowAnchors, getAttachNode } from './blockArrow';
 import { isFigure } from './figures';
 import { isMark } from './marks';
 import type { CellRef, Diagram, DiagramLine, DiagramNode, GridCell, LineEnd, LineSide, Point, Rect } from './types';
@@ -131,11 +132,18 @@ export function getPositionAt(rect: Rect, side: LineSide, point: Point): number 
 
 /**
  * Keeps the fixed ends of lines where they are on the canvas after a box changed its size or the lines between its
- * cells. The end of a cell that moved as a whole goes along with it.
+ * cells. The end of a cell that moved as a whole goes along with it. `keepsBeyond` keeps the place of an end that lies
+ * past its side for now, as when a box was made smaller and goes back to its size.
  */
-export function keepEndPlaces(diagram: Diagram, before: DiagramNode, after: DiagramNode): Diagram {
+export function keepEndPlaces(
+    diagram: Diagram,
+    before: DiagramNode,
+    after: DiagramNode,
+    keepsBeyond = false,
+): Diagram {
     const keepPlace = (end: LineEnd): LineEnd => {
-        const position = end.nodeId === before.id ? getEndPosition(before, end) : undefined;
+        const shown = end.nodeId === before.id ? getEndPosition(before, end) : undefined;
+        const position = shown !== undefined && keepsBeyond ? end.position : shown;
 
         if (position === undefined)
             return end;
@@ -152,14 +160,18 @@ export function keepEndPlaces(diagram: Diagram, before: DiagramNode, after: Diag
     return lines.every((line, index) => line === diagram.lines[index]) ? diagram : { ...diagram, lines };
 }
 
+/** Canvas point where an end stays on a side of a cell of a node, at a position along the side or at its middle. */
+export function getAttachPoint(node: DiagramNode, cell: GridCell, side: LineSide, position?: number): Point {
+    return getArrowAnchors(node)?.[side] ?? getSidePoint(getCellRect(getAttachNode(node), cell), side, position);
+}
+
 /** The middle of each side of each outer cell of a box, in reading order. */
 export function getCellAnchors(node: DiagramNode): CellAnchor[] {
     return node.cells.flatMap((cell) => {
-        const rect = getCellRect(node, cell);
         return getCellSides(node, cell).map((side) => ({
             cell: { row: cell.row, column: cell.column },
             side,
-            point: getSideMiddle(rect, side),
+            point: getAttachPoint(node, cell, side),
         }));
     });
 }

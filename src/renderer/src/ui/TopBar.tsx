@@ -6,6 +6,7 @@ import { useMessages } from '../i18n/useMessages';
 import {
     isDirty,
     openHelp,
+    openPreferences,
     redo,
     setLanguagePreference,
     setPathCopyNotice,
@@ -66,7 +67,7 @@ interface Menu {
 }
 
 /** Window width up to which the menus no longer fit beside the tools and fold into one button. */
-const NARROW_WINDOW_QUERY = '(max-width: 1100px)';
+const NARROW_WINDOW_QUERY = '(max-width: 1200px)';
 
 /** Time that the pointer rests on an entry of the folded menu before its submenu opens or another one closes. */
 const SUBMENU_DELAY_MS = 150;
@@ -267,6 +268,7 @@ function MenuBar({ isFolded }: { isFolded: boolean }) {
             action: showFileInFolder,
         },
         { label: messages.language.menu, items: getLanguageMenuItems(messages, language) },
+        { label: messages.preferences.title, title: messages.preferences.menuTitle, action: openPreferences },
         { label: topBar.help, items: getHelpMenuItems(messages) },
     ];
 

@@ -73,7 +73,7 @@ function showStructure(sample: 'class' | 'state' | 'erd'): void {
     }
 }
 
-/** Shape and styles of an ellipse or a diamond, which tell what it is in an entity-relationship diagram. */
+/** Shape and styles of a figure, which tell what it is in an entity-relationship diagram. */
 function describeFigure(node: DiagramNode): string {
     if (!isFigure(node))
         return '';

@@ -1189,6 +1189,30 @@ kbd {
   padding: 5px 7px;
 }
 
+.toggle-row + .field-label {
+  margin-top: 12px;
+}
+
+.number-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.number-row span:first-child {
+  flex: 1;
+}
+
+.number-row input {
+  width: 64px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  text-align: right;
+}
+
 .toggle-row.align-row {
   margin-top: 6px;
 }
@@ -1766,6 +1790,7 @@ kbd {
 .node-box,
 .node-ellipse,
 .node-diamond,
+.node-arrow,
 .node-text {
   display: flex;
   align-items: center;
@@ -1978,6 +2003,18 @@ kbd {
   fill: #ffffff;
   stroke: var(--accent);
   stroke-width: 1.5;
+}
+
+/* The handle that shapes an arrow stands out from the ones that resize it. */
+.overlay-shape-handle {
+  fill: #f59e0b;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+
+.overlay-turn-line {
+  stroke: var(--accent);
+  stroke-width: 1;
 }
 
 .overlay-grid-handle {

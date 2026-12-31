@@ -11,7 +11,8 @@ import {
     type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { GRID_SIZE } from '../model/constants';
-import { growContainers, settleDroppedNodes } from '../model/containment';
+import { isSlantedArrow, reachesNode, reshapeArrow, resizeSlantedArrow, rotateArrow } from '../model/blockArrow';
+import { growContainers, growParentsOf, settleDroppedNodes } from '../model/containment';
 import {
     addLine,
     buildNodeMap,
@@ -48,7 +49,7 @@ import {
     type MovableLines,
 } from '../model/gridEditing';
 import { findAttachCell, getEndPosition, type CellAnchor } from '../model/lineCells';
-import { layOutLabels, withLineLabel } from '../model/lineLabels';
+import { crossesRect, layOutLabels, withLineLabel } from '../model/lineLabels';
 import { getLineResize, resizeLines, type LineEndKey, type LineResize } from '../model/lineResizing';
 import { isMark } from '../model/marks';
 import { resizeImage } from '../model/pictures';
@@ -109,15 +110,16 @@ import {
     getAnchorHits,
     getAnchorPoint,
     getAnchorPoints,
+    getArrowHandles,
     getConnectionHandlePoints,
     getGridEditNode,
     getGridLineSegments,
+    getResizeCursor,
     getResizeHandles,
     getSegmentHandlePoints,
     getShapedLine,
     hasResizeHandles,
     isSameAnchor,
-    RESIZE_CURSORS,
     resizesWithOthers,
     toScreen,
     type AnchorRef,
@@ -139,6 +141,7 @@ const DRAG_THRESHOLD = 3;
 const DRAG_AXIS_THRESHOLD = 6;
 const HANDLE_HIT_DISTANCE = 6;
 const LINE_END_HIT_DISTANCE = 7;
+const ARROW_HANDLE_HIT_DISTANCE = 7;
 const SEGMENT_HIT_DISTANCE = 7;
 const CONNECTION_HIT_DISTANCE = 8;
 /** Screen distance within which pressing an anchor starts a fixed line. It is smaller, so a small box still moves. */
@@ -270,6 +273,15 @@ type Gesture =
     }
     /** `boxIds` are all the selected boxes and figures, which change size with the dragged one. */
     | { kind: 'resize'; nodeId: string; boxIds: string[]; handle: ResizeHandle; baseDiagram: Diagram }
+    /** The handle that shapes an arrow, or the one that turns it. */
+    | {
+        kind: 'arrow-shape' | 'arrow-turn';
+        node: DiagramNode;
+        baseDiagram: Diagram;
+        startWorld: Point;
+        startClient: Point;
+        hasMoved: boolean;
+    }
     | { kind: 'grid-line'; nodeId: string; axis: GridAxis; index: number; baseDiagram: Diagram }
     /**
      * `cells` is the selected block of cells whose rows or columns move, before the move. `choices` are the rows and
@@ -350,9 +362,16 @@ const CELL_MENU_SIDES: readonly LineSide[] = ['top', 'bottom', 'left', 'right'];
 
 type HandleHit =
     | { kind: 'resize'; node: DiagramNode; handle: ResizeHandle }
+    | { kind: 'arrow-shape' | 'arrow-turn'; node: DiagramNode }
     | { kind: 'grid-line'; node: DiagramNode; axis: GridAxis; index: number }
     | { kind: 'line-end'; lineId: string; which: LineEndKey }
     | { kind: 'segment'; lineId: string; index: number; route: Point[] };
+
+/** The diagram with a changed arrow, whose containers grow to hold it. */
+function replaceArrow(diagram: Diagram, arrow: DiagramNode): Diagram {
+    const nodes = diagram.nodes.map((node) => (node.id === arrow.id ? arrow : node));
+    return growParentsOf({ ...diagram, nodes }, [arrow.id], diagram);
+}
 
 function isVerticalSegment(route: Point[], index: number): boolean {
     return Math.abs(route[index].x - route[index + 1].x) < 0.001;
@@ -440,6 +459,22 @@ export function Canvas() {
                 if (Math.hypot(endScreen.x - screen.x, endScreen.y - screen.y) <= LINE_END_HIT_DISTANCE)
                     return { kind: 'line-end', lineId, which };
             }
+        }
+
+        // The handles of an arrow lie close to its resize handles, which leave more room to drag.
+        const arrow = selected.nodeIds.length === 1 ? currentNodeMap.get(selected.nodeIds[0]) : undefined;
+        const arrowHandles = arrow === undefined ? null : getArrowHandles(arrow, selected, view);
+
+        if (arrow !== undefined && arrowHandles !== null) {
+            const isNear = (point: Point): boolean => {
+                return Math.hypot(point.x - screen.x, point.y - screen.y) <= ARROW_HANDLE_HIT_DISTANCE;
+            };
+
+            if (isNear(arrowHandles.shape))
+                return { kind: 'arrow-shape', node: arrow };
+
+            if (isNear(arrowHandles.turn))
+                return { kind: 'arrow-turn', node: arrow };
         }
 
         // Handles of selected boxes can lie close together, so the nearest one counts.
@@ -744,6 +779,19 @@ export function Canvas() {
             return;
         }
 
+        if (handleHit?.kind === 'arrow-shape' || handleHit?.kind === 'arrow-turn') {
+            beginGesture();
+            startGesture(event, {
+                kind: handleHit.kind,
+                node: handleHit.node,
+                baseDiagram: state.diagram,
+                startWorld: world,
+                startClient: { x: event.clientX, y: event.clientY },
+                hasMoved: false,
+            });
+            return;
+        }
+
         if (handleHit?.kind === 'grid-line') {
             beginGesture();
             startGesture(event, {
@@ -977,7 +1025,13 @@ export function Canvas() {
                 // A node that stays in its container pushes the container's edges and divider out as it moves.
                 const keptParentIds = drops.filter((drop) => !drop.isSettling).map((drop) => drop.parentId);
                 next = growContainers(next, keptParentIds, source.diagram);
-                updateGesture(next);
+                const isLeaving = (index: number): boolean => drops[index].parentId !== source.origins[index].parentId;
+                const settlingParentIds = drops.filter((drop, index) => drop.isSettling && !isLeaving(index))
+                    .flatMap(({ parentId }) => parentId ?? []);
+                updateGesture(next, {
+                    leavingIds: new Set(source.nodeIds.filter((_, index) => isLeaving(index))),
+                    heldIds: new Set(settlingParentIds),
+                });
 
                 const changesParent = drops.some((drop, index) => drop.parentId !== source.origins[index].parentId);
                 setOverlay({ ...EMPTY_OVERLAY, highlightId: changesParent ? dropTarget?.id ?? null : null });
@@ -999,7 +1053,32 @@ export function Canvas() {
                     break;
                 }
 
-                updateGesture(resizeBox(baseDiagram, nodeId, handle, point, mode, boxIds));
+                // The frame of an arrow at an angle lies across the grid, so its sizes snap instead of its edges.
+                if (node !== undefined && isSlantedArrow(node)) {
+                    const resized = resizeSlantedArrow(node, handle, world, mode.symmetric, GRID_SIZE);
+                    updateGesture(replaceArrow(baseDiagram, resized));
+                    break;
+                }
+
+                updateGesture(resizeBox(baseDiagram, nodeId, handle, point, mode, boxIds), {
+                    reframedIds: new Set([nodeId, ...boxIds]),
+                });
+                break;
+            }
+
+            case 'arrow-shape':
+            case 'arrow-turn': {
+                const { node, baseDiagram, startClient, startWorld } = gesture;
+
+                if (!gesture.hasMoved
+                    && Math.hypot(event.clientX - startClient.x, event.clientY - startClient.y) < DRAG_THRESHOLD)
+                    return;
+
+                gesture.hasMoved = true;
+                const changed = gesture.kind === 'arrow-shape'
+                    ? reshapeArrow(node, world)
+                    : rotateArrow(node, startWorld, world, event.shiftKey);
+                updateGesture(replaceArrow(baseDiagram, changed));
                 break;
             }
 
@@ -1007,7 +1086,9 @@ export function Canvas() {
                 const position = snapToGrid(gesture.axis === 'column' ? world.x : world.y);
 
                 // Past the children and the smallest cells on either side, the line pushes the cells beyond it out.
-                updateGesture(moveGridLine(gesture.baseDiagram, gesture.nodeId, gesture.axis, gesture.index, position));
+                updateGesture(moveGridLine(gesture.baseDiagram, gesture.nodeId, gesture.axis, gesture.index, position), {
+                    reframedIds: new Set([gesture.nodeId]),
+                });
                 break;
             }
 
@@ -1034,7 +1115,7 @@ export function Canvas() {
                 const index = getDraggedLinesIndex(node, lines, dragged);
                 const next = reorderGridLines(baseDiagram, node.id, lines, index);
                 const placement = { node: next.nodes.find((candidate) => candidate.id === node.id)!, index };
-                updateGesture(next);
+                updateGesture(next, { reframedIds: new Set([node.id]) });
                 selectMovedCells(node.id, cells, lines, index);
                 slideGridLines(node, lines, gesture.shown ?? { node, index: lines.start }, placement, dragged);
                 gesture.shown = placement;
@@ -1044,9 +1125,17 @@ export function Canvas() {
             case 'marquee': {
                 const rect = rectFromPoints(gesture.startWorld, world);
                 const currentNodeMap = buildNodeMap(state.diagram);
-                const nodeIds = state.diagram.nodes.filter((node) => containsRect(rect, node)).map((node) => node.id);
+                // Ctrl also takes what the marquee only reaches into, instead of holding it whole.
+                const isReaching = event.ctrlKey || event.metaKey;
+                const nodeIds = state.diagram.nodes
+                    .filter((node) => (isReaching ? reachesNode(rect, node) : containsRect(rect, node)))
+                    .map((node) => node.id);
                 const lineIds = state.diagram.lines
-                    .filter((line) => routeLine(line, currentNodeMap).every((point) => containsPoint(rect, point)))
+                    .filter((line) => {
+                        const route = routeLine(line, currentNodeMap);
+                        return route.every((point) => containsPoint(rect, point))
+                            || (isReaching && crossesRect(route, inflateRect(rect, 0.5)));
+                    })
                     .map((line) => line.id);
 
                 setSelection({
@@ -1250,6 +1339,8 @@ export function Canvas() {
             }
 
             case 'resize':
+            case 'arrow-shape':
+            case 'arrow-turn':
             case 'grid-line':
             case 'line-length':
             case 'segment': {
@@ -1397,7 +1488,13 @@ export function Canvas() {
         const handleHit = hitTestHandles(state, screen, world);
 
         if (handleHit?.kind === 'resize')
-            return RESIZE_CURSORS[handleHit.handle];
+            return getResizeCursor(handleHit.node, handleHit.handle);
+
+        if (handleHit?.kind === 'arrow-shape')
+            return 'move';
+
+        if (handleHit?.kind === 'arrow-turn')
+            return 'grab';
 
         if (handleHit?.kind === 'grid-line')
             return handleHit.axis === 'column' ? 'col-resize' : 'row-resize';

@@ -23,6 +23,7 @@ import { BottomPanel } from './ui/BottomPanel';
 import { BoxSearch } from './ui/BoxSearch';
 import { OriginNotice } from './ui/OriginNotice';
 import { PageTabs } from './ui/PageTabs';
+import { PreferencesDialog } from './ui/PreferencesDialog';
 import { PropertyPanel } from './ui/PropertyPanel';
 import { ShapePanel } from './ui/ShapePanel';
 import { TopBar } from './ui/TopBar';
@@ -38,6 +39,7 @@ export function App() {
     const isPickingLink = useEditorStore((state) => state.linkPickSourceId !== null);
     const importRequest = useEditorStore((state) => state.importRequest);
     const exportTarget = useEditorStore((state) => state.exportTarget);
+    const isPreferencesOpen = useEditorStore((state) => state.isPreferencesOpen);
     const boxMergeChoice = useEditorStore((state) => state.boxMergeChoice);
     const isBoxSearchOpen = useEditorStore((state) => state.boxSearch.isOpen);
     const messages = useMessages();
@@ -70,6 +72,7 @@ export function App() {
             <HelpDialog />
             {importRequest && <ImportDialog request={importRequest} onClose={closeImportDialog} />}
             {exportTarget && <ExportDialog target={exportTarget} onClose={closeExportDialog} />}
+            {isPreferencesOpen && <PreferencesDialog />}
             {boxMergeChoice && <MergeMemoDialog {...boxMergeChoice} />}
             <FileDropOverlay />
         </div>

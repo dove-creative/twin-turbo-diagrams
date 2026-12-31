@@ -1,3 +1,10 @@
+import {
+    fromArrowOffset,
+    getArrowFrame,
+    getArrowHandlePoint,
+    getArrowShapePoint,
+    isSlantedArrow,
+} from '../model/blockArrow';
 import { isFigure } from '../model/figures';
 import { containsPoint, getBottom, getCenter, getRight } from '../model/geometry';
 import {
@@ -14,7 +21,7 @@ import {
     attachesAtMiddles,
     distanceToSide,
     getCellAnchors,
-    getSidePoint,
+    getAttachPoint,
     snapToSide,
     type CellAnchor,
 } from '../model/lineCells';
@@ -42,7 +49,12 @@ const MIN_SHARED_HANDLES_SIZE = 12;
 /** Smallest distance on screen between two sides of such a node that show handles in their middle. */
 const MIN_SHARED_MIDDLE_SIZE = 24;
 
-export const RESIZE_CURSORS: Record<ResizeHandle, string> = {
+/** Screen distance from an arrow to the handle that turns it, past its connection handles. */
+const TURN_HANDLE_OFFSET = 34;
+/** Resize handles in clockwise order. */
+const TURNED_HANDLES: readonly ResizeHandle[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
+
+const RESIZE_CURSORS: Record<ResizeHandle, string> = {
     nw: 'nwse-resize',
     se: 'nwse-resize',
     ne: 'nesw-resize',
@@ -130,12 +142,59 @@ export function getResizeHandles(
     });
 }
 
-/** Whether a node changes its size together with other selected nodes, as boxes and figures do. */
+/**
+ * Whether a node changes its size together with other selected nodes, as boxes and figures do. The sides of an arrow at
+ * an angle are no sides of the others, so it does not.
+ */
 export function resizesWithOthers(node: DiagramNode): boolean {
-    return node.type === 'box' || isFigure(node);
+    return node.type === 'box' || (isFigure(node) && !isSlantedArrow(node));
 }
 
-function getResizeHandlePoints(rect: Rect): [ResizeHandle, Point][] {
+/** Points of the handles that shape and turn an arrow on screen, when it is the only selected item. */
+export function getArrowHandles(
+    node: DiagramNode,
+    selection: Selection,
+    viewport: Viewport,
+): { shape: Point; turn: Point; turnBase: Point } | null {
+    if (node.type !== 'arrow' || selection.nodeIds.length !== 1 || selection.lineIds.length > 0)
+        return null;
+
+    const frame = getArrowFrame(node);
+    const side = { x: 0, y: -frame.breadth / 2 };
+    return {
+        shape: toScreen(getArrowShapePoint(node), viewport),
+        turn: toScreen(fromArrowOffset(frame, { ...side, y: side.y - TURN_HANDLE_OFFSET / viewport.zoom }), viewport),
+        turnBase: toScreen(fromArrowOffset(frame, side), viewport),
+    };
+}
+
+/** Corners of the frame of an arrow at an angle. */
+export function getArrowFrameCorners(node: DiagramNode): Point[] {
+    const frame = getArrowFrame(node);
+    const [x, y] = [frame.length / 2, frame.breadth / 2];
+    return [{ x: -x, y: -y }, { x, y: -y }, { x, y }, { x: -x, y }].map((offset) => fromArrowOffset(frame, offset));
+}
+
+/** Cursor over a resize handle, turned with the frame of an arrow at an angle. */
+export function getResizeCursor(node: DiagramNode, handle: ResizeHandle): string {
+    if (!isSlantedArrow(node))
+        return RESIZE_CURSORS[handle];
+
+    const steps = Math.round(getArrowFrame(node).rotation / 45);
+    return RESIZE_CURSORS[TURNED_HANDLES[(TURNED_HANDLES.indexOf(handle) + steps) % 8]];
+}
+
+function getResizeHandlePoints(node: DiagramNode): [ResizeHandle, Point][] {
+    if (!isSlantedArrow(node))
+        return getRectHandlePoints(node);
+
+    const frame = getArrowFrame(node);
+    const { length, breadth } = frame;
+    return getRectHandlePoints({ x: -length / 2, y: -breadth / 2, width: length, height: breadth })
+        .map(([handle, offset]) => [handle, fromArrowOffset(frame, offset)]);
+}
+
+function getRectHandlePoints(rect: Rect): [ResizeHandle, Point][] {
     const center = getCenter(rect);
     const right = getRight(rect);
     const bottom = getBottom(rect);
@@ -169,7 +228,7 @@ export function getAnchorKey({ cell, side }: AnchorRef): string {
 }
 
 export function getAnchorPoint(node: DiagramNode, { cell, side, position }: AnchorRef): Point {
-    return getSidePoint(getCellRect(node, node.cells[findCellIndex(node, cell)]), side, position);
+    return getAttachPoint(node, node.cells[findCellIndex(node, cell)], side, position);
 }
 
 /**
@@ -220,6 +279,13 @@ export function hasResizeHandles(node: DiagramNode, selection: Selection, viewpo
 
 /** Screen positions of the handles that start a new arrow from a node, just outside each anchor. */
 export function getConnectionHandlePoints(node: DiagramNode, viewport: Viewport): CellAnchor[] {
+    if (node.type === 'arrow') {
+        return getCellAnchors(node).map((anchor) => ({
+            ...anchor,
+            point: toScreen(getArrowHandlePoint(node, anchor.point, CONNECTION_HANDLE_OFFSET / viewport.zoom), viewport),
+        }));
+    }
+
     return getAnchorPoints(node, viewport).map((anchor) => {
         const direction = SIDE_DIRECTIONS[anchor.side];
         return {

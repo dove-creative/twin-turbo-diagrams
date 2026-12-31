@@ -67,10 +67,11 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | String | A unique value that identifies the box within its page. |
-| `type` | String | `"box"` for a box, `"ellipse"` for an ellipse, `"diamond"` for a diamond, `"text"` for a text, `"image"` for a picture, `"start"` for a start mark, `"end"` for an end mark, or `"choice"` for a choice mark. A titled box is a `"box"` whose first row is a title row. For the three marks, see 3-5, for a picture, 3-6, and for an ellipse or a diamond, 3-7. |
+| `type` | String | `"box"` for a box, `"ellipse"` for an ellipse, `"diamond"` for a diamond, `"arrow"` for a block arrow, `"text"` for a text, `"image"` for a picture, `"start"` for a start mark, `"end"` for an end mark, or `"choice"` for a choice mark. A titled box is a `"box"` whose first row is a title row. For the three marks, see 3-5, for a picture, 3-6, for an ellipse or a diamond, 3-7, and for a block arrow, 3-8. |
 | `cell` | `[row, column]` | When the parent box has several cells, the cell that this box is in, given by the row and column where the cell starts. |
 | `text` | String | The text of a box with one cell. Line breaks are `\n`. |
 | `x`, `y`, `width`, `height` | Number | The coordinates of the top left of the box, and its size. |
+| `arrow` | Object | The angle and shape of a block arrow. Omitted when it points right in the default shape. Used only on `"arrow"`. See 3-8. |
 | `fixedSize` | `true` | Marks a text whose size the user set. Used only on `"text"`. See 3-4. |
 | `columns` | Array of numbers | The widths of the columns, from the left. Omitted when there is one column. |
 | `rows` | Array of numbers | The heights of the rows, from the top. Omitted when there is one row. |
@@ -84,6 +85,7 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | `verticalAlign` | String | The vertical alignment of the text of a box with one cell. See 3-4. |
 | `fontSize` | Positive number | The font size of a box with one cell. See 3-4. |
 | `lineSpacing` | Positive number | The line spacing of a box with one cell. See 3-4. |
+| `paddingX`, `paddingY` | Number | The padding that a box with one cell keeps. Their values work the same as the `paddingX` and `paddingY` of a cell. Used only on `"box"`. |
 | `dashed` | `true` | Draws the border of a box with one cell dashed. |
 | `fill` | String | The background color of a box with one cell: a color in the form `"#rrggbb"`, or `"none"` when there is no background. |
 | `image` | String | The file path of a picture, or of the picture in a box with one cell. See 3-6. |
@@ -93,7 +95,7 @@ Exporting to a draw.io file makes one draw.io page for each page of the `.ttd`, 
 | `link` | String | The link attached to the box. It follows the link formats below. |
 | `children` | Array of boxes | The boxes that this box contains. |
 
-Optional fields (`cell`, `text`, `fixedSize`, `columns`, `rows`, `cells`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image`, `imageFit`, `summary`, `detail`, `link`, `children`) are omitted when they have no value or have the default value. A box with several cells does not write `text`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `dashed`, `fill`, `image` and `imageFit` on the box, but records them for each cell. If a box with several cells has `dashed`, all of its cells are read as dashed. A box has one summary, one detail and one link, even when it has several cells. The default background color is white, `"#ffffff"`, for a box, an ellipse and a diamond, and `"none"` for a text. In this document, what is said of a box with one cell also applies to an ellipse and a diamond.
+Optional fields (`cell`, `text`, `fixedSize`, `arrow`, `columns`, `rows`, `cells`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `paddingX`, `paddingY`, `dashed`, `fill`, `image`, `imageFit`, `summary`, `detail`, `link`, `children`) are omitted when they have no value or have the default value. A box with several cells does not write `text`, `bold`, `italic`, `underline`, `runs`, `textColor`, `align`, `verticalAlign`, `fontSize`, `lineSpacing`, `paddingX`, `paddingY`, `dashed`, `fill`, `image` and `imageFit` on the box, but records them for each cell. If a box with several cells has `dashed`, all of its cells are read as dashed. A box has one summary, one detail and one link, even when it has several cells. The default background color is white, `"#ffffff"`, for a box, an ellipse and a diamond, and `"none"` for a text. In this document, what is said of a box with one cell also applies to an ellipse and a diamond.
 
 ### 3-1. Cells
 
@@ -111,6 +113,7 @@ A box is a grid of cells divided by horizontal and vertical lines. A box with on
 | `verticalAlign` | String | The vertical alignment of the text of the cell. See 3-4. |
 | `fontSize` | Positive number | The font size of the cell. See 3-4. |
 | `lineSpacing` | Positive number | The line spacing of the cell. See 3-4. |
+| `paddingX`, `paddingY` | Number | The space that the cell keeps to the boxes in it, at the left and right and at the top and bottom, from 0 to 200 pixels. The editor shows 10 pixels as one step. A direction without a set space is omitted. |
 | `dashed` | `true` | Draws the border of the cell dashed. |
 | `fill` | String | The background color of the cell. Its form and default value are the same as for the `fill` of a box. |
 | `image` | String | The file path of the picture in the cell. See 3-6. |
@@ -128,7 +131,7 @@ From the top of a box down, consecutive rows that are no higher than 30 pixels a
 
 A box in `children` is contained in its parent box. Containment is set when the user drops a box onto another box, and it is defined by `children`, not by coordinates. In a parent with several cells, the child's `cell` is the cell that the child is in. If `cell` is missing, or no cell starts at that position, the child is taken to be in the cell where its center lies.
 
-The editor keeps a contained box inside its cell, at least 10 pixels from the cell borders and the parent's border. Moving or enlarging a child pushes the cell borders out, moves the children of the cells beyond those borders along, and grows the parent box. Files saved earlier may not follow this, however, so do not guess containment from coordinates alone.
+The editor keeps a contained box inside its cell, at least 10 pixels from the cell borders and the parent's border. In a direction where the cell has `paddingX` or `paddingY`, it fits the size of the cell to the children so that they lie exactly that far away. If an edit of the file changed the distance, the editor fits the cell at its first edit. Moving or enlarging a child pushes the cell borders out, moves the children of the cells beyond those borders along, and grows the parent box. Files saved earlier may not follow this, however, so do not guess containment from coordinates alone.
 
 The order of `children` is the drawing order. A later box is drawn over an earlier one.
 
@@ -160,12 +163,12 @@ The font size and layout of the text apply to the whole cell.
 
 | Field | Value | Default |
 | --- | --- | --- |
-| `align` | Horizontal alignment: one of `"left"`, `"center"` and `"right"`. | `"center"` for a box, an ellipse and a diamond, `"left"` for a text |
+| `align` | Horizontal alignment: one of `"left"`, `"center"` and `"right"`. | `"center"` for a box, an ellipse, a diamond and a block arrow, `"left"` for a text |
 | `verticalAlign` | Vertical alignment: one of `"top"`, `"middle"` and `"bottom"`. | `"middle"` |
 | `fontSize` | The font size, in pixels. | `14` |
 | `lineSpacing` | The height of a line as a percentage of the default line height. The default line height is 20/14 of the font size, which is 20 pixels for 14-pixel text. With 14-pixel text, `150` gives 30 pixels. | `100` |
 
-Fields with their default value are omitted. Boxes, titled boxes, ellipses and diamonds made in the editor have a font size of 12 pixels, so each of their cells records `fontSize` as `12`, while a new text is 14 pixels and omits it. A cell without `fontSize` is read as 14 pixels, whatever its kind.
+Fields with their default value are omitted. Boxes, titled boxes, ellipses, diamonds and block arrows made in the editor have a font size of 12 pixels, so each of their cells records `fontSize` as `12`, while a new text is 14 pixels and omits it. A cell without `fontSize` is read as 14 pixels, whatever its kind.
 
 When the text overflows the height of its cell, the editor narrows the line spacing on screen only, down to the font size, so that as little as possible is cut off, and leaves `lineSpacing` in the file unchanged. Lines that still do not fit are hidden, but if the text is too large for even one line to fit, the first line is shown whole, beyond the cell. A text without an outline shows every line and hides none.
 
@@ -258,6 +261,43 @@ Adding a picture in the editor copies its file into an `.images` folder next to 
 - Its outline is drawn to fit the rectangle given by `x`, `y`, `width` and `height`. Without `width` and `height`, it is read as 120 by 60 pixels.
 - Its text wraps to the width of this rectangle. A long text may cross the outline near the corners of the rectangle.
 - Its connection points are the middles of its four sides, which are the corners of the diamond. The `fromCell` and `toCell` of its lines are always `[0, 0]`, and `fromPosition` and `toPosition` are not used. An end whose side is chosen automatically also attaches to the middle of a side, but on a straight line, described in section 4, it attaches anywhere on the outline.
+
+### 3-8. Block Arrows
+
+`"arrow"` is a thick arrow with text. An arrow that connects boxes is not this shape but a line, described in section 4.
+
+```json
+{
+  "id": "next-step",
+  "type": "arrow",
+  "text": "Next",
+  "x": 193,
+  "y": 34,
+  "width": 134,
+  "height": 112,
+  "arrow": {
+    "rotation": 30,
+    "length": 120,
+    "breadth": 60,
+    "head": 80,
+    "shaft": 40
+  },
+  "fontSize": 12
+}
+```
+
+| Field of `arrow` | Type | Description |
+| --- | --- | --- |
+| `rotation` | Number | Degrees clockwise from an arrow that points right. 90 points down, 180 left and 270 up. Omitted when 0. |
+| `length`, `breadth` | Number | The size along the way that the arrow points, and the size across it. Used only when `rotation` is no multiple of 90. |
+| `head` | Number | The length of the head, as a percentage of the breadth. When omitted, half of the smaller of the length and the breadth. |
+| `shaft` | Number | The thickness of the shaft, as a percentage of the breadth. Omitted when 60. |
+
+- Its other fields, and the way it goes inside boxes, are the same as for the ellipse in 3-7. Without `width` and `height`, it is read as 120 by 60 pixels.
+- `x`, `y`, `width` and `height` give the rectangle around the turned arrow. When `rotation` is a multiple of 90, the length and the breadth are read from this rectangle, so swap `width` and `height` as well when turning a horizontal arrow upright.
+- At other angles, the editor keeps the middle of the rectangle when it reads the file and works out the rectangle again from `length` and `breadth`, so an agent does not have to calculate the size around the arrow. Without `length` or `breadth`, `width` and `height` are read as the length and the breadth.
+- Its text stays horizontal when the arrow turns. The text of an arrow that points up or down wraps to the width of the shaft, and other texts to the width of the rectangle.
+- Its connection points are its tip, the middle of its tail and the middles of its two sides. `fromSide` and `toSide` name the sides as seen on screen, not relative to the way that the arrow points. On a slanted arrow, each connection point takes the side that it faces most.
 
 ## 4. Lines
 
@@ -369,6 +409,8 @@ Once a file has been saved, the editor saves it automatically one second after t
 
 ## 7. Earlier Versions
 
+Files of version 12 and earlier have no block arrows (`"arrow"`) and no `paddingX` or `paddingY`. The editor reads such a file as it is. Earlier editors, which read files up to version 12, do not open version 13 files.
+
 Files of version 11 and earlier have no double lines (`double`). The editor reads such a file as it is. Earlier editors, which read files up to version 11, do not open version 12 files.
 
 Files of version 10 and earlier have no ellipses, diamonds, straight lines (`straight`) or end markers that show how many take part in a relationship. The editor reads such a file as it is. Earlier editors, which read files up to version 10, do not open version 11 files.
@@ -393,7 +435,7 @@ Version 2 files have no cells, and record a titled box as a box whose `type` is 
 - If the vertical divider of the body area, `dividerX`, lies inside the box, the body row is split into two cells at that position, and the title row becomes a cell merged across both columns. Each contained box goes into the body cell on the side where its center lies.
 - If `height` is 30 or less, the box is read as a box with one cell.
 
-Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 12 when it is saved.
+Version 1 files have no `startMarker`, `endMarker`, `markerSize`, `fill` or `titleFill`, and each line has `arrowhead`, which tells whether its end point has an arrowhead. When the editor opens a version 1 file, it reads `endMarker` as `"arrow"` when `arrowhead` is `true` and as `"none"` when it is `false`, and reads titled boxes the same way as in version 2. A file of an earlier version is recorded as version 13 when it is saved.
 
 ## 8. Example
 
@@ -403,7 +445,7 @@ The file below is a diagram with one page. The body of the Player titled box is 
 {
   "about": "Twin Turbo Diagrams diagram, saved as JSON for people and agents to read. Editor and file format: https://github.com/dove-creative/twin-turbo-diagrams",
   "format": "twin-turbo-diagrams",
-  "version": 12,
+  "version": 13,
   "summary": "플레이어의 체력과 능력치의 관계를 보여 준다.",
   "pages": [
     {

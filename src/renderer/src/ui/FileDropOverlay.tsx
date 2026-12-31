@@ -11,7 +11,8 @@ function hasFiles(event: DragEvent | ReactDragEvent): boolean {
 
 /** A dialog in the window takes no dropped file. */
 function isDialogOpen(state: EditorState): boolean {
-    return state.helpTopic !== null || state.importRequest !== null || state.exportTarget !== null;
+    return state.helpTopic !== null || state.importRequest !== null || state.exportTarget !== null
+        || state.isPreferencesOpen;
 }
 
 /**

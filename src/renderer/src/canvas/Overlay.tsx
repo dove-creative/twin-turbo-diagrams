@@ -1,3 +1,4 @@
+import { isSlantedArrow } from '../model/blockArrow';
 import { findCellIndex, getCellRect, getRangeRect, type CellRange } from '../model/grid';
 import { isMark } from '../model/marks';
 import type { CellRef, DiagramLine, DiagramNode, Point, Rect } from '../model/types';
@@ -7,6 +8,8 @@ import {
     getAnchorKey,
     getAnchorPoint,
     getAnchorPoints,
+    getArrowFrameCorners,
+    getArrowHandles,
     getConnectionHandlePoints,
     getGridEditNode,
     getGridLineSegments,
@@ -87,6 +90,9 @@ export function Overlay(props: OverlayProps) {
             point,
         }));
     });
+    const arrowHandles = singleNode === null || singleNode.id === editingNodeId
+        ? null
+        : getArrowHandles(singleNode, selection, viewport);
     const gridNode = props.showsGridControls ? getGridEditNode(nodeMap, selection) : null;
     const shapedLine = getShapedLine(props.lines, selection);
     const segmentHandles = shapedLine === null
@@ -143,7 +149,15 @@ export function Overlay(props: OverlayProps) {
 
     return (
         <svg className="canvas-overlay">
-            {selectedNodes.map((node) => renderRect(node, 'overlay-selection', node.id))}
+            {selectedNodes.map((node) => isSlantedArrow(node)
+                ? (
+                    <polygon
+                        key={node.id}
+                        className="overlay-selection"
+                        points={formatPoints(getArrowFrameCorners(node).map((point) => toScreen(point, viewport)))}
+                    />
+                )
+                : renderRect(node, 'overlay-selection', node.id))}
 
             {selection.lineIds.map((lineId) => {
                 const points = (routes.get(lineId) ?? []).map((point) => toScreen(point, viewport));
@@ -179,6 +193,25 @@ export function Overlay(props: OverlayProps) {
                     />
                 );
             })}
+
+            {arrowHandles !== null && (
+                <>
+                    <line
+                        className="overlay-turn-line"
+                        x1={arrowHandles.turnBase.x}
+                        y1={arrowHandles.turnBase.y}
+                        x2={arrowHandles.turn.x}
+                        y2={arrowHandles.turn.y}
+                    />
+                    <circle className="overlay-handle" cx={arrowHandles.turn.x} cy={arrowHandles.turn.y} r={5} />
+                    <circle
+                        className="overlay-shape-handle"
+                        cx={arrowHandles.shape.x}
+                        cy={arrowHandles.shape.y}
+                        r={5}
+                    />
+                </>
+            )}
 
             {singleNode !== null && props.cellRange !== null
                 && renderCellSelection(singleNode, props.cellRange)}

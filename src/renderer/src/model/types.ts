@@ -1,11 +1,24 @@
 // In-memory diagram model. All coordinates are absolute canvas coordinates.
 
 /**
- * `ellipse` and `diamond` are figures: shapes with text, such as the attributes and relationships of an
- * entity-relationship diagram. An `image` is a picture on its own. `start`, `end` and `choice` are marks: symbols where
+ * `ellipse`, `diamond` and `arrow` are figures: shapes with text, such as the attributes and relationships of an
+ * entity-relationship diagram, or a block arrow. An `image` is a picture on its own. `start`, `end` and `choice` are marks: symbols where
  * a flow, such as a state diagram, starts, ends and branches.
  */
-export type NodeType = 'box' | 'ellipse' | 'diamond' | 'text' | 'image' | 'start' | 'end' | 'choice';
+export type NodeType = 'box' | 'ellipse' | 'diamond' | 'arrow' | 'text' | 'image' | 'start' | 'end' | 'choice';
+
+/** What sets a block arrow apart from one that points right in the default shape. */
+export interface ArrowShape {
+    /** Degrees clockwise from an arrow that points right. */
+    rotation?: number;
+    /** Size along the arrow and across it. Only an arrow at no right angle has them, as others fill their node. */
+    length?: number;
+    breadth?: number;
+    /** Length of the head, in percent of the breadth. */
+    head?: number;
+    /** Thickness of the shaft, in percent of the breadth. */
+    shaft?: number;
+}
 
 /** A cell of a node's grid, named by the row and column of its top left. */
 export interface CellRef {
@@ -64,6 +77,13 @@ export interface GridCell extends CellRef, TextStyle {
     fill: string;
     /** Picture over the background and under the text and the children. */
     picture?: Picture;
+    /**
+     * Space that a cell of a box keeps between its left and right edges, or its top and bottom edges, and its children,
+     * in pixels. The cell follows its children to keep it. Without it, the children keep at least one grid step, and
+     * the cell may be larger. Text keeps its own distance either way.
+     */
+    paddingX?: number;
+    paddingY?: number;
     /** Dashed border. A line between a dashed and a solid cell is solid. */
     dashed: boolean;
 }
@@ -88,6 +108,8 @@ export interface DiagramNode {
      * text nodes follows their text.
      */
     fixedSize?: boolean;
+    /** Angle and shape of an `arrow`. */
+    arrow?: ArrowShape;
     /** Distances of the lines between columns from the left edge, in increasing order. */
     columnLines: number[];
     /** Distances of the lines between rows from the top edge, in increasing order. */

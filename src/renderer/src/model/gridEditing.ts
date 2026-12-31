@@ -1,5 +1,5 @@
 import { MIN_CELL_SIZE, MIN_NODE_SIZE, TRANSPARENT_FILL } from './constants';
-import { CONTAINER_MARGIN, growContainers, settleIntoContainers } from './containment';
+import { getCellMargin, growResizedBoxes, growContainers, settleIntoContainers } from './containment';
 import { buildNodeMap, createId, moveItems, removeItems, updateNode } from './diagram';
 import { getCenter } from './geometry';
 import {
@@ -271,7 +271,7 @@ export function insertGridLine(
             cells,
         };
 
-        // New cells take the border and the text size of their neighbor in the same row. Those of a new column take its
+        // New cells take the border, the padding and the text size of their neighbor in the same row. Those of a new column take its
         // background too, and those of a new row, which is a column of the transposed box, have none.
         for (let row = 0; row < node.rowLines.length + 1; row++) {
             if (getCellIndexAtPosition(divided, row, index) >= 0)
@@ -282,6 +282,7 @@ export function insertGridLine(
             divided.cells.push({
                 ...createCell(row, index, '', fill, neighbor.dashed),
                 fontSize: neighbor.fontSize,
+                ...pickPadding(neighbor),
             });
         }
 
@@ -551,7 +552,7 @@ export function splitGridCells(diagram: Diagram, nodeId: string, range: CellRang
                     const isAnchor = row === cell.row && column === cell.column;
                     cells.push(isAnchor
                         ? { ...cell, rowSpan: 1, columnSpan: 1 }
-                        : { ...createCell(row, column, '', cell.fill, cell.dashed), fontSize: cell.fontSize });
+                        : { ...createCell(row, column, '', cell.fill, cell.dashed), fontSize: cell.fontSize, ...pickPadding(cell) });
                 }
             }
         }
@@ -605,15 +606,25 @@ export function moveGridLine(
         const end = start + (isColumn ? child.width : child.height);
 
         if (getBandEnd(childCells[index]) === edge)
-            low = Math.max(low, end + CONTAINER_MARGIN);
+            low = Math.max(low, end + getCellMargin(childCells[index], isColumn ? 'x' : 'y'));
 
         if (getBandStart(childCells[index]) === edge)
-            high = Math.min(high, start - CONTAINER_MARGIN);
+            high = Math.min(high, start - getCellMargin(childCells[index], isColumn ? 'x' : 'y'));
     }
 
     // Children that already fill both sides leave the line no room to move.
     if (low > high)
         return diagram;
+
+    // A line at a padding that its cell keeps goes nowhere, so it takes no room from the cell on its other side either.
+    const isKeptBy = (getEdge: (cell: GridCell) => number): boolean => childCells.some((cell) => {
+        return getEdge(cell) === edge && (isColumn ? cell.paddingX : cell.paddingY) !== undefined;
+    });
+
+    if (isKeptBy(getBandEnd))
+        high = low;
+    else if (isKeptBy(getBandStart))
+        low = high;
 
     const value = position - origin;
     let push = 0;
@@ -644,7 +655,7 @@ export function moveGridLine(
         next = moveItems(next, pushedIds, [], isColumn ? push : 0, isColumn ? 0 : push);
     }
 
-    return growContainers(next, [nodeId], diagram);
+    return growResizedBoxes(next, [nodeId], diagram);
 }
 
 /** How dragging a handle resizes a box. */
@@ -859,9 +870,17 @@ export function resizeBox(
         }
     }
 
-    return growContainers(next, resizedIds, diagram);
+    return growResizedBoxes(next, [...resizedIds], diagram);
 }
 
+
+/** Padding of a cell for a new one beside it. */
+function pickPadding({ paddingX, paddingY }: GridCell): Pick<GridCell, 'paddingX' | 'paddingY'> {
+    return {
+        ...(paddingX === undefined ? {} : { paddingX }),
+        ...(paddingY === undefined ? {} : { paddingY }),
+    };
+}
 
 export type CellPatch = Partial<Pick<
     GridCell,

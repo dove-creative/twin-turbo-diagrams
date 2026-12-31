@@ -13,11 +13,14 @@ export const FONT_SIZE = 14;
 export const LINE_HEIGHT = 20;
 export const FONT_FAMILY = '"Segoe UI", "Malgun Gothic", sans-serif';
 export const TEXT_PADDING = 4;
+/** Widest space that the user can set inside the edges of a cell, in pixels. */
+export const MAX_CELL_PADDING = 200;
 
 export const DEFAULT_NODE_SIZES: Record<NodeType, { width: number; height: number }> = {
     box: { width: 120, height: 40 },
     ellipse: { width: 120, height: 60 },
     diamond: { width: 120, height: 60 },
+    arrow: { width: 120, height: 60 },
     text: { width: 60, height: LINE_HEIGHT + TEXT_PADDING * 2 },
     // An image takes the size of its picture. This size is for a picture whose size is unknown.
     image: { width: 160, height: 120 },
@@ -34,6 +37,7 @@ export const DEFAULT_NODE_FONT_SIZES: Record<NodeType, number> = {
     box: 12,
     ellipse: 12,
     diamond: 12,
+    arrow: 12,
     text: FONT_SIZE,
     image: FONT_SIZE,
     start: FONT_SIZE,
@@ -46,6 +50,7 @@ export const DEFAULT_NODE_FILLS: Record<NodeType, string> = {
     box: '#ffffff',
     ellipse: '#ffffff',
     diamond: '#ffffff',
+    arrow: '#ffffff',
     text: 'none',
     image: 'none',
     start: 'none',

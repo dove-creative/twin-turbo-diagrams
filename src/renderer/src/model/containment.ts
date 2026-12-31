@@ -1,5 +1,5 @@
 import { GRID_SIZE, MIN_CELL_SIZE } from './constants';
-import { buildNodeMap, moveItems, updateNode, updateNodes } from './diagram';
+import { buildNodeMap, collectWithDescendants, getAncestorIds, moveItems, updateNode, updateNodes } from './diagram';
 import { containsPoint, distanceToRect, getBottom, getCenter, getRight, unionRects } from './geometry';
 import {
     findCellIndex,
@@ -12,13 +12,18 @@ import {
     isSameCell,
 } from './grid';
 import { keepEndPlaces } from './lineCells';
-import type { Diagram, DiagramNode, Point, Rect } from './types';
+import type { Diagram, DiagramLine, DiagramNode, GridCell, Point, Rect } from './types';
 
 // Keeps contained nodes inside the cells of their containers, one grid step away from the cell's edges.
 // A child that reaches an edge between cells pushes that edge, and the edge in turn pushes the children of the cell
 // on its other side.
 
 export const CONTAINER_MARGIN = GRID_SIZE;
+
+/** Distance that the children of a cell keep from its edges along an axis. */
+export function getCellMargin(cell: GridCell, axis: 'x' | 'y'): number {
+    return (axis === 'x' ? cell.paddingX : cell.paddingY) ?? CONTAINER_MARGIN;
+}
 
 /** Children of one cell along one axis: the range that the cell must cover and how far the children moved. */
 interface Group {
@@ -112,12 +117,15 @@ function fitEdges(edges: number[], groups: Group[]): void {
 /**
  * Grows the given containers, and then their ancestors, until each cell holds its children in its inner area.
  * Containers only grow; a container never shrinks to follow its children. Children without a recorded cell keep the
- * cells that they have in `reference`, the diagram before the change.
+ * cells that they have in `reference`, the diagram before the change. `ignoredIds` are children that count for no
+ * container, as they are leaving, and `withAncestors` tells whether the containers around the given ones grow too.
  */
 export function growContainers(
     diagram: Diagram,
     containerIds: Iterable<string | null>,
     reference: Diagram = diagram,
+    ignoredIds: ReadonlySet<string> = new Set(),
+    withAncestors = true,
 ): Diagram {
     const nodeMap = buildNodeMap(diagram);
     const pendingIds = new Set<string>();
@@ -127,7 +135,7 @@ export function growContainers(
 
         while (current !== null && nodeMap.has(current) && !pendingIds.has(current)) {
             pendingIds.add(current);
-            current = nodeMap.get(current)!.parentId;
+            current = withAncestors ? nodeMap.get(current)!.parentId : null;
         }
     }
 
@@ -151,15 +159,20 @@ export function growContainers(
     let next = diagram;
 
     for (const id of orderedIds)
-        next = growContainer(next, id, referenceMap);
+        next = growContainer(next, id, referenceMap, ignoredIds);
 
     return next;
 }
 
 /** Grows one container around its children, moving the edges between its cells and the children they push. */
-function growContainer(diagram: Diagram, id: string, referenceMap: Map<string, DiagramNode>): Diagram {
+function growContainer(
+    diagram: Diagram,
+    id: string,
+    referenceMap: Map<string, DiagramNode>,
+    ignoredIds: ReadonlySet<string>,
+): Diagram {
     const container = diagram.nodes.find((node) => node.id === id)!;
-    const children = diagram.nodes.filter((node) => node.parentId === id);
+    const children = diagram.nodes.filter((node) => node.parentId === id && !ignoredIds.has(node.id));
 
     if (children.length === 0)
         return diagram;
@@ -176,19 +189,22 @@ function growContainer(diagram: Diagram, id: string, referenceMap: Map<string, D
         if (bounds === null)
             continue;
 
+        // A cell that keeps a padding pushes no edge here, since that would take room from the cells beside it.
+        // `keepPadding` moves them as a whole.
+        const [marginX, marginY] = [getCellMargin(cell, 'x'), getCellMargin(cell, 'y')];
         groupChildren.push(members);
         xGroups.push({
             start: cell.column,
             end: cell.column + cell.columnSpan,
-            low: bounds.x - CONTAINER_MARGIN,
-            high: getRight(bounds) + CONTAINER_MARGIN,
+            low: cell.paddingX === undefined ? bounds.x - marginX : Infinity,
+            high: cell.paddingX === undefined ? getRight(bounds) + marginX : -Infinity,
             shift: 0,
         });
         yGroups.push({
             start: cell.row,
             end: cell.row + cell.rowSpan,
-            low: bounds.y - CONTAINER_MARGIN,
-            high: getBottom(bounds) + CONTAINER_MARGIN,
+            low: cell.paddingY === undefined ? bounds.y - marginY : Infinity,
+            high: cell.paddingY === undefined ? getBottom(bounds) + marginY : -Infinity,
             shift: 0,
         });
     }
@@ -246,12 +262,14 @@ export function growParentsOf(diagram: Diagram, nodeIds: Iterable<string>, refer
 
 /** Area that a child stays in: its cell less the margin. */
 function getChildArea(container: DiagramNode, cellIndex: number): Rect {
-    const rect = getCellRect(container, container.cells[cellIndex]);
+    const cell = container.cells[cellIndex];
+    const rect = getCellRect(container, cell);
+    const [marginX, marginY] = [getCellMargin(cell, 'x'), getCellMargin(cell, 'y')];
     return {
-        x: rect.x + CONTAINER_MARGIN,
-        y: rect.y + CONTAINER_MARGIN,
-        width: rect.width - CONTAINER_MARGIN * 2,
-        height: rect.height - CONTAINER_MARGIN * 2,
+        x: rect.x + marginX,
+        y: rect.y + marginY,
+        width: rect.width - marginX * 2,
+        height: rect.height - marginY * 2,
     };
 }
 
@@ -329,8 +347,15 @@ function settleIntoCell(
     const nodeIds = nodes.map((node) => node.id);
     const bounds = unionRects(nodes)!;
     const area = getChildArea(container, cellIndex);
-    const dx = getShiftInto(bounds.x, bounds.width, area.x, area.width);
-    const dy = getShiftInto(bounds.y, bounds.height, area.y, area.height);
+    const { paddingX, paddingY } = container.cells[cellIndex];
+    // The inner area of a cell that keeps a padding is just as large as the children in it, so nodes that join them stay
+    // where they are, and the cell follows.
+    const joinsOthers = (paddingX !== undefined || paddingY !== undefined) && diagram.nodes.some((node) => {
+        return node.parentId === container.id && !nodeIds.includes(node.id)
+            && getChildCellIndex(container, node) === cellIndex;
+    });
+    const dx = joinsOthers && paddingX !== undefined ? 0 : getShiftInto(bounds.x, bounds.width, area.x, area.width);
+    const dy = joinsOthers && paddingY !== undefined ? 0 : getShiftInto(bounds.y, bounds.height, area.y, area.height);
     const moved = moveItems(diagram, nodeIds, lineIds, dx, dy);
 
     if (!hasGrid(container))
@@ -346,4 +371,289 @@ function getShiftInto(start: number, length: number, areaStart: number, areaLeng
         return areaStart - start;
 
     return Math.min(0, areaStart + areaLength - (start + length));
+}
+
+// Padding
+
+/** Children of a cell along one axis, and the padding that the cell keeps there, if it has one. */
+interface PaddedCell {
+    start: number;
+    end: number;
+    low: number;
+    high: number;
+    padding: number | undefined;
+}
+
+/**
+ * Fits the edges along one axis to the padding of its cells, from the first edge, which stays. Where a cell with a
+ * padding ends, the edge lies right at the padding, or as far as the other cells that end there need. The bands of the
+ * other cells keep their size. Gives how far each edge and the children of each cell move.
+ */
+function fitPadding(edges: number[], cells: PaddedCell[]): { edges: number[]; children: number[] } {
+    const moves = edges.map(() => 0);
+    const childMoves = cells.map(() => 0);
+
+    for (let edge = 1; edge < edges.length; edge++) {
+        const current = edges[edge] + moves[edge - 1];
+        let needed = -Infinity;
+        let isKept = false;
+
+        for (const [index, { start, end, low, high, padding }] of cells.entries()) {
+            if (end !== edge)
+                continue;
+
+            const gap = low - edges[start];
+            const inner = padding === undefined ? Math.max(0, CONTAINER_MARGIN - gap) : padding - gap;
+            childMoves[index] = moves[start] + inner;
+            needed = Math.max(needed, high + childMoves[index] + (padding ?? CONTAINER_MARGIN));
+            isKept ||= padding !== undefined;
+        }
+
+        const next = isKept
+            ? Math.max(needed, edges[edge - 1] + moves[edge - 1] + MIN_CELL_SIZE)
+            : Math.max(current, needed);
+        moves[edge] = next - edges[edge];
+    }
+
+    return { edges: moves, children: childMoves };
+}
+
+/**
+ * Fits a box to the padding of its cells. The children in the cell that `getAnchor` picks stay where they are and the box
+ * moves around them. Without one, the sides that did not move since `frame` stay, or the top left corner when it is
+ * the box itself. `ignoredIds` are children that are leaving. `isReframed` tells that the sides of the box moved before,
+ * so that line ends beyond them go back in place.
+ */
+function fitBox(
+    diagram: Diagram,
+    node: DiagramNode,
+    ignoredIds: ReadonlySet<string>,
+    getAnchor: ((members: Map<number, DiagramNode[]>) => number | null) | null,
+    frame: Rect = node,
+    isReframed = false,
+): Diagram {
+    const members = new Map<number, DiagramNode[]>();
+
+    for (const child of diagram.nodes) {
+        if (child.parentId === node.id && !ignoredIds.has(child.id)) {
+            const index = getChildCellIndex(node, child);
+            members.set(index, [...members.get(index) ?? [], child]);
+        }
+    }
+
+    const cellIndexes = [...members.keys()];
+    const anchor = cellIndexes.indexOf(getAnchor?.(members) ?? -1);
+    const bounds = cellIndexes.map((index) => unionRects(members.get(index)!)!);
+    const xs = getColumnEdges(node);
+    const ys = getRowEdges(node);
+    const fit = (
+        edges: number[],
+        cells: PaddedCell[],
+        [first, last]: [number, number],
+    ): { edges: number[]; children: number[]; shift: number } => {
+        if (cells.every(({ padding }) => padding === undefined))
+            return { edges: edges.map(() => 0), children: cells.map(() => 0), shift: 0 };
+
+        const fitted = fitPadding(edges, cells);
+
+        if (anchor >= 0)
+            return { ...fitted, shift: -fitted.children[anchor] };
+
+        const end = edges[edges.length - 1];
+        const fittedEnd = end + fitted.edges[edges.length - 1];
+        const isStartMoved = Math.abs(edges[0] - first) > 0.001;
+        const isEndMoved = Math.abs(end - last) > 0.001;
+
+        // A dragged side gives way, and the opposite one stays. When both moved, the middle does.
+        if (isStartMoved && isEndMoved)
+            return { ...fitted, shift: (first + last - edges[0] - fittedEnd) / 2 };
+
+        return { ...fitted, shift: isStartMoved ? last - fittedEnd : first - edges[0] };
+    };
+    const x = fit(xs, cellIndexes.map((index, item) => {
+        const { column, columnSpan, paddingX } = node.cells[index];
+        const { x: low } = bounds[item];
+        return { start: column, end: column + columnSpan, low, high: getRight(bounds[item]), padding: paddingX };
+    }), [frame.x, getRight(frame)]);
+    const y = fit(ys, cellIndexes.map((index, item) => {
+        const { row, rowSpan, paddingY } = node.cells[index];
+        const { y: low } = bounds[item];
+        return { start: row, end: row + rowSpan, low, high: getBottom(bounds[item]), padding: paddingY };
+    }), [frame.y, getBottom(frame)]);
+    const moves = [...x.edges, ...x.children, x.shift, ...y.edges, ...y.children, y.shift];
+
+    if (moves.every((move) => Math.abs(move) < 0.001))
+        return diagram;
+
+    let next = diagram;
+
+    for (const [item, index] of cellIndexes.entries()) {
+        const ids = members.get(index)!.map(({ id }) => id);
+        next = moveItems(next, ids, [], x.children[item] + x.shift, y.children[item] + y.shift);
+    }
+
+    const patch = {
+        x: node.x + x.shift,
+        y: node.y + y.shift,
+        width: node.width + x.edges[xs.length - 1],
+        height: node.height + y.edges[ys.length - 1],
+        columnLines: node.columnLines.map((line, index) => line + x.edges[index + 1]),
+        rowLines: node.rowLines.map((line, index) => line + y.edges[index + 1]),
+    };
+    return keepEndPlaces(updateNode(next, node.id, patch), node, { ...node, ...patch }, isReframed);
+}
+
+/** Whether a cell keeps a padding, which makes it follow its children. */
+function keepsPadding(cell: GridCell): boolean {
+    return cell.paddingX !== undefined || cell.paddingY !== undefined;
+}
+
+/** What a change does to the nodes, which the diagram alone does not tell. */
+export interface PaddingContext {
+    /** Nodes that a drag is taking out of their containers. */
+    leavingIds?: ReadonlySet<string>;
+    /** Boxes that stay as they are while a drag takes a child to another of their cells. */
+    heldIds?: ReadonlySet<string>;
+    /** Boxes whose own size or lines the user changes, which may push their children. */
+    reframedIds?: ReadonlySet<string>;
+}
+
+/**
+ * Fits every box whose cells keep a padding to its children, the inner boxes first, and grows the containers around
+ * them. The children that changed since `reference` stay where they are, and the edges follow them. A diagram that
+ * already fits comes back as it is.
+ */
+export function keepPadding(
+    diagram: Diagram,
+    reference: Diagram,
+    { leavingIds = new Set(), heldIds = new Set(), reframedIds = new Set() }: PaddingContext = {},
+): Diagram {
+    const boxes = diagram.nodes.filter((node) => node.cells.some(keepsPadding) && !heldIds.has(node.id));
+
+    if (boxes.length === 0)
+        return diagram;
+
+    const nodeMap = buildNodeMap(diagram);
+    const referenceMap = buildNodeMap(reference);
+    const depths = new Map(boxes.map(({ id }) => [id, getAncestorIds(diagram, id).size]));
+    const isChanged = (child: DiagramNode): boolean => {
+        const before = referenceMap.get(child.id);
+        return before === undefined || before.parentId !== child.parentId || isMoved(child) || isResized(child);
+    };
+    const isMoved = (child: DiagramNode): boolean => {
+        const before = referenceMap.get(child.id);
+        return before === undefined || before.x !== child.x || before.y !== child.y;
+    };
+    const isResized = (child: DiagramNode): boolean => {
+        const before = referenceMap.get(child.id);
+        return before === undefined || before.width !== child.width || before.height !== child.height;
+    };
+    let next = diagram;
+
+    for (const { id } of boxes.sort((a, b) => depths.get(b.id)! - depths.get(a.id)!)) {
+        const node = next === diagram ? nodeMap.get(id)! : next.nodes.find((candidate) => candidate.id === id)!;
+        const before = referenceMap.get(id);
+        // The children that a change of the box itself pushed do not hold it. Those that the user resized along with it
+        // do, and those that stayed.
+        const isReframed = before !== undefined && (reframedIds.has(id) || before.cells.length !== node.cells.length
+            || before.columnLines.length !== node.columnLines.length || before.rowLines.length !== node.rowLines.length);
+        const fitted = fitBox(next, node, leavingIds, (members) => {
+            const indexes = [...members.keys()].sort((a, b) => a - b);
+
+            if (isReframed) {
+                const isHolding = (child: DiagramNode): boolean => reframedIds.has(child.id) && isResized(child);
+                return indexes.find((index) => members.get(index)!.some(isHolding))
+                    ?? indexes.find((index) => !members.get(index)!.some(isMoved)) ?? null;
+            }
+
+            return indexes.find((index) => members.get(index)!.some(isChanged))
+                ?? indexes.find((index) => keepsPadding(node.cells[index])) ?? null;
+        }, isReframed ? before : node, isReframed);
+
+        if (fitted !== next)
+            next = growContainers(fitted, [node.parentId], next, leavingIds);
+    }
+
+    if (next === diagram || leavingIds.size === 0)
+        return next;
+
+    // Boxes that moved took the nodes that are leaving them along, which stay under the pointer instead.
+    const leaving = collectWithDescendants(diagram, leavingIds);
+    return { ...next, nodes: next.nodes.map((node) => (leaving.has(node.id) ? nodeMap.get(node.id)! : node)) };
+}
+
+/**
+ * Grows boxes whose own size or lines changed around their children, fits them to the padding of their cells, and then
+ * grows their containers, so that no container grows around a size that the padding takes back. A box that comes back to
+ * its size gets the ends of its lines back too.
+ */
+export function growResizedBoxes(diagram: Diagram, ids: string[], reference: Diagram): Diagram {
+    const grown = growContainers(diagram, ids, reference, new Set(), false);
+    const fitted = keepPadding(grown, reference, { reframedIds: new Set(ids) });
+    const next = growContainers(fitted, ids, reference);
+
+    if (fitted === grown)
+        return next;
+
+    const nodeMap = buildNodeMap(next);
+    const referenceMap = buildNodeMap(reference);
+    const restoredIds = new Set(ids.filter((id) => {
+        const [before, after] = [referenceMap.get(id), nodeMap.get(id)];
+        return before !== undefined && after !== undefined && before.x === after.x && before.y === after.y
+            && before.width === after.width && before.height === after.height
+            && before.columnLines.join() === after.columnLines.join() && before.rowLines.join() === after.rowLines.join();
+    }));
+    const lineMap = new Map(reference.lines.map((line) => [line.id, line]));
+    const isRestored = ({ nodeId }: DiagramLine['start']): boolean => nodeId !== null && restoredIds.has(nodeId);
+    return {
+        ...next,
+        lines: next.lines.map((line) => {
+            const before = lineMap.get(line.id);
+
+            if (before === undefined || (!isRestored(line.start) && !isRestored(line.end)))
+                return line;
+
+            return {
+                ...line,
+                start: isRestored(line.start) ? before.start : line.start,
+                end: isRestored(line.end) ? before.end : line.end,
+            };
+        }),
+    };
+}
+
+/** Changed padding of cells in pixels, where `null` clears it. */
+export type PaddingPatch = Partial<Record<'paddingX' | 'paddingY', number | null>>;
+
+/**
+ * Sets the padding of cells of a box or clears it. The children of each cell keep their arrangement, the box keeps its
+ * top left corner, and its containers grow to hold it. Clearing the padding leaves the box as large as it is.
+ */
+export function setCellPadding(
+    diagram: Diagram,
+    nodeId: string,
+    cellIndexes: Iterable<number>,
+    patch: PaddingPatch,
+): Diagram {
+    const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+    if (node === undefined || node.type !== 'box')
+        return diagram;
+
+    const changedIndexes = new Set(cellIndexes);
+    const cells = node.cells.map((cell, index): GridCell => {
+        if (!changedIndexes.has(index))
+            return cell;
+
+        const { paddingX, paddingY, ...plain } = cell;
+        const values = { paddingX, paddingY, ...patch };
+        return {
+            ...plain,
+            ...(typeof values.paddingX === 'number' ? { paddingX: values.paddingX } : {}),
+            ...(typeof values.paddingY === 'number' ? { paddingY: values.paddingY } : {}),
+        };
+    });
+    const changed = { ...node, cells };
+    const next = fitBox(updateNode(diagram, nodeId, { cells }), changed, new Set(), null);
+    return growParentsOf(growContainers(next, [nodeId], diagram), [nodeId], diagram);
 }

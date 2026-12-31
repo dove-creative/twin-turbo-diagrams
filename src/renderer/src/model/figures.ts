@@ -1,10 +1,12 @@
+import { getArrowOutlinePoints } from './blockArrow';
 import type { DiagramNode, NodeType } from './types';
 
-// Figures: ellipses and diamonds with text, such as the attributes and relationships of an entity-relationship diagram.
+// Figures: ellipses, diamonds and block arrows with text, such as the attributes and relationships of an
+// entity-relationship diagram.
 // A figure is a node with one cell, so its text, background and border are edited as those of a box are, but it takes
 // no more cells, no pictures and no nodes inside.
 
-export type FigureType = Extract<NodeType, 'ellipse' | 'diamond'>;
+export type FigureType = Extract<NodeType, 'ellipse' | 'diamond' | 'arrow'>;
 
 /** An SVG shape that follows the outline of a node, measured from the node's top left. */
 export interface OutlineShape {
@@ -13,7 +15,7 @@ export interface OutlineShape {
 }
 
 export function isFigureType(type: NodeType): type is FigureType {
-    return type === 'ellipse' || type === 'diamond';
+    return type === 'ellipse' || type === 'diamond' || type === 'arrow';
 }
 
 export function isFigure(node: Pick<DiagramNode, 'type'>): boolean {
@@ -21,7 +23,12 @@ export function isFigure(node: Pick<DiagramNode, 'type'>): boolean {
 }
 
 /** Outline of a figure, one pixel wide and inside the node. */
-export function getFigureOutline({ type, width, height }: DiagramNode): OutlineShape {
+export function getFigureOutline(node: DiagramNode): OutlineShape {
+    const { type, width, height } = node;
+
+    if (type === 'arrow')
+        return getArrowOutline(node);
+
     return type === 'ellipse' ? getEllipseOutline(width, height) : getDiamondOutline(width, height);
 }
 
@@ -41,6 +48,13 @@ export function getDiamondOutline(width: number, height: number): OutlineShape {
     const corners = [[0, -cy], [cx, 0], [0, cy], [-cx, 0]];
     const points = corners
         .map(([x, y]) => [cx + x * share, cy + y * share].map((value) => Number(value.toFixed(2))).join())
+        .join(' ');
+    return { tag: 'polygon', attributes: { points } };
+}
+
+function getArrowOutline(node: DiagramNode): OutlineShape {
+    const points = getArrowOutlinePoints(node)
+        .map(({ x, y }) => [x, y].map((value) => Number(value.toFixed(2))).join())
         .join(' ');
     return { tag: 'polygon', attributes: { points } };
 }

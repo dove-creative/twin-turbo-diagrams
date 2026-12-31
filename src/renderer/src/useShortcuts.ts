@@ -53,6 +53,10 @@ export function useShortcuts(): void {
 
             const { isEmbedded } = window.desktopApi;
 
+            // Any other open dialog keeps the keys from the diagram behind it, also while none of its fields has the focus.
+            if (useEditorStore.getState().helpTopic === null && document.querySelector('dialog[open]') !== null)
+                return;
+
             // File commands work even while a text field has focus. The app around an embedded editor has its own.
             if (hasModifier && event.code === 'KeyS' && !(isEmbedded && event.shiftKey)) {
                 event.preventDefault();

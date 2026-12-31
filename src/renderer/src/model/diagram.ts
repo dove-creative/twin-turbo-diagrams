@@ -1,3 +1,4 @@
+import { isInArrowFrame, isSlantedArrow } from './blockArrow';
 import { getMessages } from '../i18n/messages';
 import {
     DEFAULT_LINE_COLOR,
@@ -216,7 +217,8 @@ export function findTopmostNodeAt(
         if (options.containersOnly && node.type !== 'box')
             continue;
 
-        if (containsPoint(node, point))
+        // The rectangle around an arrow at an angle has large empty corners.
+        if (containsPoint(node, point) && (!isSlantedArrow(node) || isInArrowFrame(node, point)))
             return node;
     }
 

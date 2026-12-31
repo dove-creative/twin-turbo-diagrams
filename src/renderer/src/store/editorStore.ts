@@ -11,7 +11,7 @@ import {
     MAX_ZOOM,
     MIN_ZOOM,
 } from '../model/constants';
-import { CONTAINER_MARGIN, growParentsOf, settleIntoContainers } from '../model/containment';
+import { getCellMargin, keepPadding, setCellPadding, type PaddingContext, type PaddingPatch, growParentsOf, settleIntoContainers } from '../model/containment';
 import {
     addLine,
     addNodes,
@@ -38,6 +38,7 @@ import {
 import type { DrawioPage } from '../model/drawio/xml';
 import { withLineLabel } from '../model/lineLabels';
 import { createImage, holdsText, type PictureMove, type PictureSize } from '../model/pictures';
+import { getArrowFrame, isSlantedArrow, resetArrowShape, withArrowFrame } from '../model/blockArrow';
 import { getCenter, snapPointToGrid, snapToGrid, unionRects } from '../model/geometry';
 import {
     createSingleCell,
@@ -161,7 +162,7 @@ export type NodeItem = Exclude<PaletteItem, 'line'>;
 
 /** Shape panel items in order: the shapes, the marks, the figures and the text. */
 export const PALETTE_ITEMS: readonly PaletteItem[] = [
-    'box', 'titled-box', 'line', 'start', 'end', 'choice', 'ellipse', 'diamond', 'text',
+    'box', 'titled-box', 'line', 'start', 'end', 'choice', 'ellipse', 'diamond', 'arrow', 'text',
 ];
 
 /** Keys that add shape panel items under the pointer. `T` starts a text with its editor open. */
@@ -174,6 +175,7 @@ export const PALETTE_KEYS: Record<PaletteItem, string> = {
     choice: '6',
     ellipse: '7',
     diamond: '8',
+    arrow: '9',
     text: 'T',
 };
 
@@ -239,6 +241,7 @@ export interface EditorState {
     /** Whether the bottom panel over the canvas is open. It takes the memo over from the property panel. */
     isBottomPanelOpen: boolean;
     /** Topic of the open help dialog. */
+    isPreferencesOpen: boolean;
     helpTopic: HelpTopic | null;
     /** File shown in the import dialog. */
     importRequest: ImportRequest | null;
@@ -253,6 +256,9 @@ export interface EditorState {
     lineStyle: LineStyle;
     /** Style of new plain lines, which the user sets from a line without end markers. */
     plainLineStyle: LineStyle;
+    /** Padding of a new box in pixels, or `null` for none. */
+    boxPaddingX: number | null;
+    boxPaddingY: number | null;
     /** Line style that the user copied to paste onto other lines. It lasts until the window closes. */
     copiedLineStyle: LineStyle | null;
     /** Two boxes, selected together and both with memos, that wait for the user to pick the memo that stays. */
@@ -305,6 +311,7 @@ export const useEditorStore = create<EditorState>(() => ({
     pendingTextNodeId: null,
     textEditorStyle: null,
     linkPickSourceId: null,
+    isPreferencesOpen: false,
     helpTopic: null,
     importRequest: null,
     exportTarget: null,
@@ -580,12 +587,14 @@ export function movePictures(move: PictureMove): void {
 
 // History
 
-export function commitDiagram(next: Diagram): void {
+/** Makes a change one history step. `context` tells what the change does to boxes that keep a padding. */
+export function commitDiagram(changed: Diagram, context?: PaddingContext): void {
     const state = getState();
 
-    if (next === state.diagram)
+    if (changed === state.diagram)
         return;
 
+    const next = keepPadding(changed, state.diagram, context);
     setState({ diagram: next, past: pushHistory(state, state.pageId), future: [] });
 }
 
@@ -594,8 +603,10 @@ export function beginGesture(): void {
     setState({ gestureBase: { diagram, documentMemo } });
 }
 
-export function updateGesture(next: Diagram): void {
-    setState({ diagram: next });
+/** Shows a change of the open gesture. `context` tells what it does to boxes that keep a padding. */
+export function updateGesture(next: Diagram, context?: PaddingContext): void {
+    const { diagram, gestureBase } = getState();
+    setState({ diagram: keepPadding(next, gestureBase?.diagram ?? diagram, context) });
 }
 
 export function endGesture(): void {
@@ -1139,6 +1150,22 @@ function showBoxSearchResult({ pageId, nodeId }: BoxSearchResult): void {
 
 // Nodes
 
+/** A new box with the padding of the preferences in the cell that takes other boxes, below the title if it has one. */
+function withDefaultPadding(node: DiagramNode): DiagramNode {
+    const { boxPaddingX, boxPaddingY } = getState();
+
+    if (node.type !== 'box')
+        return node;
+
+    const last = node.cells.length - 1;
+    const cells = node.cells.map((cell, index) => (index < last ? cell : {
+        ...cell,
+        ...(boxPaddingX === null ? {} : { paddingX: boxPaddingX }),
+        ...(boxPaddingY === null ? {} : { paddingY: boxPaddingY }),
+    }));
+    return { ...node, cells };
+}
+
 export function insertNode(item: NodeItem, center: Point, parentId: string | null): string {
     const { diagram } = getState();
     const size = item === 'text'
@@ -1154,9 +1181,10 @@ export function insertNode(item: NodeItem, center: Point, parentId: string | nul
         position = { x: position.x + GRID_SIZE * 2, y: position.y + GRID_SIZE * 2 };
     }
 
-    const node: DiagramNode = item === 'titled-box'
+    const created: DiagramNode = item === 'titled-box'
         ? createTitledBox(position, parentId)
         : { ...createNode(item, position, parentId), ...size };
+    const node = withDefaultPadding(created);
     commitDiagram(settleIntoContainers(addNodes(diagram, [node]), [node.id]));
     setState({ selection: { nodeIds: [node.id], lineIds: [] } });
     return node.id;
@@ -1542,7 +1570,7 @@ export function moveSelectedGridLines(axis: GridAxis, direction: -1 | 1): void {
 
     const next = reorderGridLines(diagram, target.node.id, lines, to);
     const node = next.nodes.find((candidate) => candidate.id === target.node.id)!;
-    commitDiagram(next);
+    commitDiagram(next, { reframedIds: new Set([node.id]) });
     selectMovedCells(node.id, selection.cells!, lines, to);
     slideGridLines(target.node, lines, { node: target.node, index: lines.start }, { node, index: to });
 }
@@ -1732,6 +1760,68 @@ export function fitTextSize(nodeId: string): void {
 
     const next = updateNode(diagram, nodeId, { ...fitToText(node), fixedSize: undefined });
     commitDiagram(growParentsOf(next, [nodeId], diagram));
+}
+
+/**
+ * Sets the padding of the selected cells, or of every cell of the selected boxes, in pixels. The cells keep it until
+ * `null` clears it.
+ */
+export function setSelectedCellPadding(patch: PaddingPatch): void {
+    const { diagram, selection } = getState();
+    const range = getSelectedCells(diagram, selection)?.range;
+    let next = diagram;
+
+    for (const nodeId of selection.nodeIds) {
+        const node = diagram.nodes.find((candidate) => candidate.id === nodeId);
+
+        if (node?.type === 'box') {
+            const indexes = range === undefined ? node.cells.keys() : getCellIndexesInRange(node, range);
+            next = setCellPadding(next, nodeId, indexes, patch);
+        }
+    }
+
+    commitDiagram(next);
+}
+
+/** Changes the selected arrows in one history step. */
+function changeSelectedArrows(change: (node: DiagramNode) => DiagramNode): void {
+    const { diagram, selection } = getState();
+    const ids: string[] = [];
+    const nodes = diagram.nodes.map((node) => {
+        if (node.type !== 'arrow' || !selection.nodeIds.includes(node.id))
+            return node;
+
+        ids.push(node.id);
+        return change(node);
+    });
+
+    if (ids.length > 0)
+        commitDiagram(growParentsOf({ ...diagram, nodes }, ids, diagram));
+}
+
+/** Turns the selected arrows around their middles to an angle, in degrees clockwise from one that points right. */
+export function setArrowRotation(rotation: number): void {
+    changeSelectedArrows((node) => {
+        const turned = withArrowFrame(node, { rotation });
+
+        if (isSlantedArrow(turned))
+            return turned;
+
+        // Upright and flat arrows round opposite ways, so that turning back undoes the rounding.
+        const round = rotation % 180 === 0 ? Math.ceil : Math.floor;
+        const place = (value: number): number => round(value / GRID_SIZE) * GRID_SIZE + 0;
+        return { ...turned, x: place(turned.x), y: place(turned.y) };
+    });
+}
+
+/** Sets the length of the head or the thickness of the shaft of the selected arrows, in percent of their breadth. */
+export function setArrowPart(part: 'head' | 'shaft', percent: number): void {
+    changeSelectedArrows((node) => withArrowFrame(node, { [part]: getArrowFrame(node).breadth * percent / 100 }));
+}
+
+/** Gives the selected arrows the default head and shaft again. */
+export function resetArrowShapes(): void {
+    changeSelectedArrows(resetArrowShape);
 }
 
 function updateSelectedCells(patch: CellPatch): void {
@@ -1927,6 +2017,22 @@ export function pasteLineStyle(): void {
 }
 
 // Preferences
+
+/** Sets the padding of boxes added from now on, in pixels, or none with `null`. */
+export function setBoxPaddingPreference(patch: PaddingPatch): void {
+    applyPreferences({
+        ...(patch.paddingX === undefined ? {} : { boxPaddingX: patch.paddingX }),
+        ...(patch.paddingY === undefined ? {} : { boxPaddingY: patch.paddingY }),
+    });
+}
+
+export function openPreferences(): void {
+    setState({ isPreferencesOpen: true });
+}
+
+export function closePreferences(): void {
+    setState({ isPreferencesOpen: false });
+}
 
 /** Sets the language of the editor's text in every window of the app. */
 export function setLanguagePreference(language: LanguageSetting): void {
@@ -2151,8 +2257,8 @@ function insertShapes(fragment: DiagramFragment, base: Point, point?: Point): vo
     if (container !== null) {
         const cell = container.cells[getCellIndexAt(container, target)];
         const rect = getCellRect(container, cell);
-        offset.x += Math.max(0, rect.x + CONTAINER_MARGIN - corner.x);
-        offset.y += Math.max(0, rect.y + CONTAINER_MARGIN - corner.y);
+        offset.x += Math.max(0, rect.x + getCellMargin(cell, 'x') - corner.x);
+        offset.y += Math.max(0, rect.y + getCellMargin(cell, 'y') - corner.y);
         parentCell = hasGrid(container) ? { row: cell.row, column: cell.column } : undefined;
     }
 

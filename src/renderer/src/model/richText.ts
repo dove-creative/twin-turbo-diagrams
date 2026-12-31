@@ -15,6 +15,7 @@ export const DEFAULT_TEXT_ALIGNS: Record<NodeType, TextAlign> = {
     box: 'center',
     ellipse: 'center',
     diamond: 'center',
+    arrow: 'center',
     text: 'left',
     image: 'center',
     start: 'center',

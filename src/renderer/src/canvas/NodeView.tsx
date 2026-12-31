@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
-import { FONT_SIZE, TRANSPARENT_FILL } from '../model/constants';
+import { FONT_SIZE, TEXT_PADDING, TRANSPARENT_FILL } from '../model/constants';
+import { getAttachNode } from '../model/blockArrow';
 import { getFigureOutline, isFigure } from '../model/figures';
 import { createCell, getBorderSegments, getCellRect, hasGrid, isSameCell } from '../model/grid';
 import { getMarkShapes, isMark } from '../model/marks';
@@ -162,7 +163,13 @@ export function getCellBox(node: DiagramNode, cell: GridCell): Rect {
 /** Places a cell inside the node's border. The border lines are drawn over the cells. */
 function getCellStyle(node: DiagramNode, cell: GridCell): CSSProperties {
     const box = getCellBox(node, cell);
-    return { left: box.x, top: box.y, width: box.width, height: box.height, background: toCssColor(cell.fill) };
+    return {
+        left: box.x,
+        top: box.y,
+        width: box.width,
+        height: box.height,
+        background: toCssColor(cell.fill),
+    };
 }
 
 /** Places a sliding cell where it shows. A moved cell hides the cells that it passes over. */
@@ -262,6 +269,12 @@ function MarkShapes({ node }: { node: DiagramNode }) {
     );
 }
 
+/** Padding that keeps the text of an arrow at a right angle within its shaft. */
+function getShaftPadding(node: DiagramNode): CSSProperties {
+    const shaft = getAttachNode(node);
+    return { paddingInline: shaft.x - node.x + TEXT_PADDING, paddingBlock: shaft.y - node.y };
+}
+
 export const NodeView = memo(function NodeView({ node, editingCell, slide }: NodeViewProps) {
     const isGrid = hasGrid(node);
     const style: CSSProperties = {
@@ -270,6 +283,7 @@ export const NodeView = memo(function NodeView({ node, editingCell, slide }: Nod
         width: node.width,
         height: node.height,
         background: isGrid || isFigure(node) ? 'transparent' : toCssColor(node.cells[0].fill),
+        ...(node.type === 'arrow' ? getShaftPadding(node) : {}),
     };
     const isEditing = (cell: GridCell): boolean => editingCell !== null && isSameCell(cell, editingCell);
     const showsMemoIcon = hasMemo(node);

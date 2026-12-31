@@ -1,5 +1,5 @@
 import { isLanguageSetting, type LanguageSetting } from '../../../shared/language';
-import { DEFAULT_LINE_COLOR, DEFAULT_MARKER_SIZE, LINE_MARKERS } from '../model/constants';
+import { DEFAULT_LINE_COLOR, DEFAULT_MARKER_SIZE, GRID_SIZE, LINE_MARKERS, MAX_CELL_PADDING } from '../model/constants';
 import type { LineMarker, LineStyle } from '../model/types';
 
 // Settings of the app rather than of a document. They stay in the renderer's local storage, which every window of the
@@ -31,6 +31,9 @@ export const BOTTOM_PANEL_HEIGHT = { default: 280, min: 120, max: 1600 };
 /** Width of the file explorer in the bottom panel, which the user sets by dragging the line beside it. */
 export const FILE_EXPLORER_WIDTH = { default: 260, min: 160, max: 1600 };
 
+/** Padding of a new box until the user sets another: two grid steps. */
+export const DEFAULT_BOX_PADDING = GRID_SIZE * 2;
+
 export interface Preferences {
     /** Language of the editor's own text. Every window of the app follows it. */
     language: LanguageSetting;
@@ -38,6 +41,9 @@ export interface Preferences {
     lineStyle: LineStyle;
     /** Style of new plain lines, which has no end markers. */
     plainLineStyle: LineStyle;
+    /** Padding of a new box in pixels, or `null` for none. */
+    boxPaddingX: number | null;
+    boxPaddingY: number | null;
     /** Whether the canvas draws its grid. Shapes snap to the grid either way. */
     isGridVisible: boolean;
     propertyPanelWidth: number;
@@ -57,6 +63,8 @@ const DEFAULT_PREFERENCES: Preferences = {
     language: 'system',
     lineStyle: DEFAULT_LINE_STYLE,
     plainLineStyle: DEFAULT_PLAIN_LINE_STYLE,
+    boxPaddingX: DEFAULT_BOX_PADDING,
+    boxPaddingY: DEFAULT_BOX_PADDING,
     isGridVisible: true,
     propertyPanelWidth: PROPERTY_PANEL_WIDTH.default,
     memoHeight: null,
@@ -97,6 +105,8 @@ export function loadPreferences(): Preferences {
             startMarker: 'none',
             endMarker: 'none',
         },
+        boxPaddingX: readPadding(saved.boxPaddingX),
+        boxPaddingY: readPadding(saved.boxPaddingY),
         isGridVisible: readFlag('isGridVisible'),
         propertyPanelWidth: readSize(saved.propertyPanelWidth, PROPERTY_PANEL_WIDTH) ?? PROPERTY_PANEL_WIDTH.default,
         memoHeight: memoHeight === null ? null : readSize(memoHeight, MEMO_HEIGHT),
@@ -111,12 +121,12 @@ export function loadPreferences(): Preferences {
 /** The preferences among the fields of `source`, such as the editor state, without the other fields. */
 export function pickPreferences(source: Preferences): Preferences {
     const {
-        language, lineStyle, plainLineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight,
-        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
+        language, lineStyle, plainLineStyle, boxPaddingX, boxPaddingY, isGridVisible, propertyPanelWidth, memoHeight,
+        bottomPanelHeight, fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
     } = source;
     return {
-        language, lineStyle, plainLineStyle, isGridVisible, propertyPanelWidth, memoHeight, bottomPanelHeight,
-        fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
+        language, lineStyle, plainLineStyle, boxPaddingX, boxPaddingY, isGridVisible, propertyPanelWidth, memoHeight,
+        bottomPanelHeight, fileExplorerWidth, isShapePanelOpen, isPropertyPanelOpen, isBottomPanelOpen,
     };
 }
 
@@ -128,6 +138,11 @@ export function clampSize(size: number, range: { min: number; max: number }): nu
 /** Saved size limited to its range, or `null` for a value that is no size. */
 function readSize(value: unknown, range: { min: number; max: number }): number | null {
     return typeof value === 'number' && Number.isFinite(value) ? clampSize(value, range) : null;
+}
+
+/** Saved padding of new boxes, where `null` is none and a missing or damaged value is the default one. */
+function readPadding(value: unknown): number | null {
+    return value === null ? null : readSize(value, { min: 0, max: MAX_CELL_PADDING }) ?? DEFAULT_BOX_PADDING;
 }
 
 export function savePreferences(preferences: Preferences): void {

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { joinClassNames } from '../dom';
 import { TEXT_PADDING } from '../model/constants';
+import { getAttachNode } from '../model/blockArrow';
 import { findCellIndex, getCellRect, hasGrid } from '../model/grid';
 import { normalizeColor, readHtmlRuns, writeHtmlRuns } from '../model/htmlText';
 import { DEFAULT_TEXT_COLOR, getTextRuns, PLAIN_STYLE, TEXT_STYLE_NAMES, type TextStyleName } from '../model/richText';
@@ -127,7 +128,8 @@ export function TextEditor({ node, cellRef, viewport }: TextEditorProps) {
     // A text whose size the user set wraps in its width, and the others widen as their text grows.
     const widens = isText && !node.fixedSize;
     const shift = widens ? WIDENING_SHIFT[cell.align] : 0;
-    const area = hasGrid(node) ? getCellRect(node, cell) : node;
+    // The text of an arrow stays within its shaft.
+    const area = hasGrid(node) ? getCellRect(node, cell) : getAttachNode(node);
     const lineHeight = getLineHeight(cell) * zoom;
     const areaHeight = area.height * zoom;
     // A line higher than its cell reaches past the cell's edges evenly, as it does outside the editor.

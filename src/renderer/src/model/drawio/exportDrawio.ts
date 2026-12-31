@@ -1,5 +1,6 @@
 import { FONT_SIZE, GRID_SIZE, RELATIONSHIP_MARKERS, TITLE_HEIGHT } from '../constants';
 import { getRenderOrder, measureDiagram } from '../diagram';
+import { getArrowFrame, getArrowRotation, isSlantedArrow, toArrowOffset, turnSideBack } from '../blockArrow';
 import { isFigure } from '../figures';
 import { getCellRect, getChildCellIndex, getColumnCount, hasGrid } from '../grid';
 import { writeHtmlRuns } from '../htmlText';
@@ -14,7 +15,7 @@ import {
     DEFAULT_VERTICAL_ALIGN,
     TEXT_STYLE_NAMES,
 } from '../richText';
-import type { Diagram, DiagramLine, DiagramNode, DiagramPage, GridCell, LineMarker, Point } from '../types';
+import type { Diagram, DiagramLine, DiagramNode, DiagramPage, GridCell, LineMarker, LineSide, Point, Rect } from '../types';
 import { EDGE_LABEL_POSITIONS, edgeLabelStyle, getEdgeLabelOffset } from './edgeLabels';
 import { A4, toDrawioMarkerSize } from './xml';
 
@@ -127,6 +128,8 @@ function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures,
             id: node.id,
             label: isGrid ? '' : getLabel(node.cells[0]),
             ttdLineSpacing: isGrid ? undefined : getLineSpacing(node.cells[0]),
+            ttdPadding: isGrid ? undefined : getPadding(node.cells[0]),
+            ttdBodyPadding: isSwimlane(node) ? getPadding(node.cells[1]) : undefined,
             ttdBodyFontSize: bodyFontSize === FONT_SIZE ? undefined : bodyFontSize,
             ttdFixedSize: node.fixedSize ? 1 : undefined,
             // Without a text, it would come back as a choice mark.
@@ -138,11 +141,12 @@ function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures,
             ttdColumns: isGrid ? toSizes(node.columnLines, node.width) : undefined,
             ttdRows: isGrid ? toSizes(node.rowLines, node.height) : undefined,
         });
+        const rect = getShapeRect(node);
         const cell = append(data, 'mxCell', {
             vertex: 1, parent: parentId, style: nodeStyle(node, containers.has(node.id) || isGrid, pictures),
         });
         append(cell, 'mxGeometry', {
-            x: node.x - base.x, y: node.y - base.y, width: node.width, height: node.height, as: 'geometry',
+            x: rect.x - base.x, y: rect.y - base.y, width: rect.width, height: rect.height, as: 'geometry',
         });
 
         if (isGrid) {
@@ -153,6 +157,7 @@ function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures,
                     id,
                     label: getLabel(gridCell),
                     ttdLineSpacing: getLineSpacing(gridCell),
+                    ttdPadding: getPadding(gridCell),
                     ttdCell: [gridCell.row, gridCell.column, gridCell.rowSpan, gridCell.columnSpan].join(','),
                 });
                 const vertex = append(cellData, 'mxCell', {
@@ -193,8 +198,8 @@ function writePage(sheet: Element, diagram: Diagram, pictures: EmbeddedPictures,
             + (line.straight ? 'ttdStraight=1;' : '')
             + markerStyle('start', line.startMarker, line.markerSize)
             + markerStyle('end', line.endMarker, line.markerSize)
-            + anchorStyle('exit', start, first, line.start.side !== undefined)
-            + anchorStyle('entry', end, last, line.end.side !== undefined);
+            + anchorStyle('exit', start, first, line.start.side)
+            + anchorStyle('entry', end, last, line.end.side);
         const labels = layOutLabels(line, points);
         const middleLabel = labels.find(({ place }) => place === 'middle');
         const label = middleLabel && line.labels!.middle!.text;
@@ -258,7 +263,8 @@ function isSwimlane(node: DiagramNode): boolean {
         && title.row === 0 && title.columnSpan === getColumnCount(node)
         && body.every((cell) => cell.row === 1 && cell.rowSpan === 1 && cell.columnSpan === 1 && cell.text === ''
             && hasDefaultText(cell) && cell.fontSize === body[0].fontSize && cell.fill === body[0].fill
-            && cell.dashed === title.dashed);
+            && cell.dashed === title.dashed && cell.paddingX === body[0].paddingX
+            && cell.paddingY === body[0].paddingY);
 }
 
 /** Whether a cell's text settings besides the size are all defaults, so that an empty cell has only that to keep. */
@@ -283,6 +289,11 @@ function getLabel(cell: GridCell): string {
 }
 
 /** Line spacing of a cell, which draw.io has no style for, when it is not the default. */
+/** Padding of a cell as `x,y`, which only this editor reads. */
+function getPadding({ paddingX, paddingY }: GridCell): string | undefined {
+    return paddingX === undefined && paddingY === undefined ? undefined : `${paddingX ?? ''},${paddingY ?? ''}`;
+}
+
 function getLineSpacing(cell: GridCell): number | undefined {
     return cell.lineSpacing === DEFAULT_LINE_SPACING ? undefined : cell.lineSpacing;
 }
@@ -337,6 +348,9 @@ function nodeStyle(node: DiagramNode, hasChildren: boolean, pictures: EmbeddedPi
 
     const common = textStyle(first) + `dashed=${Number(first.dashed)};`;
 
+    if (node.type === 'arrow')
+        return arrowStyle(node) + `strokeColor=#111111;fillColor=${first.fill};` + common;
+
     if (isFigure(node)) {
         const shape = node.type === 'ellipse' ? 'ellipse' : 'rhombus';
         return `${shape};strokeColor=#111111;fillColor=${first.fill};` + common;
@@ -362,6 +376,25 @@ function cellStyle(node: DiagramNode, cell: GridCell, pictures: EmbeddedPictures
         + `dashed=${Number(cell.dashed)};strokeColor=#111111;fillColor=${cell.fill};`;
 }
 
+/** Directions of draw.io shapes at right angles, clockwise from the one that shapes have by themselves. */
+const DRAWIO_DIRECTIONS = ['east', 'south', 'west', 'north'] as const;
+
+/** Style of a block arrow. Its connection points are measured on the arrow as it shows, not as it points east. */
+function arrowStyle(node: DiagramNode): string {
+    const { rotation, length, breadth, head, shaft } = getArrowFrame(node);
+    const angle = isSlantedArrow(node) ? `rotation=${rotation};` : `direction=${DRAWIO_DIRECTIONS[rotation / 90]};`;
+    return `shape=singleArrow;${angle}anchorPointDirection=0;arrowWidth=${shaft / breadth};arrowSize=${head / length};`;
+}
+
+/** Rectangle of a shape in draw.io, which turns an arrow at an angle around its middle. */
+function getShapeRect(node: DiagramNode): Rect {
+    if (!isSlantedArrow(node))
+        return node;
+
+    const { center, length, breadth } = getArrowFrame(node);
+    return { x: center.x - length / 2, y: center.y - breadth / 2, width: length, height: breadth };
+}
+
 /**
  * Style of a double line. The link shape of draw.io draws two strokes but no end markers, so a line with markers keeps
  * them on a single stroke, and only notes for this editor that it is double.
@@ -383,11 +416,28 @@ function markerStyle(side: 'start' | 'end', marker: LineMarker, size: number): s
  * A connection point on the outline keeps a fixed side in draw.io as well. Turning the perimeter off marks an
  * automatic end, so draw.io draws the editor's route exactly and the end stays automatic when imported again.
  */
-function anchorStyle(prefix: 'entry' | 'exit', node: DiagramNode | undefined, point: Point, isFixed: boolean): string {
+function anchorStyle(prefix: 'entry' | 'exit', node: DiagramNode | undefined, point: Point, side?: LineSide): string {
     if (!node || !node.width || !node.height)
         return '';
 
-    const x = (point.x - node.x) / node.width;
-    const y = (point.y - node.y) / node.height;
-    return `${prefix}X=${x};${prefix}Y=${y};` + (isFixed ? '' : `${prefix}Perimeter=0;`);
+    let x = (point.x - node.x) / node.width;
+    let y = (point.y - node.y) / node.height;
+
+    // draw.io turns the connection points of a turned shape with it.
+    if (isSlantedArrow(node)) {
+        const frame = getArrowFrame(node);
+        const offset = toArrowOffset(frame, point);
+        x = offset.x / frame.length + 0.5;
+        y = offset.y / frame.breadth + 0.5;
+    }
+
+    const place = `${prefix}X=${x};${prefix}Y=${y};`;
+
+    if (side === undefined)
+        return `${place}${prefix}Perimeter=0;`;
+
+    // The shaft of an arrow lies inside its sides, where draw.io would move a point on a side to the rectangle around
+    // the arrow. The point stays with the perimeter off, and the side is noted for this editor
+    // as on an arrow that points right, with the point, which tells whether draw.io moved the end since.
+    return node.type === 'arrow' ? `${place}${prefix}Perimeter=0;ttd${prefix}Side=${turnSideBack(side, getArrowRotation(node))},${x},${y};` : place;
 }

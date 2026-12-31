@@ -28,6 +28,14 @@ export function containsRect(outer: Rect, inner: Rect): boolean {
         && getBottom(inner) <= getBottom(outer);
 }
 
+/** Whether two rectangles share an area, more than an edge. */
+export function overlapsRect(first: Rect, second: Rect): boolean {
+    return first.x < getRight(second)
+        && second.x < getRight(first)
+        && first.y < getBottom(second)
+        && second.y < getBottom(first);
+}
+
 export function inflateRect(rect: Rect, amount: number): Rect {
     return {
         x: rect.x - amount,

@@ -35,6 +35,8 @@ function getShapeTexts(item: PaletteItem, messages: Messages): { label: string; 
             return { label: nodeTypes.ellipse, description: shapePanel.ellipse };
         case 'diamond':
             return { label: nodeTypes.diamond, description: shapePanel.diamond };
+        case 'arrow':
+            return { label: nodeTypes.arrow, description: shapePanel.arrow };
     }
 }
 
@@ -42,7 +44,7 @@ function getShapeTexts(item: PaletteItem, messages: Messages): { label: string; 
 const ITEM_GROUPS: readonly (readonly PaletteItem[])[] = [
     ['box', 'titled-box', 'line'],
     ['start', 'end', 'choice'],
-    ['ellipse', 'diamond'],
+    ['ellipse', 'diamond', 'arrow'],
     ['text'],
 ];
 
@@ -124,6 +126,9 @@ function ShapePreview({ item }: { item: PaletteItem }) {
             {item === 'choice' && <path d="M28 9.5l8.5 8.5l-8.5 8.5l-8.5 -8.5z" fill="#fff" stroke="#111" />}
             {item === 'ellipse' && <ellipse cx="28" cy="18" rx="23.5" ry="11.5" fill="#fff" stroke="#111" />}
             {item === 'diamond' && <path d="M28 5.5l23.5 12.5l-23.5 12.5l-23.5 -12.5z" fill="#fff" stroke="#111" />}
+            {item === 'arrow' && (
+                <path d="M4.5 11.5h32v-7l15 13.5l-15 13.5v-7h-32z" fill="#fff" stroke="#111" />
+            )}
             {item === 'text' && (
                 <text x="28" y="23" textAnchor="middle" fontSize="13" fill="#111">
                     {messages.shapePanel.textSample}

@@ -1,5 +1,13 @@
 import { GRID_SIZE } from './constants';
-import { containsPoint, containsRect, getBottom, getCenter, getRight } from './geometry';
+import {
+    crossesArrow,
+    getArrowAnchors,
+    getArrowExit,
+    getAttachNode,
+    isInArrowFrame,
+    isSlantedArrow,
+} from './blockArrow';
+import { containsPoint, containsRect, getBottom, getCenter, getRight, overlapsRect } from './geometry';
 import { getCellRect } from './grid';
 import {
     attachesAtMiddles,
@@ -32,7 +40,12 @@ export const SIDE_DIRECTIONS: Record<LineSide, Point> = {
 };
 
 interface Terminal {
+    /** Attached node, with the rectangle that lines attach to. */
     node: DiagramNode | undefined;
+    /** Attached node with its own rectangle. */
+    shape: DiagramNode | undefined;
+    /** Where each side takes lines, when that is not on the rectangle, as on an arrow at an angle. */
+    anchors?: Record<LineSide, Point>;
     /** Cell that an attached end attaches to, or an empty rectangle at a free end. */
     cell: Rect;
     /** Sides of the node that the cell lies on, which an automatic end chooses from. */
@@ -65,9 +78,23 @@ export function routeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, Diagra
     if (line.straight && !isLoop)
         return [getOutlinePoint(start, getReference(end)), getOutlinePoint(end, getReference(start))];
 
-    if (hasFixedSide || isLoop)
+    if (hasFixedSide || isLoop || start.anchors || end.anchors)
         return routeFromSides(start, end);
 
+    const route = routeAutomatically(start, end);
+
+    // The head of an arrow is broader than the shaft that its lines attach to, so a line may have to go around it.
+    const crossesHead = [start, end].some(({ shape }, index) => {
+        const other = index === 0 ? end : start;
+        const otherRect = other.shape ?? { ...other.point, width: 0, height: 0 };
+        return shape?.type === 'arrow' && !containsPoint(shape, getCenter(otherRect)) && !overlapsRect(shape, otherRect)
+            && crossesArrow(route, shape);
+    });
+    return crossesHead ? routeFromSides(start, end) : route;
+}
+
+/** Route between ends that all pick their sides by themselves. */
+function routeAutomatically(start: Terminal, end: Terminal): Point[] {
     if (start.node && end.node)
         return routeBetweenNodes(start, end);
 
@@ -82,7 +109,7 @@ export function routeLine(line: DiagramLine, nodeMap: ReadonlyMap<string, Diagra
 
 /** Point where an end attaches to a side: its place on a fixed side, or the middle of its cell's part of the side. */
 function getAnchor(terminal: Terminal, side: LineSide): Point {
-    return getSidePoint(terminal.cell, side, terminal.position);
+    return terminal.anchors?.[side] ?? getSidePoint(terminal.cell, side, terminal.position);
 }
 
 // Straight routes
@@ -104,7 +131,7 @@ function getOutlinePoint(terminal: Terminal, toward: Point): Point {
     const center = getCenter(cell);
 
     // Overlapping nodes, such as a node and its container.
-    if (containsPoint(node, toward))
+    if (isSlantedArrow(node) ? isInArrowFrame(node, toward) : containsPoint(node, toward))
         return center;
 
     // Distances from the middle in units of half the size, in which every outline below lies one unit away.
@@ -124,6 +151,9 @@ function getOutlinePoint(terminal: Terminal, toward: Point): Point {
         case 'diamond':
         case 'choice':
             return getPoint(Math.abs(x) + Math.abs(y));
+
+        case 'arrow':
+            return getArrowExit(terminal.shape!, toward);
     }
 
     const isSideways = Math.abs(x) > Math.abs(y);
@@ -221,11 +251,14 @@ function getTerminal(end: LineEnd, nodeMap: ReadonlyMap<string, DiagramNode>): T
     if (!node)
         return getFreeTerminal(point);
 
+    const attachNode = getAttachNode(node);
     const cell = node.cells[resolveEndCell(node, end)];
     const sides = getCellSides(node, cell);
     return {
-        node,
-        cell: getCellRect(node, cell),
+        node: attachNode,
+        shape: node,
+        anchors: getArrowAnchors(node) ?? undefined,
+        cell: getCellRect(attachNode, cell),
         sides,
         side: end.side !== undefined && sides.includes(end.side) ? end.side : undefined,
         position: getEndPosition(node, end),
@@ -235,7 +268,7 @@ function getTerminal(end: LineEnd, nodeMap: ReadonlyMap<string, DiagramNode>): T
 
 function getFreeTerminal(point: Point): Terminal {
     const cell = { ...point, width: 0, height: 0 };
-    return { node: undefined, cell, sides: [], side: undefined, position: undefined, point };
+    return { node: undefined, shape: undefined, cell, sides: [], side: undefined, position: undefined, point };
 }
 
 /**
@@ -272,6 +305,9 @@ function slides(terminal: Terminal, axis: Axis, value: number): boolean {
     if (!terminal.node)
         return true;
 
+    if (terminal.anchors)
+        return false;
+
     const [min, max] = getAttachRange(terminal, axis);
     return !terminal.side && value >= min - EPSILON && value <= max + EPSILON;
 }
@@ -281,12 +317,15 @@ function slides(terminal: Terminal, axis: Axis, value: number): boolean {
  * from its end to the next bend: a fixed side keeps its anchor, an automatic end slides along its side, and a free end
  * stays at its point. A route that would leave a box backwards no longer fits.
  */
-function fitManualRoute(route: Point[], start: Terminal, end: Terminal): Point[] | null {
+function fitManualRoute(route: Point[], from: Terminal, to: Terminal): Point[] | null {
     const path = simplifyPath(route.map((point) => ({ ...point })));
     const last = path.length - 1;
 
     if (last < 1 || !isOrthogonal(path))
         return null;
+
+    const start = withFacingSide(from, path[0], path[1]);
+    const end = withFacingSide(to, path[last], path[last - 1]);
 
     // Each end segment keeps one coordinate across its length.
     const startAcross: Axis = isVertical(path[0], path[1]) ? 'x' : 'y';
@@ -318,6 +357,20 @@ function fitManualRoute(route: Point[], start: Terminal, end: Terminal): Point[]
         return null;
 
     return simplifyPath(path);
+}
+
+/**
+ * An automatic end that attaches only to certain points, as on an arrow at an angle, stays on the side that its route
+ * leaves through.
+ */
+function withFacingSide(terminal: Terminal, current: Point, next: Point): Terminal {
+    if (!terminal.anchors || terminal.side)
+        return terminal;
+
+    const side: LineSide = isVertical(current, next)
+        ? next.y > current.y ? 'bottom' : 'top'
+        : next.x > current.x ? 'right' : 'left';
+    return { ...terminal, side };
 }
 
 function getAcrossValue(terminal: Terminal, axis: Axis, current: Point): number | null {
@@ -419,8 +472,8 @@ function routeFromSides(start: Terminal, end: Terminal): Point[] {
         return routeSideLoop(start, startPorts[0]);
 
     const ports = [...startPorts, ...endPorts];
-    const startRect = start.node ?? { ...start.point, width: 0, height: 0 };
-    const endRect = end.node ?? { ...end.point, width: 0, height: 0 };
+    const startRect = start.shape ?? { ...start.point, width: 0, height: 0 };
+    const endRect = end.shape ?? { ...end.point, width: 0, height: 0 };
     const xs = collectChannels(
         [startRect.x, getRight(startRect)],
         [endRect.x, getRight(endRect)],
@@ -433,10 +486,13 @@ function routeFromSides(start: Terminal, end: Terminal): Point[] {
     );
 
     // A container does not block the lines of the boxes inside it.
-    const nodes = [start.node, end.node].filter((node): node is DiagramNode => node !== undefined);
+    const nodes = [start.shape, end.shape].filter((node) => node !== undefined);
     const obstacles = nodes.filter((node) => !nodes.some((other) => other !== node && containsRect(node, other)));
+    const crosses = (path: Point[], node: DiagramNode): boolean => {
+        return node.type === 'arrow' ? crossesArrow(path, node) : crossesRect(path, node);
+    };
 
-    const stages: [typeof getSimpleShapes, Rect[]][] = [
+    const stages: [typeof getSimpleShapes, DiagramNode[]][] = [
         [getSimpleShapes, obstacles],
         [getDetourShapes, obstacles],
         [getSimpleShapes, []],
@@ -455,7 +511,7 @@ function routeFromSides(start: Terminal, end: Terminal): Point[] {
                 for (const shape of getShapes(startPort.point, endPort.point, xs, ys)) {
                     const path = simplifyPath(shape);
 
-                    if (!fitsPorts(path, startPort, endPort) || blocked.some((rect) => crossesRect(path, rect)))
+                    if (!fitsPorts(path, startPort, endPort) || blocked.some((node) => crosses(path, node)))
                         continue;
 
                     const cost = getPathLength(path) + (path.length - 2) * BEND_COST;

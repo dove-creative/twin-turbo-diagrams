@@ -176,7 +176,19 @@ export function getStartSize({ style }: Cell): number {
     return Number.isFinite(size) ? Math.max(0, size) : DEFAULT_START_SIZE;
 }
 
-export type Label = StyledText & Pick<GridCell, 'align' | 'verticalAlign' | 'fontSize' | 'lineSpacing'>;
+export type Label = StyledText & Pick<GridCell, 'align' | 'verticalAlign' | 'fontSize' | 'lineSpacing' | 'paddingX' | 'paddingY'>;
+
+/** Padding of a cell that the editor noted as `x,y`, as draw.io has none. A side without one is empty. */
+export function readPadding(data: Element, name: string): Pick<GridCell, 'paddingX' | 'paddingY'> {
+    const [paddingX, paddingY] = (data.getAttribute(name) ?? '').split(',').map((text) => {
+        const padding = text === '' ? NaN : Number(text);
+        return Number.isFinite(padding) && padding >= 0 ? padding : undefined;
+    });
+    return {
+        ...(paddingX === undefined ? {} : { paddingX }),
+        ...(paddingY === undefined ? {} : { paddingY }),
+    };
+}
 
 /**
  * Styled text and layout of a label. HTML is read from inert template content and never inserted into the editor.
@@ -227,5 +239,8 @@ export function readLabel({ label, style, data }: Cell, report: Report): Label {
         fontSize = sizes.size;
     }
 
-    return { ...joinTextRuns(runs, base), align, verticalAlign, fontSize, lineSpacing };
+    return {
+        ...joinTextRuns(runs, base), align, verticalAlign, fontSize, lineSpacing,
+        ...readPadding(data, 'ttdPadding'),
+    };
 }

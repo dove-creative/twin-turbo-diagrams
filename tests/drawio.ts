@@ -9,7 +9,9 @@ import type {
 import { resolveLanguage } from '../src/shared/language';
 import { App } from '../src/renderer/src/App';
 import { Canvas } from '../src/renderer/src/canvas/Canvas';
-import { getAnchorHits, getResizeHandles, getShapedLine } from '../src/renderer/src/canvas/canvasGeometry';
+import {
+    getAnchorHits, getConnectionHandlePoints, getResizeHandles, getShapedLine,
+} from '../src/renderer/src/canvas/canvasGeometry';
 import { getSlidNodes, getSlidRoutes } from '../src/renderer/src/canvas/gridSlideView';
 import { drawDiagram, toPng } from '../src/renderer/src/canvas/imageExport';
 import { getLineShape } from '../src/renderer/src/canvas/LinesLayer';
@@ -20,7 +22,7 @@ import {
     LINE_MARKERS, LINE_SIDES, MARKER_DIMENSIONS, RELATIONSHIP_MARKERS,
 } from '../src/renderer/src/model/constants';
 import {
-    alignOrigin, buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, insertFragment,
+    alignOrigin, buildNodeMap, createEmptyDiagram, createLine, createNode, createTitledBox, findTopmostNodeAt, insertFragment,
     measureDiagram, moveItems, ORIGIN_MARGIN, removeItems, updateNode,
 } from '../src/renderer/src/model/diagram';
 import type { DrawioChange } from '../src/renderer/src/model/drawio/cells';
@@ -29,8 +31,10 @@ import { importDrawio } from '../src/renderer/src/model/drawio/importDrawio';
 import { readDrawioPages, readPageModel } from '../src/renderer/src/model/drawio/xml';
 import { parseDocument, serializeDocument } from '../src/renderer/src/model/fileFormat';
 import { createDocument, createPage, EMPTY_MEMO } from '../src/renderer/src/model/pages';
-import { CONTAINER_MARGIN, growContainers } from '../src/renderer/src/model/containment';
+import { CONTAINER_MARGIN, growContainers, keepPadding } from '../src/renderer/src/model/containment';
 import { containsRect, getBottom, getCenter, getRight, inflateRect } from '../src/renderer/src/model/geometry';
+import { crossesArrow, fromArrowOffset, getArrowFrame, withArrowFrame } from '../src/renderer/src/model/blockArrow';
+import { getFigureOutline } from '../src/renderer/src/model/figures';
 import { readHtmlRuns, writeHtmlRuns } from '../src/renderer/src/model/htmlText';
 import {
     DEFAULT_TEXT_COLOR, getNextFontSize, getTextRuns, joinTextRuns, PLAIN_STYLE, withTextRuns,
@@ -62,7 +66,7 @@ import {
     deleteSelection, fitTextSize, hasUndoneOriginAlignment, insertPaletteItem, setDefaultLineStyle, toggleGrid,
     duplicatePage, getDocument, getPages, getTargetCells, importPages, isDirty, loadDocument, markSaved, mergeSelectedCells,
     movePage, openHelp, openNodeLink, pastePage, redo, renamePage, selectCells, setMemoHeight, setPropertyPanelWidth,
-    setFontSize, setLineSpacing, setBottomPanelHeight, setFileExplorerWidth, setNodeFill, getViewportCenter,
+    resetArrowShapes, setArrowPart, setArrowRotation, setBoxPaddingPreference, setSelectedCellPadding, setFontSize, setLineSpacing, setBottomPanelHeight, setFileExplorerWidth, setNodeFill, getViewportCenter,
     receivePreferences, setSelection, setTextAlign, setTool, setTextColor, setVerticalAlign, setViewport, stepFontSize,
     switchPage, switchPageBy, toggleBottomPanel, togglePropertyPanel, toggleShapePanel, toggleStyle, undo,
     useEditorStore, getStyleTargetLines, pasteLineStyle, selectAll, copySelection, cutSelection,
@@ -93,6 +97,8 @@ import { buildPreviewDecorations } from '../src/renderer/src/ui/livePreview';
 import { MemoField } from '../src/renderer/src/ui/MemoField';
 import { OriginNotice } from '../src/renderer/src/ui/OriginNotice';
 import { BottomPanel } from '../src/renderer/src/ui/BottomPanel';
+import { NumberField } from '../src/renderer/src/ui/NumberField';
+import { PreferencesDialog } from '../src/renderer/src/ui/PreferencesDialog';
 import { PropertyPanel } from '../src/renderer/src/ui/PropertyPanel';
 import { ShapePanel } from '../src/renderer/src/ui/ShapePanel';
 import { TopBar } from '../src/renderer/src/ui/TopBar';
@@ -275,13 +281,16 @@ async function openCanvas(diagram: Diagram) {
     canvas.setPointerCapture = () => undefined;
     const origin = canvas.getBoundingClientRect();
     const at = ({ x, y }: Point) => ({ clientX: origin.left + x, clientY: origin.top + y, bubbles: true });
+    /** Keys held during the drags. */
+    const modifiers: PointerEventInit = {};
     const send = (type: string, point: Point) => {
-        canvas.dispatchEvent(new PointerEvent(type, { ...at(point), pointerId: 1, button: 0 }));
+        canvas.dispatchEvent(new PointerEvent(type, { ...at(point), pointerId: 1, button: 0, ...modifiers }));
     };
 
     return {
         container,
         settle,
+        modifiers,
         /** Presses at the first point, moves over the others and lets go at the last one. */
         drag: async (...points: Point[]) => {
             send('pointermove', points[0]);
@@ -364,8 +373,8 @@ tests.set('Marks have no text, keep their size and take lines at the middle of t
     check(formatRoute(routeLine(branch, buildNodeMap(branches))) === '220,20 260,20 260,10 300,10', 'corner');
 });
 
-/** An ellipse or a diamond of 120 by 60 pixels with a text. */
-function figure(id: string, type: 'ellipse' | 'diamond', x: number, y: number, text = id): DiagramNode {
+/** An ellipse, a diamond or a block arrow of 120 by 60 pixels with a text. */
+function figure(id: string, type: 'ellipse' | 'diamond' | 'arrow', x: number, y: number, text = id): DiagramNode {
     const node = createNode(type, { x, y }, null);
     return { ...node, id, cells: node.cells.map((cell) => ({ ...cell, text })) };
 }
@@ -1279,7 +1288,7 @@ tests.set('Line ends save their cells, and older files attach them to the cell a
         lines: [attach(link('l', 'a', 'right', 'b', undefined), { row: 2, column: 0 }, { row: 0, column: 1 })],
     };
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 12') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
+    check(text.includes('"version": 13') && text.includes('"fromCell": [2, 0]'), 'saved start cell');
     check(text.includes('"toCell": [0, 1]'), 'saved end cell');
     check(formatEndCells(parseDiagram(text)) === '20>01', 'read cells');
 
@@ -1754,7 +1763,7 @@ tests.set('Version 2 titled boxes open as a title row above body cells', async (
     check(node('bare').cells.length === 1 && node('bare').cells[0].text === 'Bare', 'title without a body');
 
     const text = serializeDiagram(diagram);
-    check(text.includes('"version": 12') && !text.includes('titled-box'), 'saved as the current version');
+    check(text.includes('"version": 13') && !text.includes('titled-box'), 'saved as the current version');
     check(text.includes('"columns": [100, 100]') && text.includes('"rows": [30, 90]'), 'sizes');
     check(text.includes('"cell": [1, 1]') && text.includes('"text": "Bare"'), 'cells of children and plain text');
     check(serializeDiagram(parseDiagram(text)) === text, 'current version round trip');
@@ -4609,7 +4618,7 @@ tests.set('A narrow window folds the menus into one button with submenus', async
         check(menuButton.getAttribute('aria-label') === '메뉴', 'named');
         menuButton.click();
         await settle();
-        const folded = '파일,불러오기,내보내기,경로 복사,폴더 열기,언어,도움말';
+        const folded = '파일,불러오기,내보내기,경로 복사,폴더 열기,언어,환경설정,도움말';
         check(labels('.menu') === folded, 'entries ' + labels('.menu'));
         check(entry('경로 복사').disabled && entry('폴더 열기').disabled, 'disabled without a file');
 
@@ -4837,7 +4846,7 @@ tests.set('The property panel and the memo box resize by dragging their edges an
     }
 });
 
-tests.set('The shape panel shows shapes, marks and figures on keys 1 to 8, and the text in rows', async () => {
+tests.set('The shape panel shows shapes, marks and figures on keys 1 to 9, and the text in rows', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -4849,7 +4858,7 @@ tests.set('The shape panel shows shapes, marks and figures on keys 1 to 8, and t
         .map((grid) => [...grid.querySelectorAll('.shape-item')].map(describe).join(', '));
     root.unmount();
     container.remove();
-    const expected = '1 상자, 2 제목 상자, 3 선 / 4 시작 표시, 5 종료 표시, 6 분기 표시 / 7 타원, 8 마름모 / T 텍스트';
+    const expected = '1 상자, 2 제목 상자, 3 선 / 4 시작 표시, 5 종료 표시, 6 분기 표시 / 7 타원, 8 마름모, 9 블록 화살표 / T 텍스트';
     check(groups.join(' / ') === expected, groups.join(' / '));
 });
 
@@ -5328,7 +5337,7 @@ tests.set('The shortcuts dialog finds shortcuts by action or key, and Esc clears
             return [...container.querySelectorAll('.shortcut-table tr td:first-child')].map((cell) => cell.textContent);
         };
         const allRows = container.querySelectorAll('.shortcut-table tr').length;
-        check(document.activeElement === input && allRows === 45, `focused search over ${allRows} rows`);
+        check(document.activeElement === input && allRows === 46, `focused search over ${allRows} rows`);
         check((await search('복사')).join() === '복사, 잘라내기, 붙여넣기,선 스타일 복사, 붙여넣기,복사해서 옮기기,'
             + '파일 경로 복사 (아무것도 고르지 않았을 때)', 'by action');
         check((await search('ctrl+d')).join() === '복제', 'by key');
@@ -5362,7 +5371,7 @@ tests.set('Pages save in order with their names and paper, and older files open 
     };
     const text = serializeDocument(document);
     const file = JSON.parse(text);
-    check(file.version === 12 && file.pages.length === 3 && !('nodes' in file), 'version 12 with pages');
+    check(file.version === 13 && file.pages.length === 3 && !('nodes' in file), 'version 13 with pages');
     check(Object.keys(file).join() === 'about,format,version,summary,detail,pages', 'memo ahead of the pages');
     const read = parseDocument(text);
     check(read.pages.map((page) => `${page.id}:${page.name}`).join() === 'p1:클래스,p2:TTC & "구성",p3:빈 페이지', 'pages');
@@ -5694,7 +5703,7 @@ tests.set('Files name pictures by their paths, in images and in the cells of box
     ];
     const text = serializeDiagram({ nodes, lines: [] });
     const [savedImage, savedPlain, savedTitled] = JSON.parse(text).pages[0].nodes;
-    check(JSON.parse(text).version === 12, 'version');
+    check(JSON.parse(text).version === 13, 'version');
     check(JSON.stringify(savedImage) === '{"id":"image","type":"image","image":"a.images/shot.png","x":0,"y":0,'
         + '"width":400,"height":200,"summary":"첫 화면"}', JSON.stringify(savedImage));
     check(savedPlain.image === 'icon.svg' && savedPlain.imageFit === 'cover', 'picture of a plain box');
@@ -6221,6 +6230,743 @@ tests.set('Double lines draw two strokes, save and round-trip through draw.io', 
     edge.setAttribute('style', 'shape=link;html=1;');
     const drawn = importDrawio(model, IMPORT).diagram.lines.find(({ id }) => id === 'plain')!;
     check(drawn.double && drawn.endMarker === 'none', 'link from draw.io');
+});
+
+tests.set('Block arrows point four ways, take lines on their outline and round-trip through draw.io', async () => {
+    const turned = (id: string, x: number, rotation: number): DiagramNode => {
+        const node = { ...figure(id, 'arrow', x, 0), arrow: { rotation } };
+        return rotation === 180 ? node : { ...node, width: 60, height: 120 };
+    };
+    const nodes = [
+        figure('right', 'arrow', 0, 0), turned('left', 200, 180), turned('down', 400, 90), turned('up', 600, 270),
+        box('a', 0, 300), box('b', 600, 300),
+    ];
+    const outline = (node: DiagramNode) => String(getFigureOutline(node).attributes.points);
+    check(outline(nodes[0]) === '0.5,12.5 90.5,12.5 90.5,1.21 119.29,30 90.5,58.79 90.5,47.5 0.5,47.5',
+        'right ' + outline(nodes[0]));
+    // Each arrow reaches its tip and stays inside its node.
+    const tips = { right: [120, 30], left: [0, 30], down: [30, 120], up: [30, 0] };
+
+    for (const [index, id] of (['right', 'left', 'down', 'up'] as const).entries()) {
+        const points = outline(nodes[index]).split(' ').map((point) => point.split(',').map(Number));
+        const [x, y] = tips[id];
+        check(points.some((point) => Math.hypot(point[0] - x, point[1] - y) < 0.8), id + ' tip');
+        check(points.every((point) => point[0] > 0 && point[1] > 0 && point[0] < nodes[index].width
+            && point[1] < nodes[index].height), id + ' inside');
+    }
+
+    // Lines from the sides of the shaft start on it, and not on the rectangle around the arrow.
+    const lines = [
+        link('fixed', 'right', 'bottom', 'a', 'top'), link('auto', 'right', undefined, 'a', undefined),
+        link('tip', 'right', 'right', 'left', 'left'), link('upright', 'up', 'right', 'b', 'right'),
+        { ...link('slanted', 'right', undefined, 'b', undefined), straight: true },
+    ];
+    const diagram: Diagram = { nodes, lines };
+    const nodeMap = buildNodeMap(diagram);
+    const route = (id: string) => routeLine(diagram.lines.find((line) => line.id === id)!, nodeMap);
+    check(formatRoute(route('fixed')) === '60,48 60,300', 'fixed ' + formatRoute(route('fixed')));
+    check(formatRoute(route('auto')) === '60,48 60,300', 'automatic ' + formatRoute(route('auto')));
+    check(formatRoute(route('tip')) === '120,30 200,30', 'tip ' + formatRoute(route('tip')));
+    check(route('upright')[0].x === 648 && route('upright')[0].y === 60, 'upright ' + formatRoute(route('upright')));
+    // The slanted line leaves through the head, whose lower edge runs at 45 degrees to the tip.
+    const [exit] = route('slanted');
+    check(exit.x > 90 && Math.abs(120 - exit.x - (exit.y - 30)) < 0.001, 'slanted ' + formatRoute(route('slanted')));
+
+    const text = serializeDiagram(diagram);
+    const saved = JSON.parse(text).pages[0].nodes as { type: string; arrow?: { rotation: number } }[];
+    check(saved.slice(0, 4).map(({ type, arrow }) => `${type} ${arrow?.rotation}`).join()
+        === 'arrow undefined,arrow 180,arrow 90,arrow 270', 'saved');
+    check(serializeDiagram(parseDiagram(text)) === text, 'read back');
+    const model = await roundTrip(diagram);
+    const style = model.querySelector('[id="down"] mxCell')!.getAttribute('style')!;
+    check(style.includes('shape=singleArrow;direction=south;') && style.includes('arrowSize=0.25;'), style);
+
+    // draw.io measures the connection points of its own arrows as if they pointed east.
+    const cell = model.querySelector('[id="up"] mxCell')!;
+    cell.setAttribute('style', 'shape=singleArrow;direction=north;');
+    model.querySelector('[id="upright"]')!.setAttribute('style', 'exitX=1;exitY=0.5;entryX=1;entryY=0.5;');
+    const drawn = importDrawio(model, IMPORT).diagram;
+    check(drawn.nodes.find(({ id }) => id === 'up')!.arrow?.rotation === 270, 'direction from draw.io');
+    check(drawn.lines.find(({ id }) => id === 'upright')!.start.side === 'top', 'tip from draw.io');
+
+    // Turning an arrow keeps its middle, and turning it back restores it.
+    const get = () => useEditorStore.getState().diagram.nodes[0];
+    const format = () => `${get().arrow?.rotation} ${get().x},${get().y} ${get().width}x${get().height}`;
+    loadDocument(toDocument({ nodes: [figure('t', 'arrow', 100, 100), box('a', 400, 100)], lines: [] }), null);
+    setSelection({ nodeIds: ['t', 'a'], lineIds: [] });
+    setArrowRotation(90);
+    check(format() === '90 130,70 60x120', 'turned ' + format());
+    check(useEditorStore.getState().diagram.nodes[1].arrow === undefined, 'boxes have no angle');
+    setArrowRotation(270);
+    check(format() === '270 130,70 60x120', 'flipped ' + format());
+    setArrowRotation(0);
+    check(format() === 'undefined 100,100 120x60', 'turned back ' + format());
+    undo();
+    check(format() === '270 130,70 60x120', 'one step to undo');
+    insertPaletteItem('arrow', { x: 600, y: 400 });
+    check(useEditorStore.getState().diagram.nodes.at(-1)!.type === 'arrow', 'added from the panel');
+});
+
+tests.set('Block arrows turn to any angle and change shape by their handles', async () => {
+    const arrow = { ...figure('t', 'arrow', 200, 200), width: 160 };
+    const boxes = [box('a', 500, 210), box('b', 220, 450)];
+    const lines = [link('tip', 't', 'right', 'a', 'left'), link('auto', 't', undefined, 'b', undefined)];
+    const { container, drag, settle } = await openCanvas({ nodes: [arrow, ...boxes], lines });
+    const get = () => useEditorStore.getState().diagram.nodes[0];
+    const canvas = container.querySelector('.canvas') as HTMLElement;
+    const at = (selector: string): Point => {
+        const circle = canvas.querySelector(selector)!;
+        return { x: Number(circle.getAttribute('cx')), y: Number(circle.getAttribute('cy')) };
+    };
+    const show = () => {
+        const { length, breadth, head, shaft, rotation, center } = getArrowFrame(get());
+        return [rotation, `${center.x},${center.y}`, `${length}x${breadth}`, Math.round(head * 100) / 100,
+            Math.round(shaft * 100) / 100].join(' ');
+    };
+
+    try {
+        setSelection({ nodeIds: ['t'], lineIds: [] });
+        await settle();
+        const shape = at('.overlay-shape-handle');
+        check(shape.x === 330 && shape.y === 212, 'shape handle ' + JSON.stringify(shape));
+        await drag(shape, { x: 280, y: 220 });
+        check(show() === '0 280,230 160x60 80 20', 'reshaped ' + show());
+        const { head, shaft } = get().arrow!;
+        check(Math.abs(head! - 133.33) < 0.01 && Math.abs(shaft! - 33.33) < 0.01, 'shares ' + head + ' ' + shaft);
+        undo();
+        check(show() === '0 280,230 160x60 30 36' && get().arrow === undefined, 'one step to undo ' + show());
+
+        // The handle above the arrow, dragged to its right, turns it by a quarter, and near one it stays there.
+        setSelection({ nodeIds: ['t'], lineIds: [] });
+        await settle();
+        const turn = at('.overlay-turn-line ~ .overlay-handle');
+        check(turn.x === 280 && turn.y === 166, 'turn handle ' + JSON.stringify(turn));
+        await drag(turn, { x: 340, y: 231 });
+        check(show() === '90 280,230 160x60 30 36' && get().width === 60 && get().height === 160, 'quarter ' + show());
+        undo();
+        setSelection({ nodeIds: ['t'], lineIds: [] });
+        await settle();
+        await drag(turn, { x: 280 + 58 * Math.sin(Math.PI / 6), y: 230 - 58 * Math.cos(Math.PI / 6) });
+        check(show() === '30 280,230 160x60 30 36', 'any angle ' + show());
+        const rect = get();
+        check([rect.x, rect.y, rect.width, rect.height].every(Number.isInteger), 'whole pixels');
+        check(rect.width >= 160 * Math.cos(Math.PI / 6) + 30 && rect.width < 171, 'rectangle around it ' + rect.width);
+        check(findTopmostNodeAt(useEditorStore.getState().diagram, { x: rect.x + 5, y: rect.y + rect.height - 5 }) === null,
+            'its corners are empty');
+
+        // Lines follow the tip and the sides.
+        const { diagram } = useEditorStore.getState();
+        const nodeMap = buildNodeMap(diagram);
+        const [tip] = routeLine(diagram.lines[0], nodeMap);
+        check(Math.hypot(tip.x - (280 + 80 * Math.cos(Math.PI / 6)), tip.y - 270) < 0.01, 'tip ' + formatRoute([tip]));
+        const auto = routeLine(diagram.lines[1], nodeMap);
+        check(auto.every((point, index) => index === 0 || Math.abs(point.x - auto[index - 1].x) < 0.01
+            || Math.abs(point.y - auto[index - 1].y) < 0.01), 'right angles ' + formatRoute(auto));
+        check(Math.hypot(auto[0].x - 271, auto[0].y - (230 + 18 * Math.cos(Math.PI / 6))) < 0.01,
+            'side ' + formatRoute(auto));
+
+        const text = serializeDiagram(diagram);
+        check(serializeDiagram(parseDiagram(text)) === text, 'read back');
+        const model = await roundTrip(diagram);
+        const style = model.querySelector('[id="t"] mxCell')!.getAttribute('style')!;
+        check(style.includes('shape=singleArrow;rotation=30;'), style);
+        const geometry = model.querySelector('[id="t"] mxGeometry')!;
+        check(geometry.getAttribute('width') === '160' && geometry.getAttribute('height') === '60', 'frame in draw.io');
+
+        // A line that draw.io fixed to the tip of its own turned arrow stays on the tip.
+        model.querySelector('[id="t"] mxCell')!.setAttribute('style', 'shape=singleArrow;rotation=90;arrowSize=0.5;');
+        model.querySelector('[id="tip"]')!.setAttribute('style', 'exitX=1;exitY=0.5;entryX=0;entryY=0.5;');
+        const drawn = importDrawio(model, IMPORT).diagram;
+        const imported = getArrowFrame(drawn.nodes[0]);
+        check(imported.rotation === 90 && Math.abs(imported.head - 80) < 0.01
+            && Math.abs(imported.shaft - 18) < 0.01, 'draw.io shape');
+        check(drawn.lines[0].start.side === 'bottom', 'draw.io tip ' + drawn.lines[0].start.side);
+
+        // A handle of the turned frame moves its own side, and the opposite one stays.
+        const tail = fromArrowOffset(getArrowFrame(get()), { x: -80, y: 0 });
+        const end = fromArrowOffset(getArrowFrame(get()), { x: 80, y: 0 });
+        setSelection({ nodeIds: ['t'], lineIds: [] });
+        await settle();
+        await drag(end, { x: end.x + 40 * Math.cos(Math.PI / 6), y: end.y + 20 });
+        const longer = getArrowFrame(get());
+        const newTail = fromArrowOffset(longer, { x: -longer.length / 2, y: 0 });
+        check(longer.length === 200 && longer.breadth === 60, 'longer ' + show());
+        check(Math.hypot(newTail.x - tail.x, newTail.y - tail.y) < 1, 'tail stays');
+
+        // The panel sets the numbers.
+        setArrowPart('head', 100);
+        check(getArrowFrame(get()).head === 60, 'head ' + show());
+        setArrowPart('shaft', 50);
+        setArrowRotation(-45);
+        check(getArrowFrame(get()).shaft === 30 && get().arrow!.rotation === 315, 'turned back past zero ' + show());
+        resetArrowShapes();
+        check(get().arrow!.head === undefined && get().arrow!.shaft === undefined, 'default shape');
+        setArrowRotation(0);
+        check(get().arrow === undefined && get().width === 200, 'plain again ' + show());
+    } finally {
+        container.remove();
+    }
+
+    // Files may name an angle alone, or the direction that arrows had before they turned freely.
+    const node = { id: 'n', type: 'arrow', text: '', x: 0, y: 0, width: 120, height: 60 };
+    const readArrow = (extra: object) => parseDiagram(JSON.stringify({
+        format: 'twin-turbo-diagrams', version: 13, pages: [{ id: 'p', name: '', nodes: [{ ...node, ...extra }], lines: [] }],
+    })).nodes[0];
+    const slanted = getArrowFrame(readArrow({ arrow: { rotation: 20 } }));
+    check(slanted.length === 120 && slanted.breadth === 60 && slanted.center.x === 60, 'angle alone');
+    check(readArrow({ direction: 'up' }).arrow?.rotation === 270, 'earlier direction');
+});
+
+tests.set('A cell keeps its padding around its children until it is cleared', async () => {
+    const world = { ...box('w', 100, 100, 'titled-box'), parentId: 'p', width: 200, height: 170 };
+    const inside = (id: string, x: number, y: number): DiagramNode => {
+        return { ...box(id, x, y), parentId: 'w', parentCell: { row: 1, column: 0 } };
+    };
+    const nodes = [
+        { ...box('p', 80, 80), width: 240, height: 210 }, world, inside('a', 110, 140), inside('b', 130, 200),
+    ];
+    const get = (id: string) => useEditorStore.getState().diagram.nodes.find((node) => node.id === id)!;
+    const show = (id: string) => `${get(id).x},${get(id).y} ${get(id).width}x${get(id).height}`;
+    const { container, drag, settle, modifiers } = await openCanvas({ nodes, lines: [] });
+    const select = async (id: string) => {
+        setSelection({ nodeIds: [id], lineIds: [] });
+        await settle();
+    };
+
+    try {
+        // One direction alone fits the cell in that direction, and the title keeps its height.
+        selectCells('w', { row: 1, column: 0 });
+        setSelectedCellPadding({ paddingX: 30 });
+        check(show('w') === '100,100 200x170' && show('a') === '130,140 120x40', 'left and right ' + show('w'));
+        setSelectedCellPadding({ paddingY: 20 });
+        check(show('w') === '100,100 200x170' && show('a') === '130,150 120x40' && show('b') === '150,210 120x40',
+            'top and bottom ' + show('w') + ' ' + show('a'));
+        setSelectedCellPadding({ paddingX: 10 });
+        check(show('w') === '100,100 160x170' && get('w').rowLines[0] === 30, 'shrinks ' + show('w'));
+        check(get('w').cells[0].paddingX === undefined, 'only the selected cell');
+
+        const text = serializeDiagram(useEditorStore.getState().diagram);
+        check(text.includes('"paddingY": 20') && text.includes('"paddingX": 10'), 'saved');
+        check(serializeDiagram(parseDiagram(text)) === text, 'read back');
+        await roundTrip(useEditorStore.getState().diagram);
+
+        // A child that moves stays where it was put, and the edges follow it both ways.
+        await select('b');
+        await drag({ x: 180, y: 230 }, { x: 220, y: 260 });
+        check(show('b') === '170,240 120x40' && show('a') === '110,150 120x40', 'moved ' + show('b'));
+        check(show('w') === '100,100 200x200', 'follows out ' + show('w'));
+        await drag({ x: 220, y: 260 }, { x: 160, y: 230 });
+        check(show('b') === '110,210 120x40' && show('w') === '100,100 140x170', 'follows back ' + show('w'));
+        undo();
+        check(show('w') === '100,100 200x200', 'one step to undo');
+        redo();
+
+        // The topmost child takes the title along.
+        await select('a');
+        await drag({ x: 170, y: 170 }, { x: 170, y: 160 });
+        check(show('a') === '110,140 120x40' && show('w') === '100,90 140x180', 'title follows ' + show('w'));
+        await drag({ x: 170, y: 160 }, { x: 170, y: 170 });
+        check(show('w') === '100,100 140x170', 'title back ' + show('w'));
+
+        // Taking a child out with Ctrl shrinks the cell, and so does deleting one.
+        await select('b');
+        modifiers.ctrlKey = true;
+        await drag({ x: 170, y: 230 }, { x: 500, y: 430 });
+        modifiers.ctrlKey = false;
+        check(get('b').parentId === null && show('w') === '100,100 140x110', 'left ' + show('w'));
+        await drag({ x: get('b').x + 30, y: get('b').y + 20 }, { x: 105, y: 195 });
+        check(get('b').parentId === 'w' && get('w').height >= 110, 'back in ' + show('w'));
+        await select('b');
+        deleteSelection();
+        check(show('w') === '100,100 140x110', 'deleted ' + show('w'));
+
+        // A handle of the box gives way to the padding.
+        await select('w');
+        await drag({ x: 240, y: 155 }, { x: 300, y: 155 });
+        check(show('w') === '100,100 140x110', 'handle ' + show('w'));
+
+        // Cleared, the box stays as it is and no longer follows.
+        selectCells('w', { row: 1, column: 0 });
+        setSelectedCellPadding({ paddingX: null, paddingY: null });
+        check(show('w') === '100,100 140x110' && !('paddingX' in get('w').cells[1]), 'cleared');
+        await select('w');
+        await drag({ x: 240, y: 155 }, { x: 300, y: 155 });
+        check(show('w') === '100,100 200x110', 'free again ' + show('w'));
+    } finally {
+        container.remove();
+    }
+
+    // The next column keeps its width, and an outer box with a padding follows an inner one.
+    const grid = {
+        ...box('w', 40, 40), parentId: 'o', width: 300, height: 100, columnLines: [150],
+        cells: [createCell(0, 0), createCell(0, 1, 'Text')],
+    };
+    const child = { ...box('a', 50, 50), parentId: 'w', parentCell: { row: 0, column: 0 }, width: 60 };
+    loadDocument(toDocument({ nodes: [{ ...box('o', 0, 0), width: 400, height: 200 }, grid, child], lines: [] }), null);
+    setSelection({ nodeIds: ['o'], lineIds: [] });
+    setSelectedCellPadding({ paddingX: 20, paddingY: 20 });
+    check(get('o').width === 340 && get('o').height === 140, 'outer ' + show('o'));
+    selectCells('w', { row: 0, column: 0 });
+    setSelectedCellPadding({ paddingX: 50 });
+    check(get('w').columnLines[0] === 160 && get('w').width === 310, 'next column ' + show('w'));
+    check(get('o').width === 350, 'outer follows ' + show('o'));
+
+    // A new column takes the padding of the one beside it.
+    const divided = insertGridLine(useEditorStore.getState().diagram, 'w', 'column', 0);
+    check(divided.nodes.find(({ id }) => id === 'w')!.cells[0].paddingX === 50, 'new cell');
+});
+
+tests.set('A marquee takes what lies whole inside it, and with Ctrl what it only reaches into', async () => {
+    const free = (id: string, x1: number, y1: number, x2: number, y2: number) => {
+        return { ...createLine({ nodeId: null, x: x1, y: y1 }, { nodeId: null, x: x2, y: y2 }, 'none'), id };
+    };
+    const slanted = parseDiagram(serializeDiagram({
+        nodes: [{ ...figure('s', 'arrow', 300, 200), width: 200, height: 40, arrow: { rotation: 45 } }], lines: [],
+    })).nodes[0];
+    const nodes = [box('a', 100, 100), box('far', 400, 40), slanted];
+    const lines = [free('through', 60, 80, 260, 80), free('apart', 60, 400, 260, 400)];
+    const { container, drag, modifiers } = await openCanvas({ nodes, lines });
+    const show = () => {
+        const { nodeIds, lineIds } = useEditorStore.getState().selection;
+        return [...nodeIds, ...lineIds].join();
+    };
+
+    try {
+        await drag({ x: 70, y: 70 }, { x: 110, y: 110 });
+        check(show() === '', 'touched only ' + show());
+        modifiers.ctrlKey = true;
+        await drag({ x: 70, y: 70 }, { x: 110, y: 110 });
+        check(show() === 'a,through', 'reached ' + show());
+        // An edge that only meets the marquee, and the empty corner around a slanted arrow, do not count.
+        await drag({ x: 70, y: 90 }, { x: 100, y: 200 });
+        check(show() === '', 'beside ' + show());
+        const corner = { x: slanted.x + slanted.width - 5, y: slanted.y + 5 };
+        await drag(corner, { x: corner.x - 40, y: corner.y + 30 });
+        check(show() === '', 'empty corner ' + show());
+        await drag(corner, { x: corner.x - 100, y: corner.y + 90 });
+        check(show() === 's', 'slanted arrow ' + show());
+        modifiers.shiftKey = true;
+        await drag({ x: 70, y: 90 }, { x: 110, y: 200 });
+        check(show() === 's,a', 'added ' + show());
+        modifiers.ctrlKey = false;
+        modifiers.shiftKey = false;
+        await drag({ x: 50, y: 60 }, { x: 270, y: 180 });
+        check(show() === 'a,through', 'whole ' + show());
+    } finally {
+        container.remove();
+    }
+});
+
+tests.set('New boxes take the padding of the preferences, which the dialog changes', async () => {
+    const get = useEditorStore.getState;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    const add = (item: 'box' | 'titled-box' | 'ellipse') => {
+        insertPaletteItem(item, { x: 1000 + get().diagram.nodes.length * 400, y: 1000 });
+        return get().diagram.nodes.at(-1)!;
+    };
+    const show = (node: DiagramNode) => {
+        return node.cells.map(({ paddingX, paddingY }) => `${paddingY ?? '-'}/${paddingX ?? '-'}`).join();
+    };
+
+    try {
+        setBoxPaddingPreference({ paddingX: 20, paddingY: 20 });
+        loadDocument(createDocument(), null);
+        check(show(add('box')) === '20/20' && show(add('titled-box')) === '-/-,20/20', 'two steps at first');
+        check(show(add('ellipse')) === '-/-', 'boxes only');
+
+        root.render(createElement(PreferencesDialog));
+        await settle();
+        const fields = [...container.querySelectorAll<HTMLInputElement>('.number-row input')];
+        check(fields.map((field) => field.value).join() === '2,2', 'shown ' + fields.map((field) => field.value).join());
+        const type = async (field: HTMLInputElement, text: string) => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            await settle();
+            // The hidden window has no focus to lose, so the event is sent by hand.
+            field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+            await settle();
+        };
+        await type(fields[0], '3');
+        await type(fields[1], '');
+        check(loadPreferences().boxPaddingY === 30 && loadPreferences().boxPaddingX === null, 'saved');
+        check(show(add('box')) === '30/-' && show(get().diagram.nodes[0]) === '20/20', 'only new boxes');
+        [...container.querySelectorAll('button')].find((button) => button.textContent === '처음 값으로 되돌리기')!.click();
+        await settle();
+        check(loadPreferences().boxPaddingY === 20 && loadPreferences().boxPaddingX === 20, 'restored');
+        localStorage.setItem('twin-turbo-diagrams.preferences', JSON.stringify({ boxPaddingX: 'wide' }));
+        check(loadPreferences().boxPaddingX === 20 && loadPreferences().boxPaddingY === 20, 'damaged or missing');
+    } finally {
+        setBoxPaddingPreference({ paddingX: 20, paddingY: 20 });
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('A padded box stays in place when its own lines, size or cells change, and takes drops where they fall', async () => {
+    const padding = { paddingX: 20, paddingY: 20 };
+    const inside = (id: string, x: number, column = 0): DiagramNode => {
+        return { ...box(id, x, 20), parentId: 'p', parentCell: { row: 0, column } };
+    };
+    const pair = {
+        ...box('p', 0, 0), width: 320, height: 80, columnLines: [160],
+        cells: [{ ...createCell(0, 0), ...padding }, { ...createCell(0, 1), ...padding }],
+    };
+    const single = { ...box('p', 0, 0), width: 160, height: 80, cells: [{ ...createCell(0, 0), ...padding }] };
+    const base: Diagram = { nodes: [pair, inside('a', 20), inside('b', 180, 1)], lines: [] };
+    const show = ({ nodes }: Diagram, id: string) => {
+        const { x, y, width, height } = nodes.find((node) => node.id === id)!;
+        return `${x},${y} ${width}x${height}`;
+    };
+    const reframed = { reframedIds: new Set(['p']) };
+
+    for (const x of [210, 110]) {
+        const moved = keepPadding(moveGridLine(base, 'p', 'column', 0, x), base, reframed);
+        check(show(moved, 'p') === '0,0 320x80' && show(moved, 'b') === '180,20 120x40', `line to ${x} ` + show(moved, 'p'));
+    }
+
+    const mode = { symmetric: false, proportional: true };
+    const wide = keepPadding(resizeBox(base, 'p', 'e', { x: 520, y: 40 }, mode), base, reframed);
+    check(show(wide, 'p') === '0,0 320x80', 'scaled ' + show(wide, 'p'));
+    const inserted = keepPadding(insertGridLine(base, 'p', 'column', 1), base);
+    check(show(inserted, 'p').startsWith('0,0 ') && show(inserted, 'a') === '20,20 120x40', 'inserted ' + show(inserted, 'p'));
+
+    // An empty cell beside a kept one loses nothing to a line that does not move.
+    const beside: Diagram = { nodes: [{ ...pair, cells: [pair.cells[0], createCell(0, 1)] }, inside('a', 20)], lines: [] };
+    const pulled = keepPadding(moveGridLine(beside, 'p', 'column', 0, 210), beside, reframed);
+    check(show(pulled, 'p') === '0,0 320x80', 'empty neighbor ' + show(pulled, 'p'));
+
+    // A fixed line end stays where it is while a handle is dragged in vain.
+    const start: LineEnd = { nodeId: 'p', x: 40, y: 80, cell: { row: 0, column: 0 }, side: 'bottom', position: 40 };
+    const line = { ...createLine(start, { nodeId: null, x: 40, y: 200 }, 'none'), id: 'l' };
+    const held: Diagram = { nodes: [single, inside('a', 20)], lines: [line] };
+
+    for (const x of [120, 60, -50]) {
+        const mode = { symmetric: false, proportional: false };
+        const back = keepPadding(resizeBox(held, 'p', 'w', { x, y: 40 }, mode), held, reframed);
+        check(show(back, 'p') === '0,0 160x80' && back.lines[0].start.position === 40, `end at ${back.lines[0].start.position}`);
+    }
+
+    // A second child stays where it is dropped, from outside or with Ctrl within the box, and the box grows around it.
+    const { container, drag, modifiers, settle } = await openCanvas({
+        nodes: [{ ...single, x: 100, y: 100 }, { ...inside('a', 120), y: 120 }, box('b', 400, 300)], lines: [],
+    });
+    const get = () => useEditorStore.getState().diagram;
+
+    try {
+        setSelection({ nodeIds: ['b'], lineIds: [] });
+        await settle();
+        await drag({ x: 420, y: 320 }, { x: 250, y: 110 });
+        check(get().nodes.find(({ id }) => id === 'b')!.parentId === 'p', 'entered');
+        check(show(get(), 'b') === '230,90 120x40' && show(get(), 'a') === '120,120 120x40', 'dropped ' + show(get(), 'b'));
+        check(show(get(), 'p') === '100,70 270x110', 'grown ' + show(get(), 'p'));
+        modifiers.ctrlKey = true;
+        await drag({ x: 290, y: 105 }, { x: 290, y: 155 });
+        check(show(get(), 'b') === '230,140 120x40' && show(get(), 'a') === '120,120 120x40', 'within ' + show(get(), 'b'));
+        check(show(get(), 'p') === '100,100 270x100', 'follows ' + show(get(), 'p'));
+    } finally {
+        container.remove();
+    }
+});
+
+tests.set('Lines go around block arrows, and draw.io edits to them survive', async () => {
+    const arrow = (width: number, height: number, rotation = 0) => {
+        return withArrowFrame({ ...figure('t', 'arrow', 0, 0) }, { center: { x: 0, y: 0 }, length: width, breadth: height, rotation });
+    };
+    const route = (node: DiagramNode, side: LineSide | undefined, target: DiagramNode, straight = false) => {
+        return routeLine({ ...link('l', 't', side, target.id, undefined), straight }, buildNodeMap({ nodes: [node, target], lines: [] }));
+    };
+
+    for (const rotation of [30, 45, 60, 300]) {
+        for (const side of LINE_SIDES) {
+            const node = arrow(120, 60, rotation);
+            const path = route(node, side, { ...box('b', 200, -20), width: 80 });
+            check(!crossesArrow(path, node), `${rotation} ${side} ${formatRoute(path)}`);
+        }
+    }
+
+    const wide = arrow(200, 120);
+    const below = route(wide, 'bottom', { ...box('b', 200, 20), width: 80 });
+    check(!crossesArrow(below, wide), 'head ' + formatRoute(below));
+    const [exit] = route(arrow(200, 60, 45), undefined, { ...box('b', 30, -95), width: 40, height: 20 }, true);
+    check(Math.hypot(exit.x, exit.y) > 10, 'starts on the outline ' + formatRoute([exit]));
+
+    // The handles that start lines stand clear of the ones that resize the arrow.
+    const viewport = { x: 0, y: 0, zoom: 1 };
+    const selected = { nodeIds: ['t'], lineIds: [] };
+
+    for (const rotation of [0, 30, 90]) {
+        const node = arrow(120, 60, rotation);
+        const resize = getResizeHandles(node, selected, viewport).map(([, point]) => point);
+        const near = getConnectionHandlePoints(node, viewport).some(({ point }) => {
+            return resize.some((other) => Math.hypot(point.x - other.x, point.y - other.y) < 14);
+        });
+        check(!near, 'handles at ' + rotation);
+    }
+
+    // Turning an arrow of odd proportions there and back leaves it in place.
+    loadDocument(toDocument({ nodes: [{ ...figure('t', 'arrow', 100, 100), width: 130, height: 60 }, box('far', 40, 40)], lines: [] }), null);
+    const before = useEditorStore.getState().diagram.nodes[0];
+    setSelection(selected);
+    setArrowRotation(90);
+    setArrowRotation(0);
+    const after = useEditorStore.getState().diagram.nodes[0];
+    check(after.x === before.x && after.y === before.y, `back at ${after.x},${after.y}`);
+
+    // A line connected anew in draw.io loses the side that the export noted.
+    const diagram: Diagram = {
+        nodes: [figure('t', 'arrow', 300, 40), box('b', 40, 40)], lines: [link('l', 'b', 'right', 't', 'right')],
+    };
+    const model = await roundTrip(diagram);
+    const edge = model.querySelector('[id="l"]')!;
+    edge.setAttribute('style', edge.getAttribute('style')!.replace('entryX=1;', 'entryX=0;').replace('entryPerimeter=0;', ''));
+    check(importDrawio(model, IMPORT).diagram.lines[0].end.side === 'left', 'connected anew');
+    model.querySelector('[id="t"] mxCell')!.setAttribute('style', 'shape=singleArrow;flipH=1;');
+    check(importDrawio(model, IMPORT).diagram.nodes[0].arrow?.rotation === 180, 'flipped');
+
+    // Nearly level lines of arrows stay level, a broad arrow keeps its default head, and columns their own padding.
+    const body = { ...box('g', 40, 200, 'titled-box'), width: 200, columnLines: [100] };
+    body.cells = [
+        { ...body.cells[0], columnSpan: 2 }, { ...body.cells[1], paddingX: 20, paddingY: 20 },
+        { ...body.cells[1], column: 1, paddingX: 50 },
+    ];
+    await roundTrip({
+        nodes: [{ ...figure('t', 'arrow', 0, 0) }, { ...box('b', 300, 20), height: 60 },
+            { ...figure('u', 'arrow', 400, 400), width: 300, height: 40, arrow: { rotation: 90 } }, body],
+        lines: [link('l', 't', undefined, 'b', undefined)],
+    });
+});
+
+tests.set('Keys stay in an open dialog, and number fields take back what was typed', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    const changes: string[] = [];
+
+    function Editor() {
+        useShortcuts();
+        return createElement('div', null, createElement(PreferencesDialog), createElement('section', null,
+            createElement(NumberField, {
+                label: 'n', unit: '', value: null, onChange: (value) => changes.push(String(value)),
+                onClear: () => changes.push('clear'),
+            })));
+    }
+
+    loadDocument(toDocument({ nodes: [box('a', 40, 40)], lines: [] }), null);
+    setSelection({ nodeIds: ['a'], lineIds: [] });
+    root.render(createElement(Editor));
+    await settle();
+
+    try {
+        for (const key of ['Backspace', 'Delete'])
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
+
+        check(useEditorStore.getState().diagram.nodes.length === 1, 'the box behind the dialog stays');
+        const press = async (input: Element, key: string) => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+            await settle();
+            return useEditorStore.getState();
+        };
+        const type = async (input: HTMLInputElement, text: string) => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await settle();
+        };
+        const leave = async (input: Element) => {
+            input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+            await settle();
+        };
+        const input = container.querySelector<HTMLInputElement>('section input')!;
+        await type(input, '12');
+        await press(input, 'Escape');
+        await leave(input);
+        check(changes.length === 0 && input.value === '', 'taken back ' + changes.join());
+        await leave(input);
+        check(changes.length === 0, 'an untouched field changes nothing');
+        await press(input, 'Delete');
+        await leave(input);
+        check(changes.join() === 'clear', 'cleared ' + changes.join());
+    } finally {
+        root.unmount();
+        container.remove();
+    }
+});
+
+tests.set('Padded boxes resize with their children, leave their containers alone and let several nodes go', async () => {
+    const padding = { paddingX: 20, paddingY: 20 };
+    const cell = { ...createCell(0, 0), ...padding };
+    const sized = (id: string, x: number, y: number, width: number, height: number, parentId: string | null = null) => {
+        return { ...box(id, x, y), width, height, parentId };
+    };
+    const show = ({ nodes }: Diagram, id: string) => {
+        const { x, y, width, height } = nodes.find((node) => node.id === id)!;
+        return `${x},${y} ${width}x${height}`;
+    };
+    const plain = { symmetric: false, proportional: false };
+    const scaled = { symmetric: false, proportional: true };
+    const resize = (base: Diagram, handle: string, x: number, ids: string[], mode = plain) => {
+        return keepPadding(resizeBox(base, 'p', handle, { x, y: 0 }, mode, ids), base, { reframedIds: new Set(ids) });
+    };
+    const start: LineEnd = { nodeId: 'p', x: 140, y: 180, cell: { row: 0, column: 0 }, side: 'bottom', position: 40 };
+    const line = { ...createLine(start, { nodeId: null, x: 140, y: 400 }, 'none'), id: 'l' };
+    const padded = { ...sized('p', 100, 100, 160, 80), cells: [cell] };
+    const base: Diagram = { nodes: [padded, sized('c', 120, 120, 120, 40, 'p')], lines: [line] };
+
+    const both = resize(base, 'w', 60, ['p', 'c']);
+    check(show(both, 'p') === '60,100 200x80' && show(both, 'c') === '80,120 160x40', 'both ' + show(both, 'p'));
+
+    for (const x of [60, 200]) {
+        const back = resize(base, 'w', x, ['p'], scaled);
+        check(show(back, 'p') === '100,100 160x80' && back.lines[0].start.position === 40, 'scaled back ' + show(back, 'p'));
+    }
+
+    // The container of a box whose handle is dragged in vain keeps its size, and so do the boxes beside it.
+    const outer = { ...sized('o', 0, 0, 400, 200), columnLines: [280], cells: [createCell(0, 0), createCell(0, 1)] };
+    const nested: Diagram = {
+        nodes: [outer, { ...padded, parentId: 'o', parentCell: { row: 0, column: 0 } }, base.nodes[1],
+            { ...sized('s', 300, 60, 60, 40, 'o'), parentCell: { row: 0, column: 1 } }],
+        lines: [],
+    };
+    const vain = resize(nested, 'e', 600, ['p']);
+    check(show(vain, 'o') === '0,0 400x200' && show(vain, 's') === '300,60 60x40', 'container ' + show(vain, 'o'));
+
+    // Nodes of two levels that leave together neither stretch the outer box nor slip from the pointer.
+    const levels: Diagram = {
+        nodes: [sized('o', 0, 0, 600, 300), sized('x', 20, 20, 100, 40, 'o'),
+            { ...sized('p', 200, 100, 160, 140), parentId: 'o', cells: [cell] },
+            sized('y', 220, 120, 120, 40, 'p'), sized('z', 220, 180, 120, 40, 'p')],
+        lines: [],
+    };
+    const leavingIds = new Set(['x', 'y']);
+    const left = keepPadding(moveItems(levels, ['x', 'y'], [], 1000, 0), levels, { leavingIds });
+    check(show(left, 'o') === '0,0 600x300' && show(left, 'p') === '200,160 160x80', 'left ' + show(left, 'o') + show(left, 'p'));
+    check(show(left, 'x') === '1020,20 100x40' && show(left, 'y') === '1220,120 120x40', 'under the pointer');
+
+    // A merged box stays around the children that it took over.
+    const pair: Diagram = {
+        nodes: [padded, base.nodes[1], { ...sized('r', 260, 100, 160, 80), cells: [cell] }], lines: [],
+    };
+    const merged = keepPadding(mergeBoxes(pair, 'r', 'p'), pair);
+    check(show(merged, 'c') === '120,120 120x40' && merged.nodes.find(({ id }) => id === 'r')!.x === 100, 'merged');
+});
+
+tests.set('Arrow lines keep clear of the head, and their sides follow an arrow turned in draw.io', async () => {
+    const wide = { ...figure('t', 'arrow', 0, 0), width: 200, height: 120 };
+
+    for (const [arrow, y] of [[wide, -50], [wide, -60], [figure('t', 'arrow', 0, 0), -50]] as const) {
+        const target = box('b', arrow.width + 10, y);
+        const path = routeLine(link('l', 't', undefined, 'b', undefined), buildNodeMap({ nodes: [arrow, target], lines: [] }));
+        check(!crossesArrow(path, arrow), 'around the head ' + formatRoute(path));
+    }
+
+    const typed = withArrowFrame(figure('t', 'arrow', 0, 0), { rotation: 12.1 }).arrow!.rotation;
+    check(typed === 12.1, 'rotation ' + typed);
+
+    for (const rotation of [0, 45]) {
+        const arrow = withArrowFrame(figure('t', 'arrow', 300, 300), { rotation });
+        const tipSide: LineSide = 'right';
+        const model = await roundTrip({ nodes: [arrow, box('b', 40, 40)], lines: [link('l', 'b', 'right', 't', tipSide)] });
+        const shape = model.querySelector('[id="t"] mxCell')!;
+        const style = shape.getAttribute('style')!.replace(/rotation=[^;]*;/, '');
+
+        for (const turn of [90, 180]) {
+            shape.setAttribute('style', `${style}rotation=${rotation + turn};`);
+            const { nodes, lines } = importDrawio(model, IMPORT).diagram;
+            const frame = getArrowFrame(nodes.find(({ id }) => id === 't')!);
+            const tip = fromArrowOffset(frame, { x: frame.length / 2, y: 0 });
+            const end = routeLine(lines[0], buildNodeMap({ nodes, lines })).at(-1)!;
+            check(Math.hypot(end.x - tip.x, end.y - tip.y) < 0.01, `tip at ${rotation + turn}: ${formatRoute([end, tip])}`);
+        }
+    }
+});
+
+tests.set('Random edits of nested padded boxes always leave every padding exact', async () => {
+    // A fixed sequence of numbers, so that a failure comes back.
+    let seed = 7;
+    const random = (count: number): number => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return Math.floor(seed / 65536) % count;
+    };
+    const cell = (column = 0, paddingX?: number, paddingY?: number): GridCell => ({
+        ...createCell(0, column), ...(paddingX === undefined ? {} : { paddingX }), ...(paddingY === undefined ? {} : { paddingY }),
+    });
+    const child = (id: string, parentId: string, x: number, y: number, width: number, height: number, column?: number) => ({
+        ...box(id, x, y), parentId, width, height, ...(column === undefined ? {} : { parentCell: { row: 0, column } }),
+    });
+    const start: Diagram = {
+        nodes: [
+            { ...box('o', 0, 0), width: 620, height: 340, cells: [cell(0, 20, 30)] },
+            { ...child('g', 'o', 20, 30, 400, 100), columnLines: [200], cells: [cell(0, 20, 20), cell(1)] },
+            child('g1', 'g', 40, 50, 160, 60, 0), child('g2', 'g', 240, 50, 60, 40, 1),
+            { ...child('q', 'o', 440, 150, 160, 160), cells: [cell(0, 10)] },
+            child('q1', 'q', 450, 170, 140, 40), child('q2', 'q', 450, 230, 100, 40),
+        ],
+        lines: [],
+    };
+    let diagram = keepPadding(start, start);
+    const handles = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
+
+    for (let step = 0; step < 600; step++) {
+        const node = diagram.nodes[random(diagram.nodes.length)];
+        const others = diagram.nodes.filter(() => random(4) === 0).map(({ id }) => id);
+        const ids = [...new Set([node.id, ...others])];
+        const point = { x: node.x + random(80) * 10 - 300, y: node.y + random(60) * 10 - 200 };
+        const kind = random(3);
+        let label = '';
+        let next: Diagram;
+
+        if (kind === 0) {
+            const handle = handles[random(8)];
+            const mode = { symmetric: random(3) === 0, proportional: random(3) === 0 };
+            label = `${handle} of ${ids} to ${point.x},${point.y} ${JSON.stringify(mode)}`;
+            next = keepPadding(resizeBox(diagram, node.id, handle, point, mode, ids), diagram, { reframedIds: new Set(ids) });
+        } else if (kind === 1) {
+            label = `line to ${point.x}`;
+            next = keepPadding(moveGridLine(diagram, 'g', 'column', 0, point.x), diagram, { reframedIds: new Set(['g']) });
+        } else {
+            const [dx, dy] = [random(9) * 10 - 40, random(9) * 10 - 40];
+            label = `${node.id} by ${dx},${dy}`;
+            const moved = growContainers(moveItems(diagram, [node.id], [], dx, dy), [node.parentId], diagram);
+            next = keepPadding(moved, diagram);
+
+            // Without a container that it reaches past, a moved node is where it was put.
+            const [put, now] = [moved, next].map(({ nodes }) => nodes.find(({ id }) => id === node.id)!);
+            check(node.parentId !== null || (put.x === now.x && put.y === now.y), `step ${step}: ${label} slipped`);
+        }
+
+        check(keepPadding(next, next) === next, `step ${step}: ${label} does not settle`);
+
+        for (const parent of next.nodes) {
+            for (const [index, { paddingX, paddingY, column }] of parent.cells.entries()) {
+                const members = next.nodes.filter((item) => item.parentId === parent.id
+                    && (parent.cells.length === 1 || item.parentCell?.column === column));
+
+                if (members.length === 0)
+                    continue;
+
+                const rect = getCellRect(parent, parent.cells[index]);
+                const gaps = [
+                    Math.min(...members.map(({ x }) => x)) - rect.x, getRight(rect) - Math.max(...members.map(getRight)),
+                    Math.min(...members.map(({ y }) => y)) - rect.y, getBottom(rect) - Math.max(...members.map(getBottom)),
+                ];
+                const isKept = (gap: number, padding: number | undefined, canBeWider: boolean) => {
+                    return padding === undefined || canBeWider ? gap >= (padding ?? CONTAINER_MARGIN) - 0.01
+                        : Math.abs(gap - padding) < 0.01;
+                };
+                // The other cell of the row can need more height.
+                const sharesRow = parent.cells.length > 1;
+                check(isKept(gaps[0], paddingX, false) && isKept(gaps[1], paddingX, false)
+                    && isKept(gaps[2], paddingY, false) && isKept(gaps[3], paddingY, sharesRow),
+                    `step ${step}: ${label} leaves ${parent.id}[${index}] at ${gaps}`);
+            }
+        }
+
+        // Start over before the boxes grow without end.
+        diagram = step % 12 === 11 ? keepPadding(start, start) : next;
+    }
 });
 
 async function run() {

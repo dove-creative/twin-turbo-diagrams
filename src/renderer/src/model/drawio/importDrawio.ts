@@ -1,5 +1,5 @@
 import { getMessages } from '../../i18n/messages';
-import { DEFAULT_LINE_COLOR, DEFAULT_NODE_SIZES, FONT_SIZE, TITLE_HEIGHT } from '../constants';
+import { DEFAULT_LINE_COLOR, DEFAULT_NODE_SIZES, FONT_SIZE, LINE_SIDES, TITLE_HEIGHT } from '../constants';
 import { buildNodeMap } from '../diagram';
 import { distanceToPolyline, getBottom, getCenter, getRight } from '../geometry';
 import {
@@ -14,8 +14,9 @@ import {
     isValidGrid,
 } from '../grid';
 import { normalizeColor } from '../htmlText';
-import { assignLineCells, getEndPosition, getSidePoint, resolveEndCell, withEndPosition } from '../lineCells';
+import { getAttachPoint, assignLineCells, getEndPosition, resolveEndCell, withEndPosition } from '../lineCells';
 import { joinTextLines, joinTextRuns, PLAIN_STYLE, TEXT_ALIGNS, VERTICAL_ALIGNS } from '../richText';
+import { fromArrowOffset, getTurnedSize, normalizeRotation, turnSide, withArrowFrame } from '../blockArrow';
 import { isFigureType, type FigureType } from '../figures';
 import type { MarkType } from '../marks';
 import { getManualRoute, routeLine } from '../routing';
@@ -40,6 +41,7 @@ import {
     isTitledBox,
     readCells,
     readLabel,
+    readPadding,
     resolveCells,
     type Cell,
     type DrawioChange,
@@ -58,7 +60,12 @@ const FIGURE_TYPES: Partial<Record<string, FigureType>> = {
     ellipse: 'ellipse',
     doubleEllipse: 'ellipse',
     rhombus: 'diamond',
+    singleArrow: 'arrow',
 };
+
+/** Angles of the directions of draw.io shapes, which point east by themselves. */
+const DIRECTION_ANGLES: Partial<Record<string, number>> = { south: 90, west: 180, north: 270 };
+const MIRRORED_SIDES: Partial<Record<string, LineSide>> = { top: 'bottom', bottom: 'top' };
 
 export interface DrawioImport {
     diagram: Diagram;
@@ -141,6 +148,8 @@ export function importDrawio(model: Element, options: DrawioImportOptions): Draw
     }
 
     for (const { cell: item, position: base, labels: labelCells } of edges) {
+        turnConnectionPoints(item, vertices.map(({ cell }) => cell), report);
+
         const parent = item.parent === null ? undefined : nodes.get(item.parent);
 
         if (item.data.getAttribute('ttdDivider') === '1' && parent !== undefined && swimlaneIds.has(parent.id)) {
@@ -278,9 +287,8 @@ function attachLineCells(diagram: Diagram, report: Report): Diagram {
             return end;
 
         const placed = withEndPosition(node, end);
-        const rect = getCellRect(node, node.cells[resolveEndCell(node, placed)]);
         const position = getEndPosition(node, placed);
-        const point = getSidePoint(rect, end.side, position);
+        const point = getAttachPoint(node, node.cells[resolveEndCell(node, placed)], end.side, position);
 
         if (Math.abs(point.x - end.x) > 0.02 || Math.abs(point.y - end.y) > 0.02)
             report('movedConnections');
@@ -322,9 +330,103 @@ function isStraight(style: Cell['style'], line: DiagramLine, nodes: ReadonlyMap<
     const isSlanted = Math.abs(from.x - to.x) > 0.01 && Math.abs(from.y - to.y) > 0.01;
     const joinsFigure = [line.start, line.end].some(({ nodeId }) => {
         const type = nodeId === null ? undefined : nodes.get(nodeId)?.type;
-        return type !== undefined && isFigureType(type);
+        return type !== undefined && type !== 'arrow' && isFigureType(type);
     });
     return isSlanted && (joinsFigure || routeLine(line, nodes).length > 2);
+}
+
+/**
+ * Measures the connection points of a line on the rectangles around turned arrows. draw.io measures them on the arrow as
+ * it points east, unless the arrow says otherwise, and always before it rotates.
+ */
+function turnConnectionPoints({ cell, style }: Cell, vertices: Cell[], report: Report): void {
+    for (const [key, prefix] of [['source', 'exit'], ['target', 'entry']] as const) {
+        const item = vertices.find(({ id }) => id === cell.getAttribute(key));
+        const shape = item?.style;
+        const x = Number(style[`${prefix}X`] ?? NaN);
+        const y = Number(style[`${prefix}Y`] ?? NaN);
+        const [notedSide, ...notedPoint] = (style[`ttd${prefix}Side`] ?? '').split(',');
+        const isNoteValid = shape?.shape === 'singleArrow' && notedPoint.length === 2
+            && Math.abs(Number(notedPoint[0]) - x) < 0.0001 && Math.abs(Number(notedPoint[1]) - y) < 0.0001;
+
+        // A line that was connected anew in draw.io is no longer on the side that the export noted.
+        if (isNoteValid) {
+            // The note tells the side of an arrow that points right. A mirrored arrow has its two sides swapped.
+            const isMirrored = (shape!.flipH === '1') !== (shape!.flipV === '1');
+            const side = isMirrored ? MIRRORED_SIDES[notedSide] ?? notedSide : notedSide;
+            const turned = getDirectionAngle(shape!) + (Number(shape!.rotation) || 0);
+            style[`ttd${prefix}Side`] = turnSide(side as LineSide, turned);
+        } else {
+            delete style[`ttd${prefix}Side`];
+        }
+
+        if (item === undefined || shape?.shape !== 'singleArrow' || !Number.isFinite(x + y))
+            continue;
+
+        const angle = shape.anchorPointDirection === '0' ? 0 : DIRECTION_ANGLES[shape.direction ?? ''] ?? 0;
+        const turned = { 0: [x, y], 90: [1 - y, x], 180: [1 - x, 1 - y], 270: [y, 1 - x] }[angle]!;
+
+        if (shape.flipH === '1')
+            turned[0] = 1 - turned[0];
+
+        if (shape.flipV === '1')
+            turned[1] = 1 - turned[1];
+
+        [style[`${prefix}X`], style[`${prefix}Y`]] = turned.map(String);
+        const rotation = Number(shape.rotation) || 0;
+
+        if (rotation === 0)
+            continue;
+
+        const width = numberAttribute(item.geometry, 'width', 120);
+        const height = numberAttribute(item.geometry, 'height', 40);
+        const side = readSide(style, prefix, report);
+        const size = getTurnedSize(width, height, normalizeRotation(rotation));
+        const point = fromArrowOffset(
+            { center: { x: 0.5, y: 0.5 }, rotation, length: width, breadth: height, head: 0, shaft: 0 },
+            { x: (turned[0] - 0.5) * width, y: (turned[1] - 0.5) * height },
+        );
+        style[`${prefix}X`] = String(0.5 + (point.x - 0.5) / size.width);
+        style[`${prefix}Y`] = String(0.5 + (point.y - 0.5) / size.height);
+
+        // The editor's own files already name the side as it shows.
+        if (side !== undefined && style[`ttd${prefix}Side`] === undefined)
+            style[`ttd${prefix}Side`] = turnSide(side, rotation);
+    }
+}
+
+/** Angle that a draw.io arrow points at before it rotates. */
+function getDirectionAngle(style: Cell['style']): number {
+    let angle = DIRECTION_ANGLES[style.direction ?? ''] ?? 0;
+
+    if (style.flipH === '1')
+        angle = 180 - angle;
+
+    if (style.flipV === '1')
+        angle = 360 - angle;
+
+    return normalizeRotation(angle);
+}
+
+/** The arrow of a draw.io shape, with the angle that its direction and its rotation give together. */
+function readArrow(node: DiagramNode, style: Cell['style']): DiagramNode {
+    const angle = getDirectionAngle(style);
+    const isUpright = angle % 180 === 90;
+    const length = isUpright ? node.height : node.width;
+    const breadth = isUpright ? node.width : node.height;
+    // The shares that draw.io takes when the style names none.
+    const readShare = (value: string | undefined, fallback: number): number => {
+        const share = Number(value ?? NaN);
+        return Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : fallback;
+    };
+    return withArrowFrame(node, {
+        center: getCenter(node),
+        rotation: angle + (Number(style.rotation) || 0),
+        length,
+        breadth,
+        head: length * readShare(style.arrowSize, 0.2),
+        shaft: breadth * readShare(style.arrowWidth, 0.3),
+    });
 }
 
 /** Canvas position of an end's connection point, whether draw.io fixes the end there or not. */
@@ -590,8 +692,8 @@ function splitSwimlaneBody(node: DiagramNode, offsets: number[]): void {
 }
 
 /**
- * A box, figure or text. A box that comes with its own cells takes them from its grid afterwards. An ellipse or a
- * diamond that holds other shapes becomes a box, since a figure holds none.
+ * A box, figure or text. A box that comes with its own cells takes them from its grid afterwards. A figure that
+ * holds other shapes becomes a box, since a figure holds none.
  */
 function readNode(
     item: Cell,
@@ -626,7 +728,7 @@ function readNode(
     if (type === 'box' && !isGrid && (shape !== 'rectangle' || style.image))
         report('unsupportedShapes');
 
-    if (style.rounded === '1' || Number(style.rotation) || style.gradientColor || style.shadow === '1')
+    if (style.rounded === '1' || (type !== 'arrow' && Number(style.rotation)) || style.gradientColor || style.shadow === '1')
         report('shapeEffects');
 
     // The rectangles of an exported grid draw its border.
@@ -660,14 +762,19 @@ function readNode(
     if (fittedWidth > width)
         report('widenedText');
 
-    return {
+    const body: GridCell = {
+        ...createCell(1, 0, '', fill, dashed), fontSize: bodyFontSize,
+        ...readPadding(data, 'ttdBodyPadding'),
+    };
+    const node: DiagramNode = {
         id, type: type === 'titled-box' ? 'box' : type, parentId, ...position, width: fittedWidth, height,
         ...(fixedSize ? { fixedSize } : {}),
         columnLines: [],
         rowLines: hasBody ? [TITLE_HEIGHT] : [],
-        cells: hasBody ? [label, { ...createCell(1, 0, '', fill, dashed), fontSize: bodyFontSize }] : [label],
+        cells: hasBody ? [label, body] : [label],
         ...readNotes(data, report),
     };
+    return type === 'arrow' ? readArrow(node, style) : node;
 }
 
 function readNotes(data: Element, report: Report): Pick<DiagramNode, 'summary' | 'detail' | 'link'> {
@@ -707,6 +814,10 @@ function readSide(style: Cell['style'], prefix: 'exit' | 'entry', report: Report
     const yText = style[`${prefix}Y`];
     const x = Number(xText);
     const y = Number(yText);
+    const notedSide = LINE_SIDES.find((item) => item === style[`ttd${prefix}Side`]);
+
+    if (notedSide !== undefined)
+        return notedSide;
 
     if (xText === undefined || yText === undefined || style[`${prefix}Perimeter`] === '0'
         || !Number.isFinite(x) || !Number.isFinite(y))

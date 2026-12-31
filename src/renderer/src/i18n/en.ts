@@ -28,6 +28,7 @@ export const en: Messages = {
         box: 'Box',
         ellipse: 'Ellipse',
         diamond: 'Diamond',
+        arrow: 'Block arrow',
         text: 'Text',
         image: 'Picture',
         start: 'Start mark',
@@ -229,6 +230,15 @@ export const en: Messages = {
         },
     },
 
+    preferences: {
+        title: 'Preferences',
+        menuTitle: 'Change settings of the whole app, such as the padding of new boxes.',
+        boxPadding: 'Padding of new boxes',
+        boxPaddingHint: 'Applies to boxes added from now on. Boxes that are already there do not change, and take their '
+            + 'padding in the Properties panel. With an empty field, new boxes have no set padding.',
+        reset: 'Restore Defaults',
+    },
+
     recentFiles: {
         title: 'Recent Files',
         clear: 'Clear List',
@@ -253,6 +263,7 @@ export const en: Messages = {
         choice: 'A diamond where a flow branches on a condition',
         ellipse: 'An ellipse with its text in the middle, such as an attribute in an ERD',
         diamond: 'A diamond with its text in the middle, such as a relationship in an ERD',
+        arrow: 'A thick arrow with its text in the middle. Its handles change its shape and angle.',
         shapeTitle: (description, key) => `${description}\nDrag it onto the canvas or click it to add it. `
             + `On the canvas, ${key} adds it at the mouse.`,
         textSample: 'Aa',
@@ -487,6 +498,22 @@ export const en: Messages = {
         styleEnd: (marker) => `End ${marker}`,
         dashed: 'Dashed',
         double: 'Double line',
+        padding: 'Padding',
+        paddingY: 'Top and bottom',
+        paddingX: 'Left and right',
+        gridSteps: 'steps',
+        defaultPadding: 'None',
+        paddingHint: 'In grid steps. When the boxes inside move or change size, the cell follows them to keep this '
+            + 'space. Empty the field to let go of it.',
+        arrowShape: 'Arrow shape',
+        direction: 'Direction',
+        rotation: 'Rotation',
+        arrowHead: 'Head length',
+        arrowShaft: 'Shaft thickness',
+        resetArrowShape: 'Default Shape',
+        arrowShapeHint: 'The head and the shaft are in percent of the breadth of the arrow. Drag the orange dot to change '
+            + 'the shape, and the dot outside the arrow to turn it.',
+        directions: { left: 'Left', up: 'Up', down: 'Down', right: 'Right' },
         solid: 'Solid',
         straight: 'Straight line',
         straightTitle: 'Joins both ends directly instead of bending at right angles.',
@@ -576,7 +603,7 @@ export const en: Messages = {
                 rows: [
                     ['Add a box, titled box or line', ['1', '2', '3']],
                     ['Add a start, end or choice mark', ['4', '5', '6']],
-                    ['Add an ellipse or diamond', ['7', '8']],
+                    ['Add an ellipse, diamond or block arrow', ['7', '8', '9']],
                     ['Add a box', ['B']],
                     ['Type a text at the mouse', ['T']],
                     ['Select tool', ['V']],
@@ -611,6 +638,7 @@ export const en: Messages = {
                     ['Move the rows or columns of selected cells within the box', ['Drag']],
                     ['Open a link', ['Ctrl+Click']],
                     ['Add to or remove from the selection', ['Shift+Click']],
+                    ['Select boxes and lines that the area only touches', ['Ctrl+Drag an empty spot']],
                     ['Move a copy', ['Alt+Drag']],
                     ['Move horizontally or vertically', ['Shift+Drag']],
                     ['Resize with the opposite side too', ['Alt+Drag handle']],
@@ -648,12 +676,22 @@ export const en: Messages = {
                 + 'relationships. They move, resize and take text, a background color and a dashed border as boxes do, '
                 + 'but they cannot be divided into cells or hold other boxes. A fixed line end attaches to the middle '
                 + 'of one of their four sides.',
+            '`9` adds a block arrow that holds text. Drag the orange dot of a selected arrow to change the '
+                + 'length of its head and the thickness of its shaft, and the dot outside it to turn it, in steps of 15 '
+                + 'degrees with `Shift`. ‘Arrow shape’ in the Properties panel has four directions and the numbers. The '
+                + 'text stays horizontal when the arrow turns. It moves and takes '
+                + 'styles as a box does, but holds no other boxes.',
             'A box dropped inside another box goes into it. Several boxes dropped together keep their arrangement, and '
                 + 'a cell that is too small grows to hold them all.',
             'When you drag boxes from inside and outside a box together, those outside go in only when the box held '
                 + 'with the mouse goes in from outside. They stay outside when the held box is already inside.',
             'A box inside another belongs to the cell it lies in. Moving it pushes the cell borders and the parent box '
                 + 'along, keeping a margin of one grid step.',
+            'Select cells or boxes and type the space at the top and bottom, and at the left and right, in grid steps '
+                + 'under ‘Padding’ in the Properties panel, and the cell fits its boxes with that space. From then on, the '
+                + 'cell follows when the boxes inside move, change size or leave. Emptying the field leaves the cell at its '
+                + 'size and lets go of the space. New boxes start with the padding set under ‘Preferences’ in the top '
+                + 'bar, which is 2 steps in both directions at first.',
             'Hold `Ctrl` while moving a box to take it out of its parent or into another cell.',
             'Drag with `Alt` held to move a copy. The original boxes and lines stay where they are.',
             'Drag with `Shift` held to move only horizontally or vertically, whichever way you moved more.',
@@ -745,6 +783,8 @@ export const en: Messages = {
             'Double-click a line, or select it and press `Enter`, to write a label at its middle. ‘Line labels’ in the '
                 + 'Properties panel also writes labels at its start and end. Labels stand beside the line in its color '
                 + 'and move along with it. Drag a label to move it, and press ‘Reset label positions’ to put it back.',
+            'Drag from an empty spot to select the boxes and lines that lie whole inside the area. Hold `Ctrl` to also '
+                + 'select those that the area only touches, and `Shift` to add to the selection.',
             'Double-click an empty spot to add a text.',
             'Double-click a box or cell, or press `Enter`, to edit the text of that cell.',
             'Set bold, italic, underline, text color, horizontal and vertical alignment, font size and line spacing '

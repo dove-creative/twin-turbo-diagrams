@@ -2,6 +2,7 @@ import type { Messages } from '../i18n/messages';
 import { useMessages } from '../i18n/useMessages';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { getMarkerInset, MarkerShape } from '../canvas/lineMarkers';
+import { getArrowFrame, MIN_ARROW_PART } from '../model/blockArrow';
 import { joinClassNames } from '../dom';
 import {
     DEFAULT_LINE_COLOR,
@@ -71,11 +72,15 @@ import {
     removesEveryLine,
     separateSelectedCells,
     setFontSize,
+    resetArrowShapes,
+    setArrowPart,
+    setArrowRotation,
     setDefaultLineStyle,
     setLineSpacing,
     setNodeFill,
     setPictureFit,
     setPropertyPanelWidth,
+    setSelectedCellPadding,
     setStyle,
     setTextAlign,
     setTextColor,
@@ -94,6 +99,8 @@ import { getDocumentName } from '../store/fileActions';
 import { clampSize, PROPERTY_PANEL_WIDTH } from '../store/preferences';
 import { IconButton } from './IconButton';
 import { MemoFields } from './MemoField';
+import { NumberField } from './NumberField';
+import { PaddingFields } from './PaddingFields';
 import { ResizeHandle } from './ResizeHandle';
 import {
     AlignBottomIcon,
@@ -285,6 +292,7 @@ function NodeStyleSections({ node, range }: { node: DiagramNode; range: CellRang
         <>
             {node.type === 'box' && <CellSection node={node} range={range} />}
             {node.type === 'text' && <TextSizeSection node={node} />}
+            {node.type === 'arrow' && <ArrowSection arrows={[node]} />}
 
             <section className="panel-section">
                 <h3 className="panel-section-title">{messages.propertyPanel.textStyle}</h3>
@@ -377,6 +385,63 @@ function LinkSection({ node, nodes, editLive }: LinkSectionProps) {
                     </p>
                 </div>
             )}
+        </section>
+    );
+}
+
+/** Angles of the direction buttons with their signs. */
+const DIRECTIONS = [['left', 180, '←'], ['up', 270, '↑'], ['down', 90, '↓'], ['right', 0, '→']] as const;
+
+/** The angle and the shape of block arrows. */
+function ArrowSection({ arrows }: { arrows: DiagramNode[] }) {
+    const { propertyPanel } = useMessages();
+    const frames = arrows.map(getArrowFrame);
+    const rotation = getCommonValue(frames.map((frame) => frame.rotation));
+    const getShare = (part: 'head' | 'shaft'): number | null => {
+        return getCommonValue(frames.map((frame) => Math.round(frame[part] / frame.breadth * 100)));
+    };
+    const isDefault = arrows.every(({ arrow }) => arrow?.head === undefined && arrow?.shaft === undefined);
+
+    return (
+        <section className="panel-section">
+            <h3 className="panel-section-title">{propertyPanel.arrowShape}</h3>
+            <div className="toggle-row" role="group" aria-label={propertyPanel.direction}>
+                {DIRECTIONS.map(([direction, angle, sign]) => (
+                    <button
+                        key={direction}
+                        type="button"
+                        className={joinClassNames('button', 'icon-only', rotation === angle && 'is-active')}
+                        title={propertyPanel.directions[direction]}
+                        aria-label={propertyPanel.directions[direction]}
+                        aria-pressed={rotation === angle}
+                        onClick={() => setArrowRotation(angle)}
+                    >
+                        {sign}
+                    </button>
+                ))}
+            </div>
+            <NumberField label={propertyPanel.rotation} unit="°" value={rotation} onChange={setArrowRotation} />
+            <NumberField
+                label={propertyPanel.arrowHead}
+                unit="%"
+                value={getShare('head')}
+                min={MIN_ARROW_PART}
+                onChange={(percent) => setArrowPart('head', percent)}
+            />
+            <NumberField
+                label={propertyPanel.arrowShaft}
+                unit="%"
+                value={getShare('shaft')}
+                min={MIN_ARROW_PART}
+                max={100}
+                onChange={(percent) => setArrowPart('shaft', percent)}
+            />
+            <div className="button-row">
+                <button type="button" className="button" disabled={isDefault} onClick={resetArrowShapes}>
+                    {propertyPanel.resetArrowShape}
+                </button>
+            </div>
+            <p className="hint">{propertyPanel.arrowShapeHint}</p>
         </section>
     );
 }
@@ -743,6 +808,7 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
     const arrows = lines.filter(isArrow);
     // Images and marks have no text, cells or background to style.
     const styledNodes = nodes.filter(holdsText);
+    const blockArrows = nodes.filter((node) => node.type === 'arrow');
 
     return (
         <>
@@ -750,6 +816,7 @@ function MultipleProperties({ nodes, lines }: { nodes: DiagramNode[]; lines: Dia
                 <span className="node-type">{messages.propertyPanel.selectedCount(nodes.length + lines.length)}</span>
             </div>
             {styledNodes.length === 2 && nodes.length === 2 && lines.length === 0 && <BoxMergeSection />}
+            {blockArrows.length > 0 && <ArrowSection arrows={blockArrows} />}
             {styledNodes.length > 0 && (
                 <>
                     <section className="panel-section">
@@ -1069,18 +1136,43 @@ function CellStyleControls() {
     const values = getStyleValues(diagram, selection, 'dashed');
     const isActive = values.length > 0 && values.every(Boolean);
 
+    const range = getSelectedCells(diagram, selection)?.range;
+    const cells = diagram.nodes.filter((node) => node.type === 'box' && selection.nodeIds.includes(node.id))
+        .flatMap((node) => {
+            const indexes = range === undefined ? [...node.cells.keys()] : getCellIndexesInRange(node, range);
+            return indexes.map((index) => node.cells[index]);
+        });
+    /** Shared padding of the cells, `null` for none, or `undefined` when they differ. */
+    const getPadding = (side: 'paddingX' | 'paddingY'): number | null | undefined => {
+        const values = new Set(cells.map((cell) => cell[side] ?? null));
+        return values.size === 1 ? [...values][0] : undefined;
+    };
+
     return (
-        <div className="toggle-row">
-            <button
-                type="button"
-                className={joinClassNames('button', isActive && 'is-active', 'style-dashed')}
-                title={messages.propertyPanel.dashedBorder}
-                aria-pressed={isActive}
-                onClick={() => setStyle('dashed', !isActive)}
-            >
-                {messages.propertyPanel.dashedBorder}
-            </button>
-        </div>
+        <>
+            <div className="toggle-row">
+                <button
+                    type="button"
+                    className={joinClassNames('button', isActive && 'is-active', 'style-dashed')}
+                    title={messages.propertyPanel.dashedBorder}
+                    aria-pressed={isActive}
+                    onClick={() => setStyle('dashed', !isActive)}
+                >
+                    {messages.propertyPanel.dashedBorder}
+                </button>
+            </div>
+            {cells.length > 0 && (
+                <>
+                    <div className="field-label">{messages.propertyPanel.padding}</div>
+                    <PaddingFields
+                        paddingX={getPadding('paddingX')}
+                        paddingY={getPadding('paddingY')}
+                        onChange={setSelectedCellPadding}
+                    />
+                    <p className="hint">{messages.propertyPanel.paddingHint}</p>
+                </>
+            )}
+        </>
     );
 }
 
