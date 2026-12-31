@@ -732,6 +732,9 @@ export const en: Messages = {
                 + 'where it lands, and the side it attaches to depends on where it is.',
             'A selected line shows a dot in the middle of each segment. Drag a dot to move its segment by grid steps. '
                 + 'A moved segment stays where it is when boxes move.',
+            'With several horizontal lines or several vertical lines selected, dragging an end of one of them moves the '
+                + 'ends on the same side of all of them by the same amount, so their lengths change together. Ends '
+                + 'attached to boxes do not move.',
             'Drop the end of a line on another connection point of the same box, or elsewhere on its sides, to make a '
                 + 'line that comes back to it.',
             'Double-click a line, or select it and press `Enter`, to write a label at its middle. ‘Line labels’ in the '

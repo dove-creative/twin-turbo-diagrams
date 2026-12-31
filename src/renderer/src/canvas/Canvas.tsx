@@ -49,6 +49,7 @@ import {
 } from '../model/gridEditing';
 import { findAttachCell, getEndPosition, type CellAnchor } from '../model/lineCells';
 import { layOutLabels, withLineLabel } from '../model/lineLabels';
+import { getLineResize, resizeLines, type LineEndKey, type LineResize } from '../model/lineResizing';
 import { isMark } from '../model/marks';
 import { resizeImage } from '../model/pictures';
 import { moveSegment, routeLine } from '../model/routing';
@@ -289,11 +290,13 @@ type Gesture =
     | {
         kind: 'line-end';
         lineId: string;
-        which: 'start' | 'end';
+        which: LineEndKey;
         isNew: boolean;
         startClient: Point;
         hasMoved: boolean;
     }
+    /** An end dragged with several lines selected, which changes the length of all of them. */
+    | { kind: 'line-length'; resize: LineResize; baseDiagram: Diagram; startClient: Point; hasMoved: boolean }
     | { kind: 'segment'; lineId: string; index: number; baseRoute: Point[]; startClient: Point; hasMoved: boolean }
     | { kind: 'label'; label: LabelRef; baseOffset: Point; startClient: Point; startWorld: Point; hasMoved: boolean };
 
@@ -348,7 +351,7 @@ const CELL_MENU_SIDES: readonly LineSide[] = ['top', 'bottom', 'left', 'right'];
 type HandleHit =
     | { kind: 'resize'; node: DiagramNode; handle: ResizeHandle }
     | { kind: 'grid-line'; node: DiagramNode; axis: GridAxis; index: number }
-    | { kind: 'line-end'; lineId: string; which: 'start' | 'end' }
+    | { kind: 'line-end'; lineId: string; which: LineEndKey }
     | { kind: 'segment'; lineId: string; index: number; route: Point[] };
 
 function isVerticalSegment(route: Point[], index: number): boolean {
@@ -429,7 +432,7 @@ export function Canvas() {
                 continue;
 
             const points = routeLine(line, currentNodeMap);
-            const ends: ['start' | 'end', Point][] = [['start', points[0]], ['end', points[points.length - 1]]];
+            const ends: [LineEndKey, Point][] = [['start', points[0]], ['end', points[points.length - 1]]];
 
             for (const [which, point] of ends) {
                 const endScreen = toScreen(point, view);
@@ -754,11 +757,25 @@ export function Canvas() {
         }
 
         if (handleHit?.kind === 'line-end') {
+            const { lineId, which } = handleHit;
+            const resize = getLineResize(state.diagram, state.selection.lineIds, lineId, which);
             beginGesture();
+
+            if (resize !== null) {
+                startGesture(event, {
+                    kind: 'line-length',
+                    resize,
+                    baseDiagram: state.diagram,
+                    startClient: { x: event.clientX, y: event.clientY },
+                    hasMoved: false,
+                });
+                return;
+            }
+
             startGesture(event, {
                 kind: 'line-end',
-                lineId: handleHit.lineId,
-                which: handleHit.which,
+                lineId,
+                which,
                 isNew: false,
                 startClient: { x: event.clientX, y: event.clientY },
                 hasMoved: false,
@@ -1096,6 +1113,23 @@ export function Canvas() {
                 break;
             }
 
+            case 'line-length': {
+                if (!gesture.hasMoved) {
+                    const distance = Math.hypot(
+                        event.clientX - gesture.startClient.x,
+                        event.clientY - gesture.startClient.y,
+                    );
+
+                    if (distance < DRAG_THRESHOLD)
+                        return;
+
+                    gesture.hasMoved = true;
+                }
+
+                updateGesture(resizeLines(gesture.baseDiagram, gesture.resize, world));
+                break;
+            }
+
             case 'segment': {
                 const line = state.diagram.lines.find((candidate) => candidate.id === gesture.lineId);
 
@@ -1217,6 +1251,7 @@ export function Canvas() {
 
             case 'resize':
             case 'grid-line':
+            case 'line-length':
             case 'segment': {
                 endGesture();
                 return;
@@ -1369,6 +1404,13 @@ export function Canvas() {
 
         if (handleHit?.kind === 'segment')
             return isVerticalSegment(handleHit.route, handleHit.index) ? 'ew-resize' : 'ns-resize';
+
+        if (handleHit?.kind === 'line-end') {
+            const resize = getLineResize(state.diagram, state.selection.lineIds, handleHit.lineId, handleHit.which);
+
+            if (resize !== null)
+                return resize.axis === 'x' ? 'ew-resize' : 'ns-resize';
+        }
 
         if (handleHit?.kind === 'line-end' || hitTestConnectionHandle(state, screen) !== null)
             return 'crosshair';

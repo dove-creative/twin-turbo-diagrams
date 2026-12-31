@@ -44,6 +44,7 @@ import {
 import type { MarkType } from '../src/renderer/src/model/marks';
 import { createImage, resizeImage } from '../src/renderer/src/model/pictures';
 import { crossesRect, layOutLabels } from '../src/renderer/src/model/lineLabels';
+import { getLineResize, resizeLines } from '../src/renderer/src/model/lineResizing';
 import { searchBoxes } from '../src/renderer/src/model/boxSearch';
 import { describeSelection } from '../src/renderer/src/model/selectionReference';
 import {
@@ -6019,6 +6020,108 @@ tests.set('Exports hold the pictures, and draw.io keeps them in their shapes', a
     files.set('C:/work/gone.png', content);
     await refreshPictures();
     check((await embedPictures(nodes)).size === 2 && errors.length === 0, 'found again');
+});
+
+tests.set('Selected lines change length together by the end of one of them', async () => {
+    const free = (id: string, x1: number, y1: number, x2: number, y2: number) => {
+        return { ...createLine({ nodeId: null, x: x1, y: y1 }, { nodeId: null, x: x2, y: y2 }, 'none'), id };
+    };
+    const attached: DiagramLine = {
+        ...createLine({ nodeId: null, x: 100, y: 220 }, { nodeId: 'a', x: 300, y: 220, side: 'left' }, 'none'),
+        id: 'attached',
+    };
+    const diagram: Diagram = {
+        nodes: [box('a', 300, 200)],
+        lines: [
+            free('long', 100, 50, 300, 50), free('backward', 300, 80, 100, 80), free('short', 240, 110, 280, 110),
+            free('vertical', 50, 50, 50, 300), free('bent', 100, 150, 300, 170), free('other', 100, 140, 300, 140),
+            attached,
+        ],
+    };
+    const ids = ['long', 'backward', 'short', 'vertical', 'bent', 'attached'];
+    loadDocument(toDocument(diagram), null);
+    setViewport({ x: 0, y: 0, zoom: 1 });
+    const container = document.createElement('div');
+    container.style.cssText = 'position: fixed; top: 0; left: 0; width: 700px; height: 500px';
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+    root.render(createElement(Canvas));
+    await settle();
+
+    const canvas = container.querySelector<HTMLElement>('.canvas')!;
+    // Pointers of scripted events do not exist, so they cannot be captured.
+    canvas.setPointerCapture = () => undefined;
+    const drag = async (...points: Point[]) => {
+        const send = (type: string, { x, y }: Point) => canvas.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, pointerId: 1, clientX: x, clientY: y,
+        }));
+        send('pointerdown', points[0]);
+        points.slice(1).forEach((point) => send('pointermove', point));
+        send('pointerup', points[points.length - 1]);
+        await settle();
+    };
+    const format = (id: string) => {
+        const { start, end } = useEditorStore.getState().diagram.lines.find((line) => line.id === id)!;
+        return `${start.x},${start.y} ${end.x},${end.y}`;
+    };
+    const checkUnchanged = (names: string[], label: string) => {
+        for (const id of names) {
+            const { start, end } = diagram.lines.find((line) => line.id === id)!;
+            check(format(id) === `${start.x},${start.y} ${end.x},${end.y}`, `${label} ${id} ${format(id)}`);
+        }
+    };
+
+    try {
+        // The right ends move together whichever way the lines were drawn, and stay on their lines.
+        setSelection({ nodeIds: [], lineIds: ids });
+        await settle();
+        await drag({ x: 300, y: 50 }, { x: 341, y: 63 });
+        check(format('long') === '100,50 340,50', 'dragged ' + format('long'));
+        check(format('backward') === '340,80 100,80', 'drawn backward ' + format('backward'));
+        check(format('short') === '240,110 320,110', 'another length ' + format('short'));
+        checkUnchanged(['vertical', 'bent', 'other', 'attached'], 'left alone');
+        check(useEditorStore.getState().selection.lineIds.length === ids.length, 'still selected');
+        undo();
+        checkUnchanged(ids, 'one step to undo');
+
+        // The free left end of a line that is attached on the right moves too.
+        setSelection({ nodeIds: [], lineIds: ids });
+        await settle();
+        await drag({ x: 100, y: 50 }, { x: 80, y: 50 });
+        check(format('backward') === '300,80 80,80' && format('short') === '220,110 280,110', 'left ends');
+        check(format('attached').startsWith('80,220'), 'attached on the other side ' + format('attached'));
+        undo();
+
+        // A short line stops at one grid step, and gets its length back when the pointer returns.
+        setSelection({ nodeIds: [], lineIds: ids });
+        await settle();
+        await drag({ x: 300, y: 50 }, { x: 200, y: 50 });
+        check(format('long') === '100,50 200,50' && format('short') === '240,110 250,110', 'stops ' + format('short'));
+        undo();
+        setSelection({ nodeIds: [], lineIds: ids });
+        await settle();
+        await drag({ x: 300, y: 50 }, { x: 200, y: 50 }, { x: 300, y: 50 });
+        checkUnchanged(ids, 'back again');
+
+        // With one line, or with no other line along the same axis, the end still moves freely.
+        for (const lineIds of [['long'], ['long', 'vertical']]) {
+            setSelection({ nodeIds: [], lineIds });
+            await settle();
+            await drag({ x: 300, y: 50 }, { x: 340, y: 20 });
+            check(format('long') === '100,50 340,20', 'moves freely ' + format('long'));
+            undo();
+        }
+
+        const resize = getLineResize(diagram, ['vertical', 'long'], 'vertical', 'end');
+        check(resize === null, 'no other vertical line');
+        const columns = { nodes: [], lines: [free('p', 0, 0, 0, 100), free('q', 40, 90, 40, 20)] };
+        const lengthened = resizeLines(columns, getLineResize(columns, ['p', 'q'], 'p', 'end')!, { x: 70, y: 130 });
+        check(lengthened.lines[0].end.y === 130 && lengthened.lines[1].start.y === 120, 'vertical lines');
+    } finally {
+        root.unmount();
+        container.remove();
+    }
 });
 
 async function run() {
